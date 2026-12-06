@@ -111,11 +111,7 @@ private fun SQLiteDatabase.projectChatTurn(turn: EventHead, at: Long, resources:
     val inputs = events.filter { it.head.kind == FactKind.INPUT }
     val copiedReplies = copies.filter { it.role == Role.Assistant }.associateBy { "source:" + it.sourceId }
     val generations = (copiedReplies.keys + events.filter { it.head.kind == FactKind.GENERATION }.map { it.head.id }).toList()
-    val receiptEvents = events.filter { it.head.kind == FactKind.TOOL_RESULTS_WRITTEN }
-    val writtenResults = receiptEvents.flatMap { event ->
-        event.data.writtenToolSlots().map { slot -> event.head.generation to slot }
-    }.toSet()
-    val measuredGenerations = receiptEvents.mapTo(mutableSetOf()) { it.head.generation }
+    val toolWrites = ToolWriteSnapshot.at(at, events, Stored::head) { it.data.writtenToolSlots() }
     val selectedVersion = generations.lastOrNull { it.removePrefix("source:") in selected } ?: generations.lastOrNull()
     val heading = inputs.firstOrNull { it.subject in selected } ?: inputs.firstOrNull()
     // Always consult current source ownership, even when paging at an older event waterline.
@@ -182,8 +178,7 @@ private fun SQLiteDatabase.projectChatTurn(turn: EventHead, at: Long, resources:
                                         ToolCallState.Requested -> R.string.recorded_tool_proposed
                                         ToolCallState.Running -> R.string.recorded_tool_started
                                         ToolCallState.Incomplete -> R.string.recorded_tool_unknown
-                                    }), call.result, (head.id to step.slot) in writtenResults ||
-                                        (end != null && head.id !in measuredGenerations && call.delivery == ToolResultDelivery.Acknowledged))))
+                                    }), call.result, toolWrites.wasWritten(head.id, step.slot, call.delivery))))
                             }
                         }
                     }

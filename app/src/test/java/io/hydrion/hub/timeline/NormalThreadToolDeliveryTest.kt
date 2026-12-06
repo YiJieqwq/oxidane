@@ -92,6 +92,7 @@ class NormalThreadToolDeliveryTest : PlainChatFixture() {
             val store = requireNotNull(vm.threadStore)
             val firstFollowup = storedReceipts(store, vm.state.value.current.messages.last().sourceId)
             assertEquals(listOf(emptyList(), listOf(0)), firstFollowup.map { it.slots })
+            val firstWrite = requireNotNull(firstFollowup.last().receiptSeq)
             answer("second-call", 1, "Green")
             until { vm.state.value.current.messages.last().status == Generation.Completed }
             val reply = vm.state.value.current.messages.last()
@@ -104,17 +105,20 @@ class NormalThreadToolDeliveryTest : PlainChatFixture() {
 
             // The saved reply now acknowledges both answers. Frozen Timeline readers can only see
             // the writes committed at their watermarks, even when reading after the final response.
-            fun writtenLines(at: Long) = runBlocking {
-                store.page(thread, at, Long.MAX_VALUE, app.resources, ZoneOffset.UTC).cards.single().labels.lines
-                    .filter { it.call?.delivered == true }.map { it.id }
-            }
-            val firstWrite = requireNotNull(receipts[1].receiptSeq)
             val secondWrite = requireNotNull(receipts[2].receiptSeq)
             val line = "source:" + reply.sourceId + ":tool:"
-            assertEquals(emptyList<String>(), writtenLines(firstWrite - 1))
-            assertEquals(listOf(line + "0"), writtenLines(firstWrite))
-            assertEquals(listOf(line + "0"), writtenLines(secondWrite - 1))
-            assertEquals(listOf(line + "0", line + "1"), writtenLines(secondWrite))
+            fun checkFrozenWrites(reader: ThreadChatStore) {
+                fun writtenLines(at: Long) = runBlocking {
+                    val page = reader.page(thread, at, Long.MAX_VALUE, app.resources, ZoneOffset.UTC)
+                    assertEquals(at, page.at)
+                    page.cards.single().labels.lines.filter { it.call?.delivered == true }.map { it.id }
+                }
+                assertEquals(emptyList<String>(), writtenLines(firstWrite - 1))
+                assertEquals(listOf(line + "0"), writtenLines(firstWrite))
+                assertEquals(listOf(line + "0"), writtenLines(secondWrite - 1))
+                assertEquals(listOf(line + "0", line + "1"), writtenLines(secondWrite))
+            }
+            checkFrozenWrites(store)
 
             val writes = peer.sent.map { exchange ->
                 val input = exchange.body.getJSONArray("input")
@@ -131,12 +135,19 @@ class NormalThreadToolDeliveryTest : PlainChatFixture() {
             assertTrue(reply.toolCalls.all { it.state == ToolCallState.Completed && it.delivery == ToolResultDelivery.Acknowledged })
 
             screen.runOnIdle { owner.viewModelStore.clear() }
-            vm = attach(app, null, peer.transport)
+            val recoveryConnections = AtomicInteger()
+            vm = attach(app, null, ResponsesTransport {
+                recoveryConnections.incrementAndGet()
+                error("Reopening a completed chat attempted transport")
+            })
             screen.runOnIdle { vm.openConversation(thread) }
+            val reopened = requireNotNull(vm.threadStore)
+            assertNotSame(store, reopened)
+            checkFrozenWrites(reopened)
             assertTrue(vm.questions.pending.value.isEmpty())
             assertEquals(reply.toolCalls, vm.state.value.current.messages.last().toolCalls)
-            val reopened = requireNotNull(vm.threadStore)
             assertEquals(receipts, storedReceipts(reopened, reply.sourceId))
+            assertEquals(0, recoveryConnections.get())
 
             fun transfer(name: String): ThreadChatStore {
                 val archive = File(app.filesDir, "$name.hydrion")
@@ -176,6 +187,7 @@ class NormalThreadToolDeliveryTest : PlainChatFixture() {
                 }
             }
             assertEquals(3, peer.sent.size)
+            assertEquals(0, recoveryConnections.get())
         } finally {
             screen.runOnIdle { owner.viewModelStore.clear() }
         }
