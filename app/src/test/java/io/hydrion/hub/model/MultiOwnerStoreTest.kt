@@ -101,8 +101,108 @@ class MultiOwnerStoreTest {
             val reopened = store.load()
             assertEquals(listOf(question, portable), reopened.history.single().messages)
             assertEquals(savedDraft, reopened.drafts[thread.id])
-            assertEquals(expectedFacts, facts(store))
+            verifyFacts(store)
         }
+
+        fun verifyFacts(store: ThreadChatStore) = assertEquals(expectedFacts, facts(store))
+    }
+
+    @Test fun importPeerFirst() = runBlocking { firstSaveAfterImport(reusedId = false, importerFirst = false) }
+
+    @Test fun reimportPeerFirst() = runBlocking { firstSaveAfterImport(reusedId = true, importerFirst = false) }
+
+    @Test fun importerFirst() = runBlocking { firstSaveAfterImport(reusedId = true, importerFirst = true) }
+
+    private suspend fun firstSaveAfterImport(reusedId: Boolean, importerFirst: Boolean) {
+        val archive = Fixture(temp.newFolder("source"))
+        archive.prepare()
+        val root = temp.newFolder("destination")
+        val a = ThreadChatStore(root, archive.manager.processId)
+        val changes = HistoryChanges()
+        val other = Conversation(id = "other", messages = listOf(Message(role = Role.User, text = "Unrelated message")))
+        val previous = SavedWorkspace(history = if (reusedId) listOf(thread, other) else listOf(other))
+        assertTrue(a.write(changes.full(previous)))
+        if (reusedId) {
+            val deleting = ThreadChatStore(root, a.processId)
+            val prior = deleting.load()
+            assertTrue(deleting.write(HistoryChanges().full(prior.copy(history = listOf(other)))))
+        }
+        fun transfer(store: ThreadChatStore) = ThreadTransfer(RuntimeEnvironment.getApplication(), store)
+        val (imported, draft) = transfer(a).importThread(archive.archive)
+        assertEquals(listOf(question, portable), imported.messages)
+        assertEquals(savedDraft, draft)
+        val adopted = previous.copy(history = listOf(imported, other), drafts = mapOf(thread.id to savedDraft))
+        if (importerFirst) assertTrue(a.write(changes.full(adopted)))
+
+        val b = ThreadChatStore(root, a.processId)
+        val latest = b.load()
+        assertEquals(a.editorInstance(thread.id), checkNotNull(b.editorInstance(thread.id)))
+        val translated = imported.messages.last().copy(translation = ReplyTranslation("English", "Peer's translation"))
+        val appended = Message(role = Role.User, text = "Peer's additional row")
+        val edited = imported.copy(title = "Peer title", messages = listOf(question, translated, appended))
+        val peerDraft = Draft("Peer draft")
+        val updated = latest.copy(history = latest.history.map { if (it.id == thread.id) edited else it },
+            drafts = latest.drafts + (thread.id to peerDraft))
+        assertTrue(b.write(HistoryChanges().full(updated)))
+
+        fun verify(store: ThreadChatStore) {
+            val saved = store.load()
+            assertEquals(edited, saved.history.single { it.id == thread.id })
+            assertEquals(peerDraft, saved.drafts[thread.id])
+            archive.verifyFacts(store)
+        }
+        verify(ThreadChatStore(root, a.processId))
+
+        // exportThread flushes this window's local projection before creating the snapshot.
+        val localDraft = Draft("Importer edits only the unrelated thread")
+        assertTrue(a.write(changes.full(adopted.copy(drafts = adopted.drafts + (other.id to localDraft)))))
+        val exported = File(temp.root, "after-edit.zip")
+        transfer(a).export(thread.id, exported)
+        val reopened = ThreadChatStore(root, a.processId)
+        verify(reopened)
+        assertEquals(localDraft, reopened.load().drafts[other.id])
+
+        val clean = ThreadChatStore(temp.newFolder("restored"), a.processId)
+        val restored = transfer(clean).importThread(exported)
+        assertEquals(edited to peerDraft, restored)
+        verify(ThreadChatStore(clean.root, a.processId))
+        assertEquals(listOf(thread.id), clean.load().history.map { it.id })
+    }
+
+    @Test fun firstFullRead() = runBlocking {
+        val archive = Fixture(temp.newFolder("source"))
+        archive.prepare()
+        val root = temp.newFolder("destination")
+        val other = Conversation(id = "other", title = "Original S")
+        fun handle() = ThreadChatStore(root, archive.manager.processId)
+        assertTrue(handle().write(HistoryChanges().full(SavedWorkspace(history = listOf(other)))))
+        val importing = handle()
+        val (imported, draft) = ThreadTransfer(RuntimeEnvironment.getApplication(), importing).importThread(archive.archive)
+        val changes = HistoryChanges()
+        val onlyImported = SavedWorkspace(history = listOf(imported.copy(title = "Stale T")),
+            drafts = mapOf(thread.id to requireNotNull(draft)))
+        val oldFull = changes.full(onlyImported)
+        val oldCheckpoint = requireNotNull(changes.checkpoint(thread.id, expired))
+
+        val peer = handle()
+        val live = peer.load()
+        val peerT = imported.copy(title = "Peer T")
+        val peerS = other.copy(title = "Peer S")
+        val peerDrafts = mapOf(thread.id to Draft("Peer draft T"), other.id to Draft("Peer draft S"))
+        val expected = live.copy(history = live.history.map { if (it.id == thread.id) peerT else peerS }, drafts = peerDrafts)
+        assertTrue(peer.write(HistoryChanges().full(expected)))
+
+        val first = importing.load()
+        assertEquals(expected, first)
+        assertEquals(setOf(peerT, peerS), first.history.toSet())
+        assertFalse(importing.write(oldFull))
+        assertFalse(importing.write(oldCheckpoint))
+        assertEquals(expected, handle().load())
+
+        val next = first.copy(history = first.history.map { if (it.id == other.id) it.copy(pinned = true) else it })
+        assertTrue(importing.write(changes.full(next)))
+        assertEquals(next, handle().load())
+        archive.verifyFacts(handle())
     }
 
     @Test fun oldReceiptTerminalAndCheckpointCannotWriteThroughAReimportedLogicalId() = runBlocking {

@@ -42,7 +42,12 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
     private val publication = synchronized(locks) { locks.getOrPut(root.canonicalFile) { Publication() } }
     // The SQLite publication lock is shared, but an editor can only remove or update what
     // it previously saw. A read for export/inspection must not silently rebind a live editor.
-    private var editorBase: SavedWorkspace? = null
+    private var editorBase = SavedWorkspace()
+    // A transfer-only handle may have seen imported rows before it first opens the whole workspace.
+    private var hasWorkspaceSnapshot = false
+    // The physical order last observed by this editor. A full backup replacement must still
+    // detect another editor's explicit reorder, even if both orders look identical in chat.
+    private var observedHistoryOrder: List<String>? = emptyList()
     @Volatile private var bindings: Map<String, String>? = null
     @Volatile private var editorEpoch = publication.replacementEpoch
     private var committedOrder = 0L
@@ -95,21 +100,26 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
             }
         }
         base.copy(history = history, drafts = drafts, unsent = unsent, otherUnsent = parked).also {
-            if (editorBase == null) {
+            if (!hasWorkspaceSnapshot) {
+                // A first full read supersedes a transfer-only projection. Its queued writes
+                // cannot describe edits against the newer rows returned by this read.
+                if (editorBase.history.isNotEmpty()) committedBaseOrder = nextHistoryOrder()
                 editorBase = it
+                hasWorkspaceSnapshot = true
+                observedHistoryOrder = history.map { chat -> chat.id }
                 bindings = publication.instances
             }
         }
     }
 
-    fun write(batch: HistoryWrite): Boolean = synchronized(publication) {
+    fun write(batch: HistoryWrite, fromChat: Boolean = false): Boolean = synchronized(publication) {
         recover()
         if (editorEpoch != publication.replacementEpoch || batch.order < newestOrder || batch.baseOrder < committedBaseOrder)
             return@synchronized false
         if (batch.order == committedOrder) return@synchronized true
         newestOrder = batch.order
         val freshBase = batch.baseOrder != committedBaseOrder
-        val previous = editorBase ?: SavedWorkspace()
+        val previous = editorBase
         var updated: EditorRegistry? = null
         val ends = batch.terminals?.through(batch.baseOrder).orEmpty()
         shared.admin().use { db -> db.transaction {
@@ -117,7 +127,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                 shared.scope(db, end.thread)
                 end.write(db)
             }
-            if (freshBase) updated = applyEditorBase(db, previous, batch.base)
+            if (freshBase) updated = applyEditorBase(db, previous, batch.base, fromChat)
             val nextBindings = updated?.bound ?: bindings.orEmpty()
             // Conflation can attach several replies to one uncommitted base. A checkpoint
             // addresses existing revisions only and has no authority over the catalog.
@@ -138,6 +148,8 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
             }
             publication.instances = it.live
             editorBase = batch.base
+            hasWorkspaceSnapshot = true
+            observedHistoryOrder = it.observedOrder
             committedBaseOrder = batch.baseOrder
             if (pendingForks.isNotEmpty()) batch.base.history.forEach { pendingForks.remove(it.id) }
         }
@@ -146,9 +158,9 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         true
     }
 
-    private data class EditorRegistry(val bound: Map<String, String>, val live: Map<String, String>)
+    private data class EditorRegistry(val bound: Map<String, String>, val live: Map<String, String>, val observedOrder: List<String>?)
 
-    private fun applyEditorBase(db: SQLiteDatabase, before: SavedWorkspace, after: SavedWorkspace): EditorRegistry {
+    private fun applyEditorBase(db: SQLiteDatabase, before: SavedWorkspace, after: SavedWorkspace, fromChat: Boolean): EditorRegistry {
         val bound = bindings.orEmpty().toMutableMap()
         val live = db.threadInstances().toMutableMap()
         val editable = mutableSetOf<String>()
@@ -181,24 +193,17 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         val additions = mutableMapOf<String, Conversation>()
         for ((id, chat) in next) {
             if (id in old) continue
-            val instance = live[id]
-            if (instance == null) {
-                if (id in bound) continue // A peer deleted this incarnation.
-                additions[id] = chat
-            } else {
-                // A scoped import can publish before this editor adopts its first snapshot.
-                check(instance == bound[id]) { "Conversation already exists" }
-                shared.scope(db, id)
-                val (imported, draft) = db.readChat(id)
-                db.applyEditorDelta(delta(imported, chat, after.drafts[id]), imported, chat, draft, after.drafts[id]) { source ->
-                    hasOtherActiveReply(id, source)
-                }
-            }
+            check(id !in live) { "Conversation already exists" }
+            if (id in bound) continue // A peer deleted this incarnation.
+            additions[id] = chat
             editable += id
         }
         // Validate catalog ownership and draft conflicts before allocating any new files.
         val current = db.workspaceIndex()
-        val recent = recentEditorThreads(before.history, after.history, editable)
+        // A chat snapshot includes its sorted display list. Only locally changed activity or
+        // membership may move a catalog row. Other writers may explicitly request a reorder.
+        val activity = recentEditorThreads(before.history, after.history, editable, fromChat)
+        val recent = activity.takeIf { fromChat || it.isNotEmpty() }
         val merged = mergeEditorIndex(current, before.index(), after.index(), editable, recent) { id ->
             additions[id] ?: shared.threadMetadata(db, id)
         }
@@ -210,9 +215,18 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
             shared.scope(db, id)
             db.applyDelta(delta(null, chat, after.drafts[id]))
         }
-        if (merged.toString() != current.toString()) db.setWorkspaceIndex(merged)
-        return EditorRegistry(bound, live)
+        var observedOrder = observedHistoryOrder
+        if (merged.toString() != current.toString()) {
+            db.setWorkspaceIndex(merged)
+            observedOrder = observedOrder?.let { known ->
+                if (current.historyOrder() == known) merged.historyOrder() else null
+            }
+        }
+        return EditorRegistry(bound, live, observedOrder)
     }
+
+    private fun JSONObject.historyOrder() = getJSONArray("threads").rows()
+        .filter { it.getString("collection") == "history" }.map { it.getString("id") }
 
     private fun applyReplacement(plan: JSONObject) {
         val transactionId = plan.getString("id")
@@ -236,7 +250,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         override fun close() = discard()
     }
 
-    fun prepareReplacement(next: SavedWorkspace, expected: SavedWorkspace? = null): Replacement = synchronized(publication) {
+    fun prepareReplacement(next: SavedWorkspace, expected: SavedWorkspace? = null, fromChat: Boolean = false): Replacement = synchronized(publication) {
         recover()
         val before = load()
         if (expected != null) {
@@ -245,8 +259,14 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                 val known = bindings?.get(chat.id)
                 known == null || known == publication.instances[chat.id]
             }
+            // Compare in display order only while the original physical order is still accounted for.
+            val physicalOrder = before.history.map { it.id }
+            if (fromChat) check(physicalOrder == observedHistoryOrder) { "The workspace order changed in another editor" }
+            val comparable = if (fromChat && physicalOrder != expected.history.map { it.id }) {
+                before.copy(history = before.history.sortedByDescending { it.updatedAt })
+            } else before
             check(editorEpoch == publication.replacementEpoch && unchangedInstances &&
-                (before == expected || decodeWorkspace(encodeWorkspace(before)) == decodeWorkspace(encodeWorkspace(expected)))) {
+                (comparable == expected || decodeWorkspace(encodeWorkspace(comparable)) == decodeWorkspace(encodeWorkspace(expected)))) {
                 "The workspace changed in another editor"
             }
         }
@@ -268,7 +288,9 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                 Files.move(pending.toPath(),decision.toPath(),ATOMIC_MOVE)
                 publication.replacementEpoch++
                 editorEpoch = publication.replacementEpoch
-                editorBase = null
+                editorBase = SavedWorkspace()
+                hasWorkspaceSnapshot = false
+                observedHistoryOrder = null
                 bindings = null
                 publication.revision.value++
             }
@@ -373,6 +395,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         // This random generation remains unreachable if publication is interrupted.
         val dir = storage.adoptFiles(stage)
         var stagedState: Pair<Conversation, Draft?>? = null
+        lateinit var instance: String
         val result = try {
             shared.admin().use { db -> db.transaction {
                 if (shared.contains(db,id)) throw ThreadIdConflict()
@@ -387,6 +410,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                 val index = db.workspaceIndex()
                 index.getJSONArray("threads").put(JSONObject().put("id",id).put("collection","history"))
                 db.setWorkspaceIndex(index)
+                instance = checkNotNull(db.threadInstance(id))
                 stagedState = state
                 beforeThreadImportCommit?.invoke()
                 state
@@ -404,15 +428,17 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
             }
             checkNotNull(stagedState)
         }
-        val instance = shared.admin().use { checkNotNull(it.threadInstance(id)) }
-        val previous = editorBase
-        if (previous != null && previous.history.any { it.id == id }) {
-            // This editor still projected the deleted incarnation. Its next full save must
-            // compare with the imported rows, including their newly allocated media references.
-            // Older snapshots and their checkpoints cannot acquire the new binding.
-            editorBase = previous.copy(history = previous.history.filterNot { it.id == id }, drafts = previous.drafts - id)
-            committedBaseOrder = nextHistoryOrder()
-        }
+        // The importing editor has observed exactly these rows. A peer may edit them before
+        // the editor's first asynchronous save, so that later disk state cannot serve as its base.
+        val (chat, draft) = result
+        editorBase = editorBase.copy(
+            history = editorBase.history.filterNot { it.id == id } + chat,
+            drafts = if (draft == null) editorBase.drafts - id else editorBase.drafts + (id to draft),
+            unsent = editorBase.unsent?.takeUnless { it.id == id },
+            otherUnsent = editorBase.otherUnsent.filterNot { it.id == id },
+        )
+        committedBaseOrder = nextHistoryOrder()
+        observedHistoryOrder = observedHistoryOrder?.let { it.filterNot { prior -> prior == id } + id }
         bindings = bindings.orEmpty() + (id to instance)
         publication.instances = publication.instances + (id to instance)
         publication.revision.value++

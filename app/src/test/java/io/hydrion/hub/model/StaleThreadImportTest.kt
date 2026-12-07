@@ -23,15 +23,20 @@ import io.hydrion.hub.timeline.PlainChatFixture
 import io.hydrion.hub.timeline.digest
 import io.hydrion.hub.timeline.query
 import io.hydrion.hub.ui.settings.BackupSettings
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipFile
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -239,5 +244,116 @@ class StaleThreadImportTest : PlainChatFixture() {
         } finally {
             release.complete(Unit)
         }
+    }
+
+    @Test fun peerFinishesBeforeImportingWindowSaves() {
+        val app = isolatedApp()
+        val file = seed(app, withAttachment = false)
+        val a = attach(app, null, owner, offline)
+        screen.runOnIdle { a.openConversation(s.id) }
+        val previous = attach(app, null, peer, offline)
+        screen.runOnIdle { previous.openConversation(s.id); previous.deleteConversation(t) }
+        until("Previous copy removed") { previous.threadStore!!.snapshot(t)?.use { false } ?: true }
+        screen.runOnIdle { peer.viewModelStore.clear() }
+
+        val exportS = File(file.parentFile, "S.zip")
+        perform(a, "Flush S before the import") { a.exportThread(s.id, exportS) }
+        val mutex = HubViewModel::class.java.getDeclaredField("historyLock").run {
+            isAccessible = true
+            get(a) as Mutex
+        }
+        val held = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        // Enter the same suspending command as the Settings picker. Before the UI looper can
+        // resume it from IO and enqueue its first save, queue a waiter on this window's mutex.
+        val imported = screen.runOnIdle {
+            val command = a.viewModelScope.async(start = CoroutineStart.UNDISPATCHED) { a.importThread(file) }
+            check(!command.isCompleted && mutex.isLocked)
+            a.viewModelScope.async(start = CoroutineStart.UNDISPATCHED) {
+                mutex.withLock { held.complete(Unit); release.await() }
+            }
+            command
+        }
+        val body = ByteArrayOutputStream()
+        val connections = AtomicInteger()
+        val wire = ResponsesTransport { url ->
+            connections.incrementAndGet()
+            object : HttpURLConnection(url) {
+                override fun connect() = Unit
+                override fun disconnect() = Unit
+                override fun usingProxy() = false
+                override fun getOutputStream() = body
+                override fun getResponseCode() = 200
+                override fun getContentType() = "text/event-stream"
+                override fun getInputStream() = frames("Peer answer", complete = true).byteInputStream()
+            }
+        }
+        try {
+            until("Import committed with A's writer held") { imported.isCompleted && held.isCompleted }
+            assertEquals(t, runBlocking { imported.await() })
+            assertEquals(s.id, a.state.value.current.id)
+            val b = attach(app, null, peer) { protocol, prepared, reply ->
+                check(protocol == ChatProtocol.ResponsesHttp)
+                wire.stream(prepared, reply)
+            }
+            val model = ProviderModel("test-model", "Fixture")
+            screen.runOnIdle {
+                b.openConversation(t)
+                b.providers.save(Provider("fixture", Mode.Chat, "Fixture", ChatProtocol.ResponsesHttp.label,
+                    "https://fixture.invalid/v1", listOf(model)), "fixture-key", model.id)
+            }
+            assertEquals("Imported draft", b.state.value.draft.text)
+            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement("Peer question")
+            screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performClick()
+            until("B received the complete response") {
+                b.state.value.current.messages.lastOrNull()?.let { it.status == Generation.Completed && it.text == "Peer answer" } == true
+            }
+            assertTrue(body.toString(Charsets.UTF_8.name()).contains("Peer question"))
+            screen.runOnIdle { b.setDraft("Peer draft") }
+            val exportT = File(file.parentFile, "T.zip")
+            perform(b, "B exports its completed turn and draft") { b.exportThread(t, exportT) }
+            verifyExport(exportT, t, null)
+            val store = requireNotNull(b.threadStore)
+            val original = peerRound(store)
+            release.complete(Unit)
+            perform(a, "A exports its unrelated thread after the queued save") { a.exportThread(s.id, exportS) }
+            verifyExport(exportS, s.id, null)
+            assertEquals(original, peerRound(store))
+            screen.runOnIdle { owner.viewModelStore.clear(); peer.viewModelStore.clear() }
+            val cold = attach(app, null, owner, offline)
+            screen.runOnIdle { cold.openConversation(t) }
+            assertEquals(original.first, cold.state.value.current.messages.map { it.sourceId })
+            assertEquals("Peer draft", cold.state.value.draft.text)
+            assertEquals(original, peerRound(requireNotNull(cold.threadStore)))
+            assertEquals(1, connections.get())
+            assertEquals(0, calls.get())
+        } finally {
+            release.complete(Unit)
+        }
+    }
+
+    private fun peerRound(store: ThreadChatStore): Pair<List<String>, List<String>> = store.database(t).use { db ->
+        val (chat, draft) = db.readChat(t)
+        assertEquals(listOf("Identical text", "Peer question", "Peer answer"), chat.messages.map { it.text })
+        assertEquals(Generation.Completed, chat.messages.last().status)
+        assertEquals("Peer draft", draft?.text)
+        db.query("SELECT 1 FROM chat_source WHERE deleted=1").use { assertFalse(it.moveToFirst()) }
+        db.query("SELECT 1 FROM evt WHERE kind='VERSION_DELETED'").use { assertFalse(it.moveToFirst()) }
+        val generation = "source:" + chat.messages.last().sourceId
+        val ids = db.query("""SELECT eid,kind,gen,parent,data FROM evt
+            WHERE kind IN ('REQUEST','REQUEST_WRITTEN','ENTITY_END') ORDER BY seq""").use { rows ->
+            buildList<String> {
+                for (kind in listOf("REQUEST", "REQUEST_WRITTEN", "ENTITY_END")) {
+                    assertTrue(rows.moveToNext())
+                    assertEquals(kind, rows.getString(1))
+                    assertEquals(generation, rows.getString(2))
+                    assertEquals(if (kind == "REQUEST_WRITTEN") first() else generation, rows.getString(3))
+                    if (kind == "ENTITY_END") assertEquals("COMPLETED", JSONObject(rows.getString(4)).getString("outcome"))
+                    add(rows.getString(0))
+                }
+                assertFalse(rows.moveToNext())
+            }
+        }
+        chat.messages.map { it.sourceId } to ids
     }
 }

@@ -45,7 +45,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     private var earliestMergedWrite = 0L
     private fun writeHistory(batch: HistoryWrite): Boolean {
         if (batch.order < earliestMergedWrite) return false
-        return threadStore?.write(batch) ?: requireNotNull(historyFile).write(batch)
+        return threadStore?.write(batch, fromChat = true) ?: requireNotNull(historyFile).write(batch)
     }
     private val changes = HistoryChanges()
     private val writes = Channel<Pair<Long, HistoryWrite>>(Channel.CONFLATED)
@@ -183,20 +183,20 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     }
 
     internal suspend fun exportThread(id: String, file: File) = withContext(Dispatchers.Main.immediate) {
-        val store = requireNotNull(threadStore)
+        val documents = requireNotNull(threadDocuments)
         initialMediaScan.await()
         historyLock.withLock {
             check(loaded && state.value.history.any { it.id == id })
             val pending = changes.full(session.snapshot())
             withContext(Dispatchers.IO) {
-                check(store.write(pending))
-                requireNotNull(threadDocuments).export(id, file)
+                check(writeHistory(pending))
+                documents.export(id, file)
             }
         }
     }
 
     internal suspend fun importThread(file: File): String = withContext(Dispatchers.Main.immediate) {
-        val store = requireNotNull(threadStore)
+        val documents = requireNotNull(threadDocuments)
         initialMediaScan.await()
         historyLock.withLock {
             check(loaded && !appRestores.pendingRestart())
@@ -208,8 +208,8 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
             try {
                 withContext(NonCancellable) {
                     val (chat, draft) = withContext(Dispatchers.IO) {
-                        check(store.write(pending))
-                        requireNotNull(threadDocuments).importThread(file, reserved) { staged ->
+                        check(writeHistory(pending))
+                        documents.importThread(file, reserved) { staged ->
                             if (state.value.assistants.none { it.id == staged.assistantId }) throw MissingThreadAssistant()
                         }
                     }
@@ -304,7 +304,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
                 check(writeHistory(pending))
                 // Prepare on IO. Publish the small decision file in the same Main turn as
                 // the in-memory replacement, so intervening user edits cannot be overwritten.
-                val staged = store.prepareReplacement(after, expected = before)
+                val staged = store.prepareReplacement(after, expected = before, fromChat = true)
                 try {
                     withContext(Dispatchers.Main.immediate) {
                         check(loaded && backupSnapshot() == before)
