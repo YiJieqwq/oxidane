@@ -310,7 +310,8 @@ class FloatingChatChromeTest {
                 }
                 val chrome = Color.parseColor(if (tone == MessageTone.Dark) "#262B2D" else "#303030")
                 assertEquals("$tone header remains above the fade", chrome, pixel(left.center.x, left.top + 7f * density))
-                assertEquals("$tone composer remains above the fade", chrome, pixel(capsule.center.x, capsule.bottom - 6f * density))
+                val editorFill = if (tone == MessageTone.Dark) Color.parseColor("#1C1C1C") else chrome
+                assertEquals("$tone composer remains above the fade", editorFill, pixel(capsule.center.x, capsule.bottom - 6f * density))
             }
             screen.runOnIdle {
                 vm.editMessage(messages[1].id, "短回复")

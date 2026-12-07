@@ -1507,7 +1507,7 @@ class ContextWindowInteractionTest {
                 checkInk("Context", contextIcon, detailInk)
                 assertEquals("White divider at 36% in the mdpi window bitmap", 0xFF747778.toInt(),
                     pixels.getPixel(divider.center.x, divider.center.y))
-                assertTwoPixelChatRim(pixels, composer, "Composer", chatRim, chatFill)
+                assertTwoPixelChatRim(pixels, composer, "Composer", chatRim, 0xFF1C1C1C.toInt())
             }
             screen.openConversationTimeline()
             val left = tag("header-previous-page")

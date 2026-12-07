@@ -169,7 +169,8 @@ class ComposerPanelJourneyTest {
     private fun backingPixel(box: Rect, frame: Bitmap = windowFrame()): Int = frame.getPixel(
         (box.left + 4 * ui.density.density).roundToInt(), box.center.y.roundToInt())
 
-    private val editorBacking = 0xFF262B2D.toInt()
+    private val editorBacking = 0xFF1C1C1C.toInt()
+    private val controlBacking = 0xFF262B2D.toInt()
     private val lightMessageBacking = 0xFF303030.toInt()
     private val editorRim = 0xFF353839.toInt()
     private val editorHint = 0xFFAFAFAF.toInt()
@@ -657,6 +658,7 @@ class ComposerPanelJourneyTest {
         val folded = shell
         tag("chat-composer-attach").performTouchInput { click() }
         tag("chat-attachments-handle").assertIsDisplayed()
+        assertEquals("Attachments retain their original panel fill", 0xFF303030.toInt(), backingPixel(shell))
         val clock = ui.mainClock
         val heights = mutableListOf(shell.height)
         val handle = ui.onAllNodesWithTag("chat-attachments-handle", useUnmergedTree = true)
@@ -686,6 +688,7 @@ class ComposerPanelJourneyTest {
             .performTouchInput { click() }
         tag("draft-attachments").assertDoesNotExist()
         assertEquals(folded, shell)
+        assertEquals("Closing the attachment panel restores the editor fill", editorBacking, backingPixel(shell))
     }
 
     @Test fun editingADraftKeepsTheImeAndSelectionWhileItsFileTrayResizes() {
@@ -1246,8 +1249,8 @@ class ComposerPanelJourneyTest {
         assertTrue(followBounds.top >= search.bottom && kotlin.math.abs(followBounds.width - search.width) <= 9f * dp)
         assertTrue(rowHeight >= 48f && bounds("$rowTag:favorite").height / dp >= 48f)
         assertTrue(if (narrow) tagDelta > 12f else kotlin.math.abs(tagDelta) < 2f)
-        assertEquals("Models shell", editorBacking, surface)
-        val darkerFill = lerp(ComposeColor(editorBacking), ComposeColor.Black, .16f).toArgb()
+        assertEquals("Models shell", controlBacking, surface)
+        val darkerFill = lerp(ComposeColor(controlBacking), ComposeColor.Black, .16f).toArgb()
         assertEquals("Recessed model search", darkerFill, fill)
         assertEquals("Unfocused search edge", editorRim, edge)
         val row = bounds(rowTag)
@@ -1796,7 +1799,7 @@ class ComposerPanelJourneyTest {
             if (name == "folded") {
                 for (id in listOf("header-drawer-capsule", "conversation-chip", "header-actions-capsule")) {
                     val capsule = tag(id).fetchSemanticsNode().boundsInWindow.roundToIntRect()
-                    assertTwoPixelChatRim(frame, capsule, "$density $id", editorRim, editorBacking)
+                    assertTwoPixelChatRim(frame, capsule, "$density $id", editorRim, controlBacking)
                 }
             }
             if (empty) {
@@ -1862,7 +1865,7 @@ class ComposerPanelJourneyTest {
             val frame = windowFrame()
             val gap = (frame.height - box.bottom) / dp - navDp
             assertEquals("$panel gap above the visible navigation bar", 8f, gap, .5f)
-            assertEquals("$panel shares its originating editor fill", editorBacking, backingPixel(box, frame))
+            assertEquals("$panel keeps its own fill", controlBacking, backingPixel(box, frame))
             if (panel == "model") {
                 val hint = ui.onNodeWithText(ui.activity.getString(R.string.chat_panel_model_search_hint), useUnmergedTree = true)
                 assertEquals("Model search keeps its original hint", 0xFFBFBFBF.toInt(), textColor(hint.assertIsDisplayed()))
@@ -1871,7 +1874,7 @@ class ComposerPanelJourneyTest {
             val panelStrokeWidth = ceil(.66f * dp).toInt()
             val centerX = box.center.x.roundToInt()
             for (dy in 0 until panelStrokeWidth) assertEquals("$panel stroke uses editor ink", stroke, frame.getPixel(centerX, bottom - dy))
-            assertEquals("$panel fill after the original stroke width", editorBacking, frame.getPixel(centerX, bottom - panelStrokeWidth))
+            assertEquals("$panel fill after the original stroke width", controlBacking, frame.getPixel(centerX, bottom - panelStrokeWidth))
             // Three dp into a 24 dp corner, the outer arc starts about 12.4 dp from the side.
             val depth = (3f * dp).roundToInt()
             val corners = listOf(box.top.roundToInt() + depth, bottom - depth).flatMap { y ->
@@ -1961,7 +1964,9 @@ class ComposerPanelJourneyTest {
                 assertEquals("$panel grip stays under the held finger", grip.y + dy, bounds("chat-$panel-grip").center.y, 2f)
                 val sampled = if (i == 8) windowFrame() else null
                 if (sampled != null) {
-                    assertEquals("$panel keeps its editor fill through a held drag", editorBacking, backingPixel(shell, sampled))
+                    val fill = Color.green(backingPixel(shell, sampled))
+                    assertTrue("$panel fill lies between the editor and panel during a held drag",
+                        fill > Color.green(editorBacking) && fill < Color.green(controlBacking))
                 }
                 capture("grip-$panel-" + i.toString().padStart(2, '0'), sampled)
             }
@@ -2066,8 +2071,19 @@ class ComposerPanelJourneyTest {
                 // The floating model controls cast a shadow above the editor. The bottom stroke stays unobscured.
                 val rim = sampled.getPixel(current.center.x.roundToInt(), current.bottom.roundToInt() - 1)
                 assertEquals("$name keeps its editor outline at frame $i", editorRim, rim)
+                val fraction = (current.width - parked.width) / (wide.width - parked.width)
                 if (i == 8 || i == 25) {
-                    assertEquals("$name backing at frame $i", editorBacking, backingPixel(current, sampled))
+                    val actual = backingPixel(current, sampled)
+                    if (i == 25) {
+                        assertEquals("$name settled backing", if (opening) controlBacking else editorBacking, actual)
+                    } else {
+                        val expected = lerp(ComposeColor(editorBacking), ComposeColor(controlBacking), fraction.coerceIn(0f, 1f)).toArgb()
+                        // Reconstructing the animation fraction from the rounded shell width can shift a channel by one.
+                        for (shift in listOf(16, 8, 0)) {
+                            assertEquals("$name backing at frame $i", ((expected ushr shift) and 255).toFloat(),
+                                ((actual ushr shift) and 255).toFloat(), 1f)
+                        }
+                    }
                     capture("$name-" + if (i == 8) "moving" else "settled", sampled, "HYDRION_COMPOSER_OUTLINE_FRAMES")
                 }
                 val prev = path.last()
@@ -2076,7 +2092,6 @@ class ComposerPanelJourneyTest {
                 assertTrue("$name frame $i: $prev → $current", if (opening)
                     current.width >= prev.width - 1f && current.top <= prev.top + 1f
                     else current.width <= prev.width + 1f && current.top >= prev.top - 1f)
-                val fraction = (current.width - parked.width) / (wide.width - parked.width)
                 if (fraction > .02f && fraction < .95f) {
                     val actions = drawn("composer-action-row")
                     val scale = actions.width / (restingActions.width + current.width - parked.width)

@@ -635,10 +635,10 @@ class HostToolPanelTest {
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             return layouts.single().layoutInput.style.color.toArgb()
         }
-        assertEquals("Dark chat editor backing", 0xFF262B2D.toInt(), composerFill())
+        assertEquals("Dark chat editor backing", 0xFF1C1C1C.toInt(), composerFill())
         open()
         val darkFill = composerFill()
-        assertEquals("Tools panel shares the dark chat composer surface", 0xFF262B2D.toInt(), darkFill)
+        assertEquals("Tools panel backing", 0xFF262B2D.toInt(), darkFill)
         screen.onNodeWithTag("chat-tools-card:environment", true).assertDoesNotExist()
         screen.onNodeWithTag("chat-tools-group:workspace").performScrollTo().assertIsDisplayed()
         fun sectionFill(id: String): Int {

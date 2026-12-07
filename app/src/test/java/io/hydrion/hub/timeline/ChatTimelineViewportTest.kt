@@ -9,6 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.SoftwareKeyboardController
@@ -595,7 +596,8 @@ class ChatTimelineViewportTest : PlainChatFixture() {
             try {
                 val x = r.center.x.roundToInt()
                 val y = r.top.roundToInt()
-                val fill = Color(0xFF262B2D)
+                val controlFill = Color(0xFF262B2D)
+                val fill = lerp(Color(0xFF1C1C1C), controlFill, timelineFraction)
                 val rim = Color(0xFF353839)
                 fun sample(expected: Color, row: Int, column: Int = x) {
                     val pixel = bitmap.getPixel(column, row)
@@ -616,7 +618,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
                 val headerTop = header.top.roundToInt()
                 sample(rim, headerTop, headerX)
                 sample(rim, headerTop + 1, headerX)
-                sample(fill, headerTop + 2, headerX)
+                sample(controlFill, headerTop + 2, headerX)
                 bitmap.getPixel(x, y - 1) != android.graphics.Color.BLACK
             } finally { bitmap.recycle() }
         }
