@@ -2181,6 +2181,65 @@ class ComposerPanelJourneyTest {
     }
 
     @Test @Config(qualifiers = "zh-rCN-w393dp-h851dp-night-xxhdpi")
+    fun attachmentAndControlPanelHaveSeparateTouchTargets() = checkLeadingTouchTargets(rtl = false)
+
+    @Test @Config(qualifiers = "ar-rEG-ldrtl-w393dp-h851dp-night-xhdpi")
+    fun attachmentAndControlPanelHaveSeparateTouchTargetsInRtl() = checkLeadingTouchTargets(rtl = true)
+
+    private fun checkLeadingTouchTargets(rtl: Boolean) {
+        val attach = tag("chat-composer-attach").assertIsEnabled().assertHasClickAction()
+        val tools = toolbox.assertIsEnabled().assertHasClickAction()
+        val density = ui.density.density
+        val add = attach.fetchSemanticsNode()
+        val a = add.boundsInRoot
+        val b = tools.fetchSemanticsNode().boundsInRoot
+        val sign = if (rtl) -1 else 1
+        val slotEdge = if (rtl) a.left else a.right
+        val touchEdge = if (rtl) add.touchBoundsInRoot.left else add.touchBoundsInRoot.right
+        assertEquals("The layout slots still meet", slotEdge, if (rtl) b.right else b.left, 1f)
+        assertEquals("The shared touch fringe is three dp", 3f * density, (touchEdge - slotEdge) * sign, 1f)
+        fun tap(x: Float) = ui.onRoot().performTouchInput { click(Offset(x, a.center.y)) }
+        for (offset in listOf(1f, 2f)) {
+            tap(slotEdge + sign * offset * density)
+            tag("chat-attachments-page").assertDoesNotExist()
+            tag("chat-tools-page").assertDoesNotExist()
+        }
+        tap(slotEdge - sign * density)
+        tag("chat-attachments-page").assertIsDisplayed()
+        tag("chat-tools-page").assertDoesNotExist()
+        back()
+        tap(touchEdge + sign * density)
+        tag("chat-tools-page").assertIsDisplayed()
+        tag("chat-attachments-page").assertDoesNotExist()
+        back()
+        val outerEdge = if (rtl) a.right else a.left
+        tap(outerEdge - sign * density)
+        tag("chat-attachments-page").assertIsDisplayed()
+        back()
+        tools.performSemanticsAction(SemanticsActions.OnClick)
+        tag("chat-tools-page").assertIsDisplayed()
+        back()
+        attach.performSemanticsAction(SemanticsActions.OnClick)
+        tag("chat-attachments-page").assertIsDisplayed()
+        back()
+        editor.assertTextEquals(draft)
+
+        val root = ui.onRoot()
+        val gap = Offset(slotEdge + sign * density, a.center.y)
+        val travel = sign * root.fetchSemanticsNode().size.width * .60f
+        // The drawer owns drags starting on the toolbar; a chat-to-Timeline drag can also end here.
+        root.performTouchInput { swipe(gap, gap + Offset(travel, 0f), 320) }
+        tag("drawer-sheet").assertIsDisplayed()
+        back()
+        editor.assertTextEquals(draft)
+        val fromBody = Offset(gap.x + travel, shell.top - 8f * density)
+        root.performTouchInput { swipe(fromBody, gap, 320) }
+        tag("thread-timeline").assertIsDisplayed()
+        back()
+        editor.assertTextEquals(draft)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w393dp-h851dp-night-xxhdpi")
     fun composerOrganizerOpensTheControlPanelAndPreservesTheDraft() {
         val tools = toolbox.assertIsEnabled().assertHasClickAction()
         val area = tools.fetchSemanticsNode().boundsInRoot

@@ -769,6 +769,7 @@ internal fun HubComposer(
                             }
                             Spacer(Modifier.height(controlRowHeight * toolbar))
                         }
+                        val toolbarInteractive = chatToolbar >= .6f && !morphingEditor
                         if (dictating) {
                             DictationBar(
                                 level = { dictation.level },
@@ -783,6 +784,7 @@ internal fun HubComposer(
                         } else ToolsToolbarMorph(
                             progress = 0f, toolsOpen = false, trackModel = chatPicker != null,
                             hasClearableTools = false, generating = active, canSend = canSend, chat = chat,
+                            hasControlPanelButton = chat && toolbarInteractive,
                             onAttach = {
                                 if (acceptsDraftInput()) {
                                     if (tools != null && onFindInPage != null) openActions(ComposerActionsPage.Attachments) else pick()
@@ -799,13 +801,12 @@ internal fun HubComposer(
                                 .padding(start = ToolbarTouchOutset, end = ToolbarTouchOutset + if (chat) 2.dp else 0.dp),
                         ) { leading, trailing ->
                             if (actionRow > 0f) {
-                                val interactive = chatToolbar >= 0.6f && !morphingEditor
                                 val reveal = Modifier.graphicsLayer {
                                     // Clear the second row before it crosses the folded prompt.
                                     alpha = if (movingTrayEdge && draft.text.isEmpty()) ((actionRow - .5f) * 2f).coerceIn(0f, 1f)
                                         else actionRow
                                     translationX = -8.dp.toPx() * (1f - actionRow)
-                                }.then(if (interactive) Modifier else Modifier.clearAndSetSemantics { })
+                                }.then(if (toolbarInteractive) Modifier else Modifier.clearAndSetSemantics { })
                                 Row(leading.then(reveal), verticalAlignment = Alignment.CenterVertically) {
                                     ComposerIconButton(stringResource(if (chat) R.string.panel_open_toolbox else R.string.panel_open_image_tools), onClick = {
                                         if (tools != null) {
@@ -818,7 +819,7 @@ internal fun HubComposer(
                                                 if (imeActive) keyboard?.hide()
                                             }
                                         }
-                                    }, enabled = interactive && canOpenTools) {
+                                    }, enabled = toolbarInteractive && canOpenTools) {
                                         val glyph = Modifier.offset(x = -ToolbarGlyphGapReduction)
                                         if (chat) {
                                             Icon(
@@ -888,7 +889,7 @@ internal fun HubComposer(
                                                 stateDescription = modelLabel.text
                                             }.clickable(interactionSource = presses,
                                                 indication = if (chatPicker == null) LocalIndication.current else null,
-                                                enabled = interactive, role = Role.Button) {
+                                                enabled = toolbarInteractive, role = Role.Button) {
                                                 cancelPendingTools()
                                                 if (pickerOpen) chatPicker?.dismiss()
                                                 else if (chatPicker != null) chatPicker.open() else {
@@ -937,7 +938,7 @@ internal fun HubComposer(
                                                             fieldValue.text, fieldValue.selection.start, fieldValue.selection.end))
                                                     }
                                                 },
-                                                enabled = interactive && allowImeReturn,
+                                                enabled = toolbarInteractive && allowImeReturn,
                                                 modifier = Modifier.padding(end = ToolbarTouchOutset).testTag("chat-composer-dictate"),
                                                 slotWidth = 48.dp,
                                             ) {

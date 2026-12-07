@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,6 +26,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -35,6 +37,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.hydrion.hub.R
+import io.hydrion.hub.provider.exactPickerHitBounds
 import io.hydrion.hub.ui.pickerModelTravel
 import io.hydrion.hub.ui.measureOnlyPickerToolbar
 import io.hydrion.hub.ui.theme.HubStyle
@@ -57,6 +60,7 @@ internal fun ToolsToolbarMorph(
     generating: Boolean,
     canSend: Boolean,
     chat: Boolean,
+    hasControlPanelButton: Boolean,
     onAttach: () -> Unit,
     onSend: () -> Unit,
     onClear: () -> Unit,
@@ -149,6 +153,17 @@ internal fun ToolsToolbarMorph(
                             shape = if (generating) p else 1f)
                     }
                 }
+            }
+        }
+        if (ordinary && hasControlPanelButton) {
+            // The slots meet, but the attachment's expanded touch target extends 3dp into
+            // the Control Panel slot. Give just that strip its own non-clickable hit region.
+            CompositionLocalProvider(LocalViewConfiguration provides exactPickerHitBounds()) {
+                Spacer(Modifier.align(Alignment.CenterStart).offset(x = slot)
+                    .width(ToolbarTouchOutset).height(48.dp).pointerInput(Unit) {
+                        // Leave events unconsumed so ancestor drag handlers can take over.
+                        awaitPointerEventScope { while (true) awaitPointerEvent() }
+                    })
             }
         }
     }
