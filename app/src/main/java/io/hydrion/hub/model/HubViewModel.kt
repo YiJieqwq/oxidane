@@ -295,21 +295,18 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
         historyLock.withLock {
             val store = threadStore
             if (store != null) {
-                if (changes.hasPendingTerminals()) {
-                    val pending = withContext(Dispatchers.Main.immediate) {
-                        check(backupSnapshot() == before)
-                        requireNotNull(changes.latest).also { check(it.terminals?.includedBy(it.baseOrder) == true) }
-                    }
-                    check(writeHistory(pending))
+                val pending = withContext(Dispatchers.Main.immediate) {
+                    check(backupSnapshot() == before)
+                    changes.full(before)
                 }
+                check(writeHistory(pending))
                 // Prepare on IO. Publish the small decision file in the same Main turn as
                 // the in-memory replacement, so intervening user edits cannot be overwritten.
-                val staged = store.prepareReplacement(after)
+                val staged = store.prepareReplacement(after, expected = before)
                 try {
                     withContext(Dispatchers.Main.immediate) {
                         check(loaded && backupSnapshot() == before)
-                        rollback?.let(backups::publishRollback)
-                        staged.commit()
+                        staged.commit { rollback?.let(backups::publishRollback) }
                         storageEpoch++
                         session.adoptBackup(after)
                     }

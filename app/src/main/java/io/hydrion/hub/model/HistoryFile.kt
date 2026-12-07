@@ -21,8 +21,6 @@ private val historyOrder = AtomicLong()
 internal class HistoryTerminals {
     private val pending = linkedMapOf<ChatTerminal, Long>()
     @Synchronized fun record(end: ChatTerminal) { pending.putIfAbsent(end, historyOrder.incrementAndGet()) }
-    @Synchronized fun hasPending(): Boolean = pending.isNotEmpty()
-    @Synchronized fun includedBy(baseOrder: Long): Boolean = pending.values.all { it <= baseOrder }
     @Synchronized fun through(baseOrder: Long) = pending.entries.takeWhile { it.value <= baseOrder }.map { it.key }
     @Synchronized fun committed(baseOrder: Long) { pending.entries.removeAll { it.value <= baseOrder } }
 }
@@ -34,7 +32,6 @@ internal class HistoryChanges {
         private set
     private val terminals = HistoryTerminals()
     fun recordTerminal(end: ChatTerminal) = terminals.record(end)
-    fun hasPendingTerminals() = terminals.hasPending()
 
     fun full(saved: SavedWorkspace): HistoryWrite =
         HistoryWrite(historyOrder.incrementAndGet(), newId(), saved, terminals = terminals).also { latest = it }

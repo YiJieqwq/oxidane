@@ -79,6 +79,46 @@ class ChatSessionOwnerCloseTest {
 
     private fun CoroutineScope.newOwner() = Owner(CoroutineScope(coroutineContext + Job(coroutineContext.job)))
 
+    @Test fun firstSendMovesTheSavedDraftIntoHistoryInOnePublication() = runBlocking {
+        for (options in listOf(Draft(), Draft(search = "禁用", imageTool = "禁用"))) {
+            val saves = mutableListOf<Pair<SavedWorkspace, HubState>>()
+            lateinit var session: ChatSession
+            session = object : ChatSession(this, { saves += it to session.state.value }, durableThreads = true) {
+                override fun prepareTurn(request: SessionRequest): SessionExchange = Exchange(request)
+            }
+            try {
+                val id = session.state.value.current.id
+                val draft = options.copy(text = "Inspect the sample", attachments = listOf(Attachment("sample", "Sample.txt")))
+                session.setDraft(draft.text)
+                session.addAttachment(draft.attachments.single())
+                session.setSearch(draft.search)
+                session.setImageTool(draft.imageTool)
+                val before = saves.last().first
+                assertEquals(id, before.unsent?.id)
+                assertEquals(draft, before.drafts[id])
+
+                val count = saves.size
+                session.send("fixture", emptyMap(), null, null)
+                for ((snapshot, _) in saves) {
+                    assertEquals(listOf(id), (snapshot.pending + snapshot.history).map { it.id })
+                }
+                assertEquals(count + 1, saves.size)
+                val (sent, editor) = saves.last()
+                assertTrue(sent.pending.isEmpty())
+                val chat = sent.history.single()
+                assertEquals(chat, editor.current)
+                assertEquals(listOf(Role.User, Role.Assistant), chat.messages.map { it.role })
+                assertEquals(draft.text, chat.messages.first().text)
+                assertEquals(draft.attachments, chat.messages.first().attachments)
+                assertEquals(Generation.Sending, chat.messages.last().status)
+                assertEquals(options, editor.draft)
+                assertEquals(options.takeUnless { it == Draft() }, sent.drafts[id])
+            } finally {
+                session.close()
+            }
+        }
+    }
+
     @Test fun closingAnOwnerInterruptsBothItsThreadsAndLeavesTheOtherOwnerRunning() = runBlocking {
         withTimeout(10_000) {
             val closing = newOwner()

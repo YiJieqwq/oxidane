@@ -27,17 +27,46 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         pendingForks[fork.id] = fork.slots().values.groupBy({ it.turn }, { it.message.sourceId })
     }
 
+    private class ActiveReply(val writer: ThreadChatStore, val thread: String, val source: String, var instance: String?)
+
     private class Publication {
         val ownerEnds = java.util.concurrent.ConcurrentLinkedQueue<Pair<ChatTerminal, Message>>()
+        val activeReplies = java.util.Collections.newSetFromMap(java.util.WeakHashMap<ActiveReply, Boolean>())
         var storage: ThreadStoreFiles? = null
         var uncertain: ThreadCommitUncertain? = null
-        var saved: SavedWorkspace? = null
-        var order = 0L
-        var newest = 0L
+        @Volatile var instances = emptyMap<String, String>()
+        @Volatile var replacementEpoch = 0L
         val revision = MutableStateFlow(0L)
     }
     private companion object { val locks = mutableMapOf<File, Publication>() }
     private val publication = synchronized(locks) { locks.getOrPut(root.canonicalFile) { Publication() } }
+    // The SQLite publication lock is shared, but an editor can only remove or update what
+    // it previously saw. A read for export/inspection must not silently rebind a live editor.
+    private var editorBase: SavedWorkspace? = null
+    @Volatile private var bindings: Map<String, String>? = null
+    @Volatile private var editorEpoch = publication.replacementEpoch
+    private var committedOrder = 0L
+    private var newestOrder = 0L
+    private var committedBaseOrder = 0L
+    internal fun editorInstance(id: String): String? =
+        if (editorEpoch == publication.replacementEpoch) (bindings ?: publication.instances)[id] else null
+
+    /** A scheduled send can already be visible to another editor before its first REQUEST. */
+    internal fun registerActiveReply(thread: String, source: String): java.io.Closeable {
+        val active = publication.activeReplies
+        val reply = synchronized(active) { ActiveReply(this, thread, source, editorInstance(thread)).also(active::add) }
+        return java.io.Closeable { synchronized(active) { active.remove(reply) } }
+    }
+
+    internal fun hasOtherActiveReply(thread: String, source: String): Boolean {
+        val instance = editorInstance(thread) ?: return false
+        val active = publication.activeReplies
+        return synchronized(active) { active.any {
+            it.writer !== this && it.writer.processId == processId && it.thread == thread && it.source == source &&
+                it.instance == instance && it.writer.editorInstance(thread) == instance
+        } }
+    }
+
     val revision get() = publication.revision
     private val storage get() = publication.storage ?: openSharedGeneration(root,SavedWorkspace().index()).also { publication.storage = it }
     private val shared get() = storage.shared
@@ -45,7 +74,10 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
 
     fun load(): SavedWorkspace = synchronized(publication) {
         recover()
-        val index = shared.admin().use { it.workspaceIndex() }
+        val index = shared.admin().use { db ->
+            publication.instances = db.threadInstances()
+            db.workspaceIndex()
+        }
         val base = decodeWorkspace(index.getJSONObject("settings"))
         val history = mutableListOf<Conversation>()
         val parked = mutableListOf<Conversation>()
@@ -62,67 +94,164 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                 else -> error("Invalid thread collection")
             }
         }
-        base.copy(history = history, drafts = drafts, unsent = unsent, otherUnsent = parked).also { publication.saved = it }
+        base.copy(history = history, drafts = drafts, unsent = unsent, otherUnsent = parked).also {
+            if (editorBase == null) {
+                editorBase = it
+                bindings = publication.instances
+            }
+        }
     }
 
     fun write(batch: HistoryWrite): Boolean = synchronized(publication) {
         recover()
-        if (batch.order < publication.newest) return@synchronized false
-        if (batch.order == publication.order) return@synchronized true
-        publication.newest = batch.order
-        val snapshot = if (batch.replies.isEmpty()) batch.base else batch.base.copy(history = batch.base.history.map { chat ->
-            val reply = batch.replies[chat.id] ?: return@map chat
-            chat.copy(messages = chat.messages.map { if (it.sourceId == reply.sourceId && it.status.isActive) reply else it })
-        })
-        val before = publication.saved ?: load()
-        val old = before.threads().associateBy { it.id }
-        val current = snapshot.threads()
-        val changed = current.filter { it !== old[it.id] || before.drafts[it.id] != snapshot.drafts[it.id] }
-        val removed = old.keys - current.map { it.id }.toSet()
-        val index = snapshot.index()
-        val terminals = batch.terminals?.through(batch.baseOrder).orEmpty()
-        if (terminals.isNotEmpty() || changed.isNotEmpty() || removed.isNotEmpty() || index.toString() != before.index().toString()) {
-            applyChanges(index, changed.asSequence().map { delta(old[it.id],it,snapshot.drafts[it.id]) }, removed, terminals = terminals)
-        }
+        if (editorEpoch != publication.replacementEpoch || batch.order < newestOrder || batch.baseOrder < committedBaseOrder)
+            return@synchronized false
+        if (batch.order == committedOrder) return@synchronized true
+        newestOrder = batch.order
+        val freshBase = batch.baseOrder != committedBaseOrder
+        val previous = editorBase ?: SavedWorkspace()
+        var updated: EditorRegistry? = null
+        val ends = batch.terminals?.through(batch.baseOrder).orEmpty()
+        shared.admin().use { db -> db.transaction {
+            for (end in ends) if (shared.contains(db, end.thread)) {
+                shared.scope(db, end.thread)
+                end.write(db)
+            }
+            if (freshBase) updated = applyEditorBase(db, previous, batch.base)
+            val nextBindings = updated?.bound ?: bindings.orEmpty()
+            // Conflation can attach several replies to one uncommitted base. A checkpoint
+            // addresses existing revisions only and has no authority over the catalog.
+            for ((id, reply) in batch.replies) {
+                val instance = nextBindings[id] ?: continue
+                if (db.threadInstance(id) != instance) continue
+                shared.scope(db, id)
+                db.writeReplyCheckpoint(reply)
+            }
+        } }
         batch.terminals?.committed(batch.baseOrder)
-        changed.forEach { pendingForks.remove(it.id) }
-        publication.order = batch.order
-        publication.saved = snapshot
+        updated?.let {
+            bindings = it.bound
+            // A first send can create its thread in this commit. Bind the original lease once.
+            val active = publication.activeReplies
+            synchronized(active) {
+                for (reply in active) if (reply.writer === this && reply.instance == null) reply.instance = it.bound[reply.thread]
+            }
+            publication.instances = it.live
+            editorBase = batch.base
+            committedBaseOrder = batch.baseOrder
+            if (pendingForks.isNotEmpty()) batch.base.history.forEach { pendingForks.remove(it.id) }
+        }
+        committedOrder = batch.order
         publication.revision.value++
         true
     }
 
-    private fun applyChanges(index: JSONObject, deltas: Sequence<JSONObject>, removed: Collection<String>, replacement: String? = null,
-        terminals: List<ChatTerminal> = emptyList()) {
+    private data class EditorRegistry(val bound: Map<String, String>, val live: Map<String, String>)
+
+    private fun applyEditorBase(db: SQLiteDatabase, before: SavedWorkspace, after: SavedWorkspace): EditorRegistry {
+        val bound = bindings.orEmpty().toMutableMap()
+        val live = db.threadInstances().toMutableMap()
+        val editable = mutableSetOf<String>()
+        val old = before.threads().associateBy { it.id }
+        val next = after.threads().associateBy { it.id }
+        for ((id, prior) in old) {
+            val instance = bound[id] ?: continue
+            if (instance != live[id]) continue
+            editable += id
+            val chat = next[id]
+            if (chat == null) {
+                // An absent local pending editor may mean its draft was cleared. If a peer
+                // edited that draft, the clear must not delete the newer contents.
+                if (id == before.unsent?.id || before.otherUnsent.any { it.id == id }) {
+                    shared.scope(db, id)
+                    val draft = db.readOptionalJson("draft")?.let { decodeWorkspace(JSONObject().put("drafts", it)).drafts[id] }
+                    check(draft == before.drafts[id]) { "Pending draft changed in another editor" }
+                }
+                shared.removeThread(db, id)
+                bound.remove(id)
+                live.remove(id)
+            } else if (prior !== chat || before.drafts[id] != after.drafts[id]) {
+                shared.scope(db, id)
+                db.applyEditorDelta(delta(prior, chat, after.drafts[id]), prior, chat, before.drafts[id], after.drafts[id]) { source ->
+                    hasOtherActiveReply(id, source)
+                }
+            }
+        }
+
+        val additions = mutableMapOf<String, Conversation>()
+        for ((id, chat) in next) {
+            if (id in old) continue
+            val instance = live[id]
+            if (instance == null) {
+                if (id in bound) continue // A peer deleted this incarnation.
+                additions[id] = chat
+            } else {
+                // A scoped import can publish before this editor adopts its first snapshot.
+                check(instance == bound[id]) { "Conversation already exists" }
+                shared.scope(db, id)
+                val (imported, draft) = db.readChat(id)
+                db.applyEditorDelta(delta(imported, chat, after.drafts[id]), imported, chat, draft, after.drafts[id]) { source ->
+                    hasOtherActiveReply(id, source)
+                }
+            }
+            editable += id
+        }
+        // Validate catalog ownership and draft conflicts before allocating any new files.
+        val current = db.workspaceIndex()
+        val merged = mergeEditorIndex(current, before.index(), after.index(), editable) { id ->
+            additions[id] ?: run {
+                shared.scope(db, id)
+                readConversation(db.readJson("thread"))
+            }
+        }
+        for ((id, chat) in additions) {
+            storage.register(db, id, storage.prepare(chat))
+            val instance = checkNotNull(db.threadInstance(id))
+            bound[id] = instance
+            live[id] = instance
+            shared.scope(db, id)
+            db.applyDelta(delta(null, chat, after.drafts[id]))
+        }
+        if (merged.toString() != current.toString()) db.setWorkspaceIndex(merged)
+        return EditorRegistry(bound, live)
+    }
+
+    private fun applyReplacement(plan: JSONObject) {
+        val transactionId = plan.getString("id")
         shared.admin().use { db -> db.transaction {
-            if (replacement != null && db.query("SELECT 1 FROM hub.replacement_decision WHERE id=?", replacement).use { it.moveToFirst() }) return@transaction
-            // A conflated edit may also retire the stopped revision. Record its observed end while it still owns its source.
-            for (end in terminals) if (shared.contains(db, end.thread)) {
-                shared.scope(db, end.thread)
-                end.write(db)
-            }
-            for (delta in deltas) {
+            if (db.query("SELECT 1 FROM hub.replacement_decision WHERE id=?", transactionId).use { it.moveToFirst() }) return@transaction
+            for (delta in plan.getJSONArray("writes").rows()) {
                 val chat = readConversation(delta.getJSONObject("thread"))
-                if (!shared.contains(db,chat.id)) storage.register(db,chat.id,storage.prepare(chat))
-                shared.scope(db,chat.id)
-                db.applyDelta(delta, preserveOwnerEnds = replacement == null)
+                if (!shared.contains(db, chat.id)) storage.register(db, chat.id, storage.prepare(chat))
+                shared.scope(db, chat.id)
+                db.applyDelta(delta)
             }
-            for (id in removed) shared.removeThread(db,id)
-            db.setWorkspaceIndex(index)
-            if (replacement != null) {
-                db.execSQL("DELETE FROM hub.replacement_decision")
-                db.execSQL("INSERT INTO hub.replacement_decision VALUES(?)", arrayOf(replacement))
-            }
+            for (id in plan.getJSONArray("removed").strings()) shared.removeThread(db, id)
+            db.setWorkspaceIndex(plan.getJSONObject("index"))
+            db.execSQL("DELETE FROM hub.replacement_decision")
+            db.execSQL("INSERT INTO hub.replacement_decision VALUES(?)", arrayOf(transactionId))
         } }
     }
 
-    internal class Replacement(val commit: () -> Unit, private val discard: () -> Unit) : java.io.Closeable {
+    internal class Replacement(private val publish: (() -> Unit) -> Unit, private val discard: () -> Unit) : java.io.Closeable {
+        fun commit(beforeDecision: () -> Unit = {}) = publish(beforeDecision)
         override fun close() = discard()
     }
 
-    fun prepareReplacement(next: SavedWorkspace): Replacement = synchronized(publication) {
+    fun prepareReplacement(next: SavedWorkspace, expected: SavedWorkspace? = null): Replacement = synchronized(publication) {
         recover()
-        val before = publication.saved ?: load()
+        val before = load()
+        if (expected != null) {
+            // Equal projected text does not identify a deleted and reimported thread.
+            val unchangedInstances = expected.threads().all { chat ->
+                val known = bindings?.get(chat.id)
+                known == null || known == publication.instances[chat.id]
+            }
+            check(editorEpoch == publication.replacementEpoch && unchangedInstances &&
+                (before == expected || decodeWorkspace(encodeWorkspace(before)) == decodeWorkspace(encodeWorkspace(expected)))) {
+                "The workspace changed in another editor"
+            }
+        }
         val old = before.threads().associateBy { it.id }
         val current = next.threads()
         val changes = current.filter { it != old[it.id] || before.drafts[it.id] != next.drafts[it.id] }
@@ -134,14 +263,18 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
             pending.writeSynced(plan.toString().toByteArray(Charsets.UTF_8))
         } catch (failure: Throwable) { pending.delete(); throw failure }
         val revision = publication.revision.value
-        Replacement(commit = {
+        Replacement(publish = { beforeDecision ->
             synchronized(publication) {
                 check(!decision.exists() && revision == publication.revision.value)
+                beforeDecision()
                 Files.move(pending.toPath(),decision.toPath(),ATOMIC_MOVE)
-                publication.saved = null
+                publication.replacementEpoch++
+                editorEpoch = publication.replacementEpoch
+                editorBase = null
+                bindings = null
                 publication.revision.value++
             }
-        }, discard = { pending.delete(); Unit })
+        }, discard = { pending.delete() })
     }
 
     // Enqueue before onCleared returns. A same-process reader can finish the handoff even if
@@ -170,9 +303,9 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         publication.uncertain?.let { throw it }
         if (!decision.exists()) return
         val plan = JSONObject(decision.readText())
-        applyChanges(plan.getJSONObject("index"),plan.getJSONArray("writes").rows().asSequence(),plan.getJSONArray("removed").strings(), plan.getString("id"))
+        applyReplacement(plan)
         check(decision.delete())
-        publication.saved = null
+        publication.instances = shared.admin().use { it.threadInstances() }
     }
 
     internal fun database(id: String): SQLiteDatabase = synchronized(publication) { recover(); shared.database(id) }
@@ -197,6 +330,13 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
     internal fun stageExport(id: String, stage: File) = synchronized(publication) {
         recover()
         shared.admin().use { db -> db.transaction {
+            // A document picker may return after the selected thread was deleted and reimported.
+            // An unbound transfer reader deliberately addresses the current catalog by logical ID.
+            bindings?.let { bound ->
+                check(editorEpoch == publication.replacementEpoch && bound[id] != null && bound[id] == db.threadInstance(id)) {
+                    "The selected conversation is no longer available in this editor"
+                }
+            }
             require(db.workspaceIndex().getJSONArray("threads").rows().any {
                 it.getString("id") == id && it.getString("collection") == "history"
             }) { "Save a conversation before exporting it" }
@@ -266,7 +406,9 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
             }
             checkNotNull(stagedState)
         }
-        publication.saved = null
+        val instance = shared.admin().use { checkNotNull(it.threadInstance(id)) }
+        bindings = bindings.orEmpty() + (id to instance)
+        publication.instances = publication.instances + (id to instance)
         publication.revision.value++
         result
     }
@@ -280,18 +422,6 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         otherUnsent.forEach { entry(it, "parked") }
         return JSONObject().put("settings", encodeWorkspace(copy(history = emptyList(), drafts = emptyMap(), unsent = null, otherUnsent = emptyList())))
             .put("threads", entries)
-    }
-
-    private data class Slot(val message: Message, val position: Int, val version: Int, val selected: Boolean, val turn: String)
-    private fun Conversation.slots(): Map<String, Slot> = buildMap {
-        var turn = ""
-        messages.forEachIndexed { position, row ->
-            if (position == 0 || row.role == Role.User) turn = row.chatTurnId()
-            val revisions = versions[row.id]
-            (revisions?.ordered(row) ?: listOf(row)).forEachIndexed { n, revision ->
-                check(put(revision.sourceId, Slot(revision, position, n, (revisions?.selected ?: 0) == n, turn)) == null)
-            }
-        }
     }
 
     private fun delta(old: Conversation?, chat: Conversation, draft: Draft?): JSONObject {
@@ -320,6 +450,14 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
     }
 }
 
+internal fun SQLiteDatabase.threadInstance(id: String): String? =
+    query("SELECT instance FROM hub.thread_registry WHERE thread_id=?", id).use { if (it.moveToFirst()) it.getString(0) else null }
+
+private fun SQLiteDatabase.threadInstances(): Map<String, String> =
+    query("SELECT thread_id,instance FROM hub.thread_registry").use { rows ->
+        buildMap { while (rows.moveToNext()) put(rows.getString(0), rows.getString(1)) }
+    }
+
 internal inline fun <T> SQLiteDatabase.transaction(block: () -> T): T {
     beginTransaction()
     try { return block().also { setTransactionSuccessful() } } finally { endTransaction() }
@@ -332,25 +470,28 @@ internal fun SQLiteDatabase.replaceRecord(owner: String, json: JSONObject?) {
     if (json != null) writeJson(owner, json)
 }
 
-internal fun SQLiteDatabase.applyDelta(data: JSONObject, preserveOwnerEnds: Boolean = false) = transaction {
+internal fun SQLiteDatabase.applyDelta(data: JSONObject) = transaction {
     data.optString("transaction").takeIf(String::isNotEmpty)?.let {
         replaceRecord("applied", JSONObject().put("transaction", it))
     }
     replaceRecord("thread", data.getJSONObject("thread"))
     replaceRecord("draft", data.optJSONObject("draft"))
+    applyRevisionChanges(data, data.getJSONArray("changes"))
+}
+
+internal fun SQLiteDatabase.applyRevisionChanges(data: JSONObject, changes: JSONArray) {
     for (id in data.getJSONArray("removed").strings()) {
         retireSource(id, data.getLong("observed"))
         execSQL("DELETE FROM chat_revision WHERE source=?", arrayOf(id))
         replaceRecord("body:" + id, null)
     }
-    for (row in data.getJSONArray("changes").rows()) {
+    for (row in changes.rows()) {
         val id = row.getString("source")
         check(!query("SELECT 1 FROM chat_source WHERE source=? AND deleted=1", id).use { it.moveToFirst() }) { "Deleted revision cannot be restored" }
         execSQL("INSERT OR REPLACE INTO chat_revision VALUES(?,?,?,?,?,?)", arrayOf(id, row.getString("slot"), row.getInt("position"),
             row.getInt("version"), row.getInt("selected"), row.getString("turn")))
         row.optJSONObject("body")?.let { body ->
-            val next = if (preserveOwnerEnds) preserveClosedReply(id, body) else body
-            replaceRecord("body:" + id, next)
+            replaceRecord("body:" + id, body)
         }
     }
     data.optJSONArray("forkPrefix")?.let { turns ->
@@ -362,29 +503,6 @@ internal fun SQLiteDatabase.applyDelta(data: JSONObject, preserveOwnerEnds: Bool
                 "INSERT OR IGNORE INTO chat_fork_source SELECT source FROM chat_revision WHERE source=?", arrayOf(source))
         }
     }
-}
-
-/** A checkpoint or another editor's earlier Stopped projection may arrive after the owner
- * committed its last stream update. Only translation and prompt deletion can edit that revision
- * in place. Editing the response itself allocates a different source. */
-private fun SQLiteDatabase.preserveClosedReply(source: String, body: JSONObject): JSONObject {
-    if (body.optString("role") != Role.Assistant.name) return body
-    val status = body.getString("status")
-    if (status != Generation.Stopped.name && status != Generation.Sending.name && status != Generation.Generating.name) return body
-    val ended = query("""SELECT data FROM evt WHERE eid=? AND kind='ENTITY_END' AND origin='CLIENT'
-        AND gen=? AND parent=gen""", "end:$source", "source:$source").use {
-        it.moveToFirst() && JSONObject(it.getString(0)).optString("outcome") == Outcome.INTERRUPTED.name
-    }
-    if (!ended) return body
-    val saved = readOptionalJson("body:$source") ?: return body
-    if (saved.optString("status") != Generation.Stopped.name) return body
-    if (status != Generation.Stopped.name) return saved
-    val current = readMessage(saved)
-    val incoming = readMessage(body)
-    val translation = if (incoming.text == current.text) incoming.translation else current.translation
-    val scrubbed = current.promptSourceId != null && incoming.promptSourceId == null
-    return writeMessage(if (scrubbed) current.copy(translation = translation, prompt = "",
-        promptSourceId = null, attachments = emptyList()) else current.copy(translation = translation))
 }
 
 private fun SQLiteDatabase.reconcileInterrupted(chat: Conversation, processId: String): Boolean {

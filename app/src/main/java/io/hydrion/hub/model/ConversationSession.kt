@@ -2,6 +2,7 @@ package io.hydrion.hub.model
 
 import io.hydrion.hub.timeline.Outcome
 import io.hydrion.hub.timeline.PlainChatTimeline
+import java.io.Closeable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlin.coroutines.EmptyCoroutineContext
@@ -50,8 +51,15 @@ internal class ConversationSession(
         val dispatch = threadStore?.let { ChatDispatch(it, chat.id, reply, commitAnswers) }
         return object : SessionExchange {
             private var observation: ReplyObservation? = null
+            private var activeReply: Closeable? = null
             override fun scheduled() {
                 if (measure) observation = ReplyObservation(monotonicMs)
+                activeReply = threadStore?.registerActiveReply(chat.id, reply.sourceId)
+            }
+
+            private fun releaseReply() {
+                activeReply?.close()
+                activeReply = null
             }
 
             override val context = (dispatch ?: EmptyCoroutineContext) + (meter ?: EmptyCoroutineContext) +
@@ -78,6 +86,7 @@ internal class ConversationSession(
             override fun terminal(reply: Message, outcome: Outcome) {
                 meter?.finished(reply)
                 dispatch?.observeTerminal(outcome)?.let(recordTerminal)
+                releaseReply()
             }
 
             override fun ownerClosed(reply: Message): Boolean {
@@ -85,13 +94,17 @@ internal class ConversationSession(
                 // Ordinary SQLite commits just this revision. The isolated recorder keeps its
                 // last committed checkpoint on teardown and finishes capture in finish().
                 dispatch?.ownerClosed(reply)
+                releaseReply()
                 return true
             }
 
             override suspend fun checkpoint() { capture?.checkpoint() }
-            override fun discard() { dispatch?.close() }
-            override suspend fun finish(outcome: Outcome?) {
+            override fun discard() {
                 dispatch?.close()
+                releaseReply()
+            }
+            override suspend fun finish(outcome: Outcome?) {
+                discard()
                 capture?.finish(outcome)
             }
         }

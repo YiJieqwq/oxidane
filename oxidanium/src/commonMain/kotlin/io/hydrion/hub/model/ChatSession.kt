@@ -257,7 +257,7 @@ abstract class ChatSession(
     private fun conversation(id: String): Conversation? =
         if (screen.current.id == id) screen.current else screen.history.firstOrNull { !it.archived && it.id == id }
 
-    private fun update(item: Conversation, activity: Boolean = false, restoredDraft: Draft? = null) {
+    private fun update(item: Conversation, activity: Boolean = false, draft: Draft? = null) {
         val s = screen
         val index = s.history.indexOfFirst { it.id == item.id }
         val history = when {
@@ -265,13 +265,14 @@ abstract class ChatSession(
             activity -> listOf(item) + s.history
             else -> s.history
         }
+        if (draft != null) rememberDraft(item.id, draft)
         mutable.value = s.copy(current = if (s.current.id == item.id) item else s.current,
-            draft = if (s.current.id == item.id && restoredDraft != null) restoredDraft else s.draft,
+            draft = if (s.current.id == item.id && draft != null) draft else s.draft,
             history = if (activity) history.sortedByDescending { it.updatedAt } else history)
     }
 
-    private fun touch(item: Conversation, restoredDraft: Draft? = null) {
-        update(item.copy(updatedAt = now()), activity = true, restoredDraft = restoredDraft)
+    private fun touch(item: Conversation, draft: Draft? = null) {
+        update(item.copy(updatedAt = now()), activity = true, draft = draft)
     }
 
     private fun choose(item: Conversation, history: List<Conversation> = screen.history) {
@@ -414,10 +415,14 @@ abstract class ChatSession(
         save()
     }
 
+    private fun rememberDraft(id: String, draft: Draft) {
+        if (draft == Draft()) drafts.remove(id) else drafts[id] = draft
+    }
+
     private fun changeDraft(draft: Draft) {
         if (draft == screen.draft) return
         dictatedDrafts.remove(screen.current.id)
-        if (draft == Draft()) drafts.remove(screen.current.id) else drafts[screen.current.id] = draft
+        rememberDraft(screen.current.id, draft)
         mutable.value = screen.copy(draft = draft)
         if (durableThreads || hasSeveral || screen.modeLocked || screen.current.id == restoredUnsentId) save()
     }
@@ -463,20 +468,21 @@ abstract class ChatSession(
         } ?: return
         val title = if (!s.modeLocked && s.current.title == "新会话")
             user.text.ifBlank { draft.attachments.first().name }.lineSequence().first().take(32) else s.current.title
-        changeDraft(draft.copy(text = "", attachments = emptyList()))
-        if (restoreDraftOnError) dictatedDrafts[s.current.id] = s.draft
+        if (restoreDraftOnError) dictatedDrafts[s.current.id] = s.draft else dictatedDrafts.remove(s.current.id)
         lastThreads[s.current.assistantId] = s.current.id
-        generate(s.current.copy(title = title, titleSourceId = if (!s.modeLocked && s.current.title == "新会话") user.sourceId else s.current.titleSourceId, messages = s.current.messages + user + response), response, freshSend = true)
+        val chat = s.current.copy(title = title, titleSourceId = if (!s.modeLocked && s.current.title == "新会话") user.sourceId else s.current.titleSourceId,
+            messages = s.current.messages + user + response)
+        generate(chat, response, draftAfterSend = draft.copy(text = "", attachments = emptyList()))
     }
 
     private fun generate(chat: Conversation, response: Message, retry: Boolean = false, openBranch: Boolean = false,
-                         freshSend: Boolean = false) {
+                         draftAfterSend: Draft? = null) {
         if (closed) return
         val id = chat.id
         val mode = chat.mode
         val profile = assistant(chat.assistantId).takeIf { mode == Mode.Chat && response.imageInvocation == null }
         val history = replyHistory(chat.messages, response, chat.contextStart, profile?.contextLimit)
-        val exchange = prepareTurn(SessionRequest(chat, response, history, retry, profile, freshSend))
+        val exchange = prepareTurn(SessionRequest(chat, response, history, retry, profile, freshSend = draftAfterSend != null))
         val run = ReplyGeneration(id, response)
         val job = scope.launch(exchange.context, start = CoroutineStart.LAZY) {
             var cancelled = false
@@ -511,7 +517,8 @@ abstract class ChatSession(
         // Publish Sending only after installing the attempt: an observer may immediately stop or retry.
         exchange.scheduled()
         attempts[id] = GenerationAttempt(run, job, chat.messages, exchange)
-        if (openBranch) choose(chat, listOf(chat) + screen.history) else touch(chat)
+        // Clearing an unsent draft and adding its first turn share one published workspace.
+        if (openBranch) choose(chat, listOf(chat) + screen.history) else touch(chat, draftAfterSend)
         save()
         job.start()
     }
@@ -536,7 +543,6 @@ abstract class ChatSession(
             attempts.remove(conversationId)
             attempt?.checkpointTimer?.cancel()
             val restoredDraft = dictatedDrafts.remove(conversationId)?.takeIf { reply.status == Generation.Error }
-            if (restoredDraft != null) drafts[conversationId] = restoredDraft
             val savedByOwner = if (ownerClosed) attempt?.exchange?.ownerClosed(reply) == true else {
                 attempt?.exchange?.terminal(reply, terminal)
                 false

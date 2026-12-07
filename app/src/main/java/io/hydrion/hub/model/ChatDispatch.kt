@@ -13,9 +13,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** One locally observed generation outcome. The request IDs were reserved by this exact dispatch. */
-internal class ChatTerminal(val thread: String, private val source: String, private val process: String,
+internal class ChatTerminal(val thread: String, private val instance: String, private val source: String, private val process: String,
     private val requests: List<String>, private val outcome: Outcome, private val observed: Long, private val elapsed: Long) {
     fun write(db: SQLiteDatabase, finalReply: Message? = null) {
+        if (db.threadInstance(thread) != instance) return
         val gen = "source:" + source
         if (db.hasGenerationEnd(gen)) return
         if (requests.none { id -> db.query("""SELECT 1 FROM evt r JOIN evt g ON r.parent=g.eid AND r.gen=g.eid
@@ -46,6 +47,7 @@ internal class ChatDispatch(private val store: ThreadChatStore, private val thre
     companion object Key : CoroutineContext.Key<ChatDispatch>
     var inputs: List<Message> = emptyList()
     private val requests = mutableListOf<String>()
+    private var instance = store.editorInstance(thread)
     private var closed = false
     private var terminal: ChatTerminal? = null
     private var historyOwnsTerminal: Boolean? = null
@@ -60,7 +62,7 @@ internal class ChatDispatch(private val store: ThreadChatStore, private val thre
         if (historyOwnsTerminal == null && (!closed || forHistory)) {
             closed = true
             historyOwnsTerminal = forHistory
-            if (requests.isNotEmpty()) terminal = ChatTerminal(thread, reply.sourceId, store.processId,
+            if (requests.isNotEmpty()) terminal = ChatTerminal(thread, checkNotNull(instance), reply.sourceId, store.processId,
                 requests.toList(), outcome, System.currentTimeMillis(), elapsed())
         }
         return terminal.takeIf { historyOwnsTerminal == forHistory }
@@ -68,11 +70,24 @@ internal class ChatDispatch(private val store: ThreadChatStore, private val thre
 
     @Synchronized fun close() { closed = true }
 
+    @Synchronized private fun bindEditorInstance(current: String?): String? {
+        check(!closed) { "Generation already ended" }
+        // A new draft may first acquire its registry row when the initial history flush commits.
+        if (instance == null) instance = current
+        check(instance == current) { "Conversation instance changed" }
+        return current
+    }
+
     suspend fun beforeWrite(local: Boolean = false): String {
-        check(withContext(Dispatchers.Main.immediate) { flush() }) { "Chat could not be saved before dispatch" }
+        val expected = withContext(Dispatchers.Main.immediate) {
+            bindEditorInstance(store.editorInstance(thread))
+            check(flush()) { "Chat could not be saved before dispatch" }
+            checkNotNull(bindEditorInstance(store.editorInstance(thread))) { "Conversation is no longer available" }
+        }
         val key = newId()
         withContext(Dispatchers.IO) {
             store.thread(thread) { db ->
+                check(db.threadInstance(thread) == expected) { "Conversation instance changed" }
                 check(!db.hasGenerationEnd("source:" + reply.sourceId)) { "Generation already ended" }
                 synchronized(this@ChatDispatch) {
                     check(!closed) { "Generation already ended" }
@@ -93,8 +108,9 @@ internal class ChatDispatch(private val store: ThreadChatStore, private val thre
 
     suspend fun written(request: String, resultSlots: Set<Int> = emptySet()) = withContext(Dispatchers.IO + NonCancellable) {
         require(resultSlots.all { it >= 0 })
-        if (!synchronized(this@ChatDispatch) { request in requests }) return@withContext
+        val expected = synchronized(this@ChatDispatch) { if (request in requests) instance else null } ?: return@withContext
         store.finishIfPresent(thread) { db ->
+            if (db.threadInstance(thread) != expected) return@finishIfPresent
             val declaration = db.query("""SELECT r.data FROM evt r WHERE r.eid=? AND r.kind='REQUEST'
                 AND r.parent=? AND r.gen=r.parent AND r.clock_run=? AND NOT EXISTS (
                     SELECT 1 FROM evt w WHERE w.kind='REQUEST_WRITTEN' AND w.parent=r.eid)""",

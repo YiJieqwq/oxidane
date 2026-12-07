@@ -16,6 +16,46 @@ import org.robolectric.annotation.SQLiteMode
 class ThreadStorePublicationTest {
     @get:Rule val files = TemporaryFolder()
 
+    @Test fun wholeBackupRequiresThePreviewedWorkspaceAtPreparationAndPublication() {
+        val root = files.newFolder("backup")
+        val owner = ThreadChatStore(root)
+        fun thread(id: String, time: Long) = Conversation(id = id, updatedAt = time,
+            messages = listOf(Message(role = Role.User, text = id)))
+        val first = thread("original", 100)
+        val saved = SavedWorkspace(history = listOf(first))
+        val incoming = SavedWorkspace(history = listOf(thread("imported", 300)))
+        assertTrue(owner.write(HistoryChanges().full(saved)))
+        val preview = owner.load()
+        val staleMerge = mergeBackup(preview, incoming)
+
+        val peer = ThreadChatStore(root)
+        val peerChanges = HistoryChanges()
+        val second = thread("peer", 200)
+        val added = peer.load().copy(history = listOf(second, first), drafts = mapOf(second.id to Draft("peer draft")))
+        assertTrue(peer.write(peerChanges.full(added)))
+        // The normal backup path flushes the opening editor before it compares the preview.
+        assertTrue(owner.write(HistoryChanges().full(preview)))
+        assertThrows(IllegalStateException::class.java) {
+            owner.prepareReplacement(staleMerge, expected = preview).use { it.commit() }
+        }
+        assertEquals(added, ThreadChatStore(root).load())
+
+        val edited = added.copy(drafts = mapOf(second.id to Draft("edited after preparation")))
+        owner.prepareReplacement(mergeBackup(added, incoming), expected = added).use { pending ->
+            assertTrue(peer.write(peerChanges.full(edited)))
+            assertThrows(IllegalStateException::class.java) {
+                pending.commit { fail("Stale preview must not publish a rollback point") }
+            }
+        }
+        assertEquals(edited, ThreadChatStore(root).load())
+
+        val refreshed = owner.load()
+        val accepted = mergeBackup(refreshed, incoming)
+        owner.prepareReplacement(accepted, expected = refreshed).use { it.commit() }
+        assertFalse(peer.write(peerChanges.full(saved)))
+        assertEquals(accepted, ThreadChatStore(root).load())
+    }
+
     @Test fun preparationsStayPrivateAndACommittedDecisionIsRolledForwardOnColdOpen() {
         val root = files.newFolder("threads")
         val source = ThreadChatStore(root)
