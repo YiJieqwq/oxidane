@@ -2160,7 +2160,7 @@ class ComposerPanelJourneyTest {
     }
 
     @Test @Config(qualifiers = "zh-rCN-w393dp-h851dp-night-xxhdpi")
-    fun oxidaneOutlineOpensTheControlPanelAndPreservesTheDraft() {
+    fun composerOrganizerOpensTheControlPanelAndPreservesTheDraft() {
         val tools = toolbox.assertIsEnabled().assertHasClickAction()
         val area = tools.fetchSemanticsNode().boundsInRoot
         val density = ui.density.density
@@ -2178,14 +2178,17 @@ class ComposerPanelJourneyTest {
         fun pixel(x: Float, y: Float) = frame.getPixel((left + x * unit).toInt(), (top + y * unit).toInt())
         val ink = Color.rgb(0xF8, 0xFA, 0xFC)
         val background = pixel(0f, 12f)
-        assertEquals("Upper lobe", ink, pixel(8.8f, 3.25f))
-        assertEquals("Lower lobe", ink, pixel(8.8f, 20.75f))
-        assertEquals("Main ring", ink, pixel(19.8f, 12f))
-        assertEquals("Chevron", ink, pixel(11.08f, 12f))
-        assertEquals("Underscore", ink, pixel(14.4f, 14.2f))
-        assertEquals("Open ring interior", background, pixel(15f, 10f))
+        fun hasInkIn(xs: IntRange, ys: IntRange) =
+            xs.any { x -> ys.any { y -> pixel(x.toFloat(), y.toFloat()) == ink } }
+        assertTrue("Left item protrudes from the pocket", hasInkIn(4..10, 2..7))
+        assertTrue("Right item protrudes from the pocket", hasInkIn(14..20, 2..7))
+        assertEquals("Left pocket wall", ink, pixel(3.3f, 16f))
+        assertEquals("Right pocket wall", ink, pixel(20.7f, 16f))
+        assertEquals("Pocket handle", ink, pixel(12f, 14.65f))
+        assertTrue("The base spans the pocket", (7..17).all { x -> pixel(x.toFloat(), 21.95f) == ink })
+        assertEquals("The lower pocket is hollow", background, pixel(12f, 18f))
         assertEquals("Transparent corners", background, pixel(2f, 2f))
-        capture("composer-control-panel-oxidane", frame)
+        capture("composer-control-panel-organizer", frame)
         tools.performTouchInput { click(center) }
         tag("chat-tools-page").assertIsDisplayed()
         back()
