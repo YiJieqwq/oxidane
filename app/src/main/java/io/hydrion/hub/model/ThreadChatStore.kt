@@ -198,11 +198,9 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         }
         // Validate catalog ownership and draft conflicts before allocating any new files.
         val current = db.workspaceIndex()
-        val merged = mergeEditorIndex(current, before.index(), after.index(), editable) { id ->
-            additions[id] ?: run {
-                shared.scope(db, id)
-                readConversation(db.readJson("thread"))
-            }
+        val recent = recentEditorThreads(before.history, after.history, editable)
+        val merged = mergeEditorIndex(current, before.index(), after.index(), editable, recent) { id ->
+            additions[id] ?: shared.threadMetadata(db, id)
         }
         for ((id, chat) in additions) {
             storage.register(db, id, storage.prepare(chat))

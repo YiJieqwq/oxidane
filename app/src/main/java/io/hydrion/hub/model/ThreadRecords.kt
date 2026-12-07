@@ -1,5 +1,6 @@
 package io.hydrion.hub.model
 
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDatabaseCorruptException
 import io.hydrion.hub.timeline.query
@@ -26,16 +27,18 @@ internal fun SQLiteDatabase.writeJson(owner: String, data: JSONObject) {
 }
 
 internal fun SQLiteDatabase.readOptionalJson(owner: String): JSONObject? =
-    query("SELECT part,bytes FROM saved_part WHERE owner=? ORDER BY part", owner).use { rows ->
-        if (!rows.moveToFirst()) return@use null
-        val output = ByteArrayOutputStream()
-        var expected = 0
-        do {
-            check(rows.getInt(0) == expected++)
-            output.write(rows.getBlob(1))
-        } while (rows.moveToNext())
-        JSONObject(output.toString(Charsets.UTF_8.name()))
-    }
+    query("SELECT part,bytes FROM saved_part WHERE owner=? ORDER BY part", owner).use { it.readJsonParts() }
+
+internal fun Cursor.readJsonParts(): JSONObject? {
+    if (!moveToFirst()) return null
+    val output = ByteArrayOutputStream()
+    var expected = 0
+    do {
+        check(getInt(0) == expected++)
+        output.write(getBlob(1))
+    } while (moveToNext())
+    return JSONObject(output.toString(Charsets.UTF_8.name()))
+}
 
 internal fun SQLiteDatabase.readJson(owner: String) = requireNotNull(readOptionalJson(owner)) { "Missing stored record" }
 

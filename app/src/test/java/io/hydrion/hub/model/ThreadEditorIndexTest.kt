@@ -105,6 +105,59 @@ class ThreadEditorIndexTest {
         assertEquals(listOf(c.id, f.id, a.id, b.id), order())
     }
 
+    @Test fun concurrentActivitiesMergeByCommittedTimeIncludingTiesAndConflatedUpdates() {
+        val root = temp.newFolder()
+        val local = ThreadChatStore(root)
+        val peer = ThreadChatStore(root)
+        val localChanges = HistoryChanges()
+        val peerChanges = HistoryChanges()
+        val a = Conversation(id = "a", updatedAt = 40)
+        val b = Conversation(id = "b", updatedAt = 30)
+        val c = Conversation(id = "c", updatedAt = 20)
+        val d = Conversation(id = "d", updatedAt = 10)
+        val initial = SavedWorkspace(history = listOf(a, b, c, d))
+        check(local.write(localChanges.full(initial)))
+        val other = peer.load()
+        val activeB = b.copy(title = "Peer updated B", updatedAt = 80)
+        check(peer.write(peerChanges.full(other.copy(history = listOf(activeB, a, c, d)))))
+        // A single conflated local save reports C and D. B's newer metadata never reached this window.
+        val activeC = c.copy(title = "Local updated C", updatedAt = 80)
+        val activeD = d.copy(title = "Local updated D", updatedAt = 60)
+        check(local.write(localChanges.full(initial.copy(history = listOf(activeC, activeD, a, b)))))
+        fun assertHistory(vararg expected: Conversation) {
+            val rows = ThreadChatStore(root).load().history
+            assertEquals(expected.map { it.id to it.updatedAt }, rows.map { it.id to it.updatedAt })
+            assertEquals(expected.map { it.title }, rows.map { it.title })
+        }
+        assertHistory(activeB, activeC, activeD, a)
+        // C is already first locally. Its next activity must still pass B in the shared catalog.
+        val bumpedC = activeC.copy(updatedAt = 100)
+        check(local.write(localChanges.full(initial.copy(history = listOf(bumpedC, activeD, a, b)))))
+        assertHistory(bumpedC, activeB, activeD, a)
+        // D reached 110 first, followed by C in the same tick. The final local tie order is observable.
+        val sameTickD = activeD.copy(updatedAt = 110)
+        val sameTickC = bumpedC.copy(updatedAt = 110)
+        check(local.write(localChanges.full(initial.copy(history = listOf(sameTickD, sameTickC, a, b)))))
+        assertHistory(sameTickD, sameTickC, activeB, a)
+    }
+
+    @Test fun firstActivityAfterColdSortingMergesWithPeerActivity() {
+        val root = temp.newFolder()
+        val local = ThreadChatStore(root)
+        val peer = ThreadChatStore(root)
+        val a = Conversation(id = "a", updatedAt = 3)
+        val b = Conversation(id = "b", updatedAt = 2)
+        val c = Conversation(id = "c", updatedAt = 4)
+        val initial = SavedWorkspace(history = listOf(a, b, c)) // Imported C was appended.
+        check(local.write(HistoryChanges().full(initial)))
+        val peerBase = peer.load()
+        val recentA = a.copy(updatedAt = 8)
+        check(peer.write(HistoryChanges().full(peerBase.copy(history = listOf(recentA, c, b)))))
+        val recentB = b.copy(updatedAt = 9)
+        check(local.write(HistoryChanges().full(initial.copy(history = listOf(recentB, c, a)))))
+        assertEquals(listOf(recentB, recentA, c), ThreadChatStore(root).load().history)
+    }
+
     @Test fun staleNavigationToAnArchivedThreadKeepsTheLastValidLocation() {
         val root = temp.newFolder()
         val current = Conversation(id = "current")

@@ -49,9 +49,55 @@ private fun editorOrder(live: List<String>, before: List<String>, after: List<St
     }
 }
 
+/** ChatSession uses a stable descending sort on activity. An independently specified order still goes through editorOrder. */
+internal fun recentEditorThreads(before: List<Conversation>, after: List<Conversation>, editable: Set<String>): Set<String> {
+    if (before === after) return emptySet()
+    if ((1 until after.size).any { after[it - 1].updatedAt < after[it].updatedAt }) return emptySet()
+    val previous = before.associateBy { it.id }
+    val active = after.mapNotNullTo(mutableSetOf()) {
+        if (it.id in editable && previous[it.id]?.updatedAt != it.updatedAt) it.id else null
+    }
+    if (active.isEmpty()) return active
+    val unchanged = after.mapNotNull { if (it.id in previous && it.id !in active) it.id else null }
+    val ids = unchanged.toSet()
+    val original = before.filter { it.id in ids }
+    if (original.map { it.id } == unchanged) return active
+    // A cold editor sorts the catalog, which may still have a just-imported row appended.
+    // A stable sort may normalize unequal times; a reordered tie still needs explicit conflict checks.
+    return if (original.sortedByDescending { it.updatedAt }.map { it.id } == unchanged) active else emptySet()
+}
+
+/** Reinsert only this editor's activity into the current order, using timestamps from the same transaction. */
+private fun recentOrder(live: List<String>, after: List<String>, active: Set<String>, updatedAt: (String) -> Long): List<String> {
+    // Keep the live slots for existing IDs. A new ID gets its editor placement as the tie-breaker.
+    val baseline = editorOrder(live, emptyList(), after, emptySet())
+    val slots = baseline.withIndex().filter { it.value in active }.sortedByDescending { updatedAt(it.value) }
+    // A conflated batch can touch several threads in one clock tick. Its final order identifies
+    // their sequence; the slots still keep concurrent equal-time peers in their live positions.
+    val moved = after.filter { it in active }.sortedByDescending(updatedAt)
+    var i = 0
+    return buildList {
+        for ((slot, id) in baseline.withIndex()) {
+            if (id in active) continue
+            if (i < moved.size) {
+                val time = updatedAt(id)
+                while (i < moved.size) {
+                    val item = moved[i]
+                    val activity = updatedAt(item)
+                    if (activity < time || (activity == time && slots[i].index > slot)) break
+                    add(item)
+                    i++
+                }
+            }
+            add(id)
+        }
+        while (i < moved.size) add(moved[i++])
+    }
+}
+
 /** Merge against the live registry. The caller supplies metadata from the same write transaction. */
 internal fun mergeEditorIndex(stored: JSONObject, before: JSONObject, after: JSONObject, editable: Set<String>,
-    readThread: (String) -> Conversation): JSONObject {
+    recent: Set<String>, readThread: (String) -> Conversation): JSONObject {
     val live = EditorIndex.read(stored)
     val old = EditorIndex.read(before)
     val next = EditorIndex.read(after)
@@ -116,7 +162,9 @@ internal fun mergeEditorIndex(stored: JSONObject, before: JSONObject, after: JSO
     for (kind in listOf("history", "unsent", "parked")) {
         val existing = live.rows.keys.filter { rows[it] == kind && live.rows[it] == kind }
         val requestedOrder = next.rows.keys.filter { rows[it] == kind }
-        val ordered = editorOrder(existing, old.rows.filterValues { it == kind }.keys.toList(), requestedOrder, editable)
+        val ordered = if (kind == "history" && recent.isNotEmpty()) {
+            recentOrder(existing, requestedOrder, recent) { metadata(it).updatedAt }
+        } else editorOrder(existing, old.rows.filterValues { it == kind }.keys.toList(), requestedOrder, editable)
         // A change of selected assistant can move a foreign draft between active and parked.
         for (id in ordered + (rows.filterValues { it == kind }.keys - ordered.toSet())) {
             entries.put(JSONObject().put("id", id).put("collection", kind))

@@ -20,6 +20,7 @@ import java.io.InputStream
 import java.io.SequenceInputStream
 import java.net.HttpURLConnection
 import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -38,6 +39,7 @@ class ChatOwnerTest : PlainChatFixture() {
         val tailRead = CountDownLatch(1)
         val finish = CountDownLatch(1)
         val disconnected = CountDownLatch(1)
+        val requestBodies = CopyOnWriteArrayList<String>()
 
         private fun part(bytes: String, entered: CountDownLatch, gate: CountDownLatch): InputStream =
             object : ByteArrayInputStream(bytes.encodeToByteArray()) {
@@ -70,7 +72,12 @@ class ChatOwnerTest : PlainChatFixture() {
                 exchange.release.countDown()
                 exchange.finish.countDown()
             }
-            override fun getOutputStream() = ByteArrayOutputStream()
+            override fun getOutputStream() = object : ByteArrayOutputStream() {
+                override fun close() {
+                    super.close()
+                    exchange.requestBodies += toByteArray().decodeToString()
+                }
+            }
             override fun getResponseCode() = 200
             override fun getContentType() = "text/event-stream"
             override fun getInputStream() = exchange.body()
@@ -221,6 +228,177 @@ class ChatOwnerTest : PlainChatFixture() {
             screen.runOnIdle { owner.viewModelStore.clear(); peerOwner.viewModelStore.clear() }
             allowHttp.forEach { it.complete(Unit) }
             exchange.release.countDown()
+        }
+    }
+
+    @Test fun orderEnd() = orderRace(delayedEnd = true)
+
+    @Test fun orderSend() = orderRace(delayedEnd = false)
+
+    private fun orderRace(delayedEnd: Boolean) {
+        val app = isolatedApp()
+        val storage = ThreadChatStore(AppRestoreStore.current(app).threads(app.filesDir))
+        fun seed(name: String, at: Long) = Conversation(title = name, updatedAt = at,
+            messages = listOf(Message(role = Role.User, text = "$name seed")))
+        val c = seed("Thread C", 3)
+        val b = seed("Thread B", 2)
+        val a = seed("Thread A", 1)
+        val initial = SavedWorkspace(history = listOf(c, b, a))
+        check(storage.write(HistoryChanges().full(initial)))
+        val windows = listOf(owner, object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() })
+        val aReply = Exchange("Reply from A")
+        val bReply = Exchange("B partial", if (delayedEnd) " and B final text" else "")
+        val cReply = Exchange("Reply from C")
+        val calls = AtomicInteger()
+        val exchanges = if (delayedEnd) listOf(bReply, cReply, aReply) else listOf(aReply, bReply)
+        val wire = transport(exchanges, calls)
+        val stream: ChatStream = { protocol, request, reply ->
+            check(protocol == ChatProtocol.ResponsesHttp)
+            wire.stream(request, reply)
+        }
+        val model = ProviderModel("owner", "Fixture")
+        val provider = Provider("fixture", Mode.Chat, "Fixture", ChatProtocol.ResponsesHttp.label,
+            "https://fixture.invalid/v1", listOf(model))
+        fun window(which: Int): HubViewModel = attach(app, null, windows[which], stream)
+        fun configure(vm: HubViewModel) = screen.runOnIdle { vm.providers.save(provider, "fixture-key", model.id) }
+        fun open(vm: HubViewModel, target: Conversation) {
+            screen.runOnIdle { vm.openConversation(target.id) }
+            assertEquals(target.id, vm.state.value.current.id)
+        }
+        fun prompt(target: Conversation) = "Send from ${target.title}"
+        fun draft(vm: HubViewModel, target: Conversation) {
+            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement(prompt(target))
+            until("Persisted unsent draft for ${target.title}") {
+                vm.state.value.draft.text == prompt(target) &&
+                    storage.database(target.id).use { it.readChat(target.id).second?.text == prompt(target) }
+            }
+        }
+        val saveError = app.getString(R.string.chat_timeline_save_failed)
+        fun sendDraft(vm: HubViewModel, target: Conversation, exchange: Exchange): String {
+            assertEquals(prompt(target), vm.state.value.draft.text)
+            screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performClick()
+            until("HTTP body or a send failure for ${target.title}") {
+                exchange.waiting.count == 0L && vm.state.value.current.messages.last().text == exchange.partial ||
+                    vm.errors.value[target.id] != null || vm.notice.value == saveError ||
+                    vm.state.value.current.messages.last().status == Generation.Error
+            }
+            assertEquals("One actual HTTP body for ${target.title}", 1, exchange.requestBodies.size)
+            assertTrue(exchange.requestBodies.single().contains(prompt(target)))
+            assertEquals(exchange.partial, vm.state.value.current.messages.last().text)
+            val source = vm.state.value.current.messages.last().sourceId
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            until("Durable partial reply for ${target.title}") {
+                read(storage, target.id, source).let { it.text == exchange.partial && it.status.isActive }
+            }
+            assertTrue(ends(storage, target.id, source).isEmpty())
+            return source
+        }
+        fun complete(vm: HubViewModel, target: Conversation, exchange: Exchange, source: String) {
+            exchange.release.countDown()
+            exchange.finish.countDown()
+            until("Window observed ${target.title} completion") {
+                vm.state.value.history.single { it.id == target.id }.messages.last().status == Generation.Completed
+            }
+            until("Saved completion or save failure for ${target.title}") {
+                ends(storage, target.id, source).isNotEmpty() || vm.notice.value == saveError
+            }
+            assertEquals("Durable completion for ${target.title}", Generation.Completed, read(storage, target.id, source).status)
+            assertEquals(Outcome.COMPLETED, ends(storage, target.id, source).single().outcome)
+        }
+        fun order(vararg chats: Conversation) = assertEquals(chats.map { it.id }, storage.load().history.map { it.id })
+        val expected = linkedMapOf<Conversation, Pair<String, Exchange>>()
+        try {
+            val first = window(0)
+            configure(first)
+            open(first, b)
+            draft(first, b)
+            order(c, b, a)
+            if (delayedEnd) {
+                expected[b] = sendDraft(first, b, bReply) to bReply
+                open(first, c)
+                draft(first, c)
+                val cSource = sendDraft(first, c, cReply)
+                complete(first, c, cReply, cSource)
+                expected[c] = cSource to cReply
+                order(c, b, a)
+            }
+            val second = window(1)
+            configure(second)
+            open(second, a)
+            draft(second, a)
+            val aSource = sendDraft(second, a, aReply)
+            complete(second, a, aReply, aSource)
+            expected[a] = aSource to aReply
+            order(a, c, b)
+
+            if (delayedEnd) {
+                val source = expected.getValue(b).first
+                bReply.release.countDown()
+                until("First window observed B's late text while C is selected") {
+                    bReply.tailRead.count == 0L && first.state.value.history.single { it.id == b.id }.messages.last().text ==
+                        bReply.partial + bReply.tail
+                }
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+                until("B's late text committed before HTTP termination") {
+                    read(storage, b.id, source).let { it.status.isActive && it.text == bReply.partial + bReply.tail }
+                }
+                assertTrue(ends(storage, b.id, source).isEmpty())
+                complete(first, b, bReply, source)
+            } else {
+                assertSame(first, window(0))
+                assertEquals(b.id, first.state.value.current.id)
+                assertEquals(prompt(b), first.state.value.draft.text)
+                val source = sendDraft(first, b, bReply)
+                expected[b] = source to bReply
+                complete(first, b, bReply, source)
+            }
+            fun verify(disk: ThreadChatStore) {
+                val saved = disk.load()
+                assertEquals(listOf(b.id, a.id, c.id), saved.history.map { it.id })
+                for (t in listOf(a, b, c)) {
+                    val row = saved.history.single { it.id == t.id }
+                    val generated = expected[t]
+                    val expectedTexts = if (generated == null) listOf(t.messages.single().text) else {
+                        val (source, exchange) = generated
+                        assertEquals(source, row.messages.last().sourceId)
+                        assertEquals(Generation.Completed, row.messages.last().status)
+                        val ending = ends(disk, t.id, source).single()
+                        assertEquals(Origin.CLIENT, ending.origin)
+                        assertEquals(Outcome.COMPLETED, ending.outcome)
+                        listOf(t.messages.single().text, prompt(t), exchange.partial + exchange.tail)
+                    }
+                    assertEquals(expectedTexts, row.messages.map { it.text })
+                    assertTrue(saved.drafts[t.id]?.text.isNullOrEmpty())
+                    disk.database(t.id).use { db ->
+                        db.query("SELECT eid,kind,parent,gen FROM evt WHERE kind IN ('REQUEST','REQUEST_WRITTEN','ENTITY_END') ORDER BY seq").use { rows ->
+                            if (generated != null) {
+                                val gen = "source:" + generated.first
+                                var request = ""
+                                for (kind in listOf("REQUEST", "REQUEST_WRITTEN", "ENTITY_END")) {
+                                    assertTrue(rows.moveToNext())
+                                    assertEquals(kind, rows.getString(1))
+                                    assertEquals(gen, rows.getString(3))
+                                    assertEquals(if (kind == "REQUEST_WRITTEN") request else gen, rows.getString(2))
+                                    if (kind == "REQUEST") request = rows.getString(0)
+                                }
+                            }
+                            assertFalse(rows.moveToNext())
+                        }
+                    }
+                }
+            }
+            verify(storage)
+            screen.runOnIdle { windows.forEach { it.viewModelStore.clear() } }
+            val reopened = attach(app, null, ResponsesTransport { error("Cold reading must not send") })
+            verify(requireNotNull(reopened.threadStore))
+            screen.runOnIdle { reopened.openConversation(b.id) }
+            assertEquals(expected.getValue(b).first, reopened.state.value.current.messages.last().sourceId)
+            assertEquals("", reopened.state.value.draft.text)
+            assertEquals(exchanges.size, calls.get())
+            assertTrue(exchanges.all { it.requestBodies.size == 1 })
+        } finally {
+            exchanges.forEach { it.release.countDown(); it.finish.countDown() }
+            screen.runOnIdle { windows.forEach { it.viewModelStore.clear() } }
         }
     }
 

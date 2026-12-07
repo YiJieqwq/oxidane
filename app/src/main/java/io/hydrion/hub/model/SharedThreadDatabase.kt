@@ -78,6 +78,11 @@ internal class SharedThreadDatabase(val file: File) {
     fun contains(db: SQLiteDatabase, id: String): Boolean =
         db.query("SELECT 1 FROM hub.thread_registry WHERE thread_id=?", id).use { it.moveToFirst() }
 
+    /** The catalog writer reads current metadata inside its transaction without remounting the thread views. */
+    fun threadMetadata(db: SQLiteDatabase, id: String): Conversation =
+        db.query("SELECT part, bytes FROM hub.s_saved_part WHERE thread_id=? AND owner='thread' ORDER BY part", id)
+            .use { readConversation(checkNotNull(it.readJsonParts()) { "Missing thread metadata" }) }
+
     fun removeThread(id: String) = admin().use { removeThread(it, id) }
     fun removeThread(db: SQLiteDatabase, id: String) {
         db.execSQL("DELETE FROM hub.thread_registry WHERE thread_id=?", arrayOf(id))
