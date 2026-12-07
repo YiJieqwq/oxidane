@@ -28,6 +28,11 @@ interface SessionExchange {
     suspend fun stream(recordAnswer: (Message) -> Unit): Flow<Message>
     fun observe(snapshot: Message, fromStream: Boolean): Message = snapshot
     fun terminal(reply: Message, outcome: Outcome) {}
+    /** Return true when the host commits this exact revision independently of a workspace save. */
+    fun ownerClosed(reply: Message): Boolean {
+        terminal(reply, Outcome.INTERRUPTED)
+        return false
+    }
     suspend fun checkpoint() {}
     fun discard() {}
     suspend fun finish(outcome: Outcome?) {}

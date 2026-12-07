@@ -122,6 +122,11 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
                         else "本地历史保存失败，请检查设备存储空间。"
                 }
             }
+            try {
+                threadStore?.flushOwnerEnds()
+            } catch (_: Exception) {
+                mutableNotice.value = app.getString(io.hydrion.hub.R.string.chat_timeline_save_failed)
+            }
         }
         viewModelScope.launch {
             try {
@@ -418,6 +423,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     fun preparePrompt(id: String) = session.preparePrompt(id)
 
     override fun onCleared() {
+        session.close()
         writes.close()
         super.onCleared()
     }

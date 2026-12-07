@@ -15,13 +15,21 @@ import org.json.JSONObject
 /** One locally observed generation outcome. The request IDs were reserved by this exact dispatch. */
 internal class ChatTerminal(val thread: String, private val source: String, private val process: String,
     private val requests: List<String>, private val outcome: Outcome, private val observed: Long, private val elapsed: Long) {
-    fun write(db: SQLiteDatabase) {
+    fun write(db: SQLiteDatabase, finalReply: Message? = null) {
         val gen = "source:" + source
         if (db.hasGenerationEnd(gen)) return
         if (requests.none { id -> db.query("""SELECT 1 FROM evt r JOIN evt g ON r.parent=g.eid AND r.gen=g.eid
             JOIN chat_source s ON s.event=g.eid WHERE r.eid=? AND r.kind='REQUEST' AND r.origin='CLIENT'
             AND r.clock_run=? AND r.turn=g.turn AND g.eid=? AND g.kind='GENERATION' AND g.origin='CLIENT' AND g.gen=g.eid
             AND g.subject=s.source AND s.source=? AND s.deleted=0""", id, process, gen, source).use { it.moveToFirst() } }) return
+        if (finalReply != null) {
+            check(finalReply.sourceId == source && finalReply.status == Generation.Stopped && outcome == Outcome.INTERRUPTED)
+            val saved = readMessage(db.readJson("body:" + source))
+            check(saved.id == finalReply.id && saved.sourceId == source)
+            // Metadata edited or scrubbed after dispatch still belongs to the stored revision.
+            db.replaceRecord("body:" + source, writeMessage(finalReply.copy(prompt = saved.prompt,
+                promptSourceId = saved.promptSourceId, attachments = saved.attachments, translation = saved.translation)))
+        }
         db.execSQL("""INSERT INTO evt(eid,kind,turn,gen,parent,observed,origin,data,clock_run,elapsed)
             SELECT ?, 'ENTITY_END', turn, eid, eid, ?, 'CLIENT', ?, ?, ? FROM evt WHERE eid=?""",
             arrayOf<Any>("end:" + source, observed, JSONObject().put("outcome",outcome.name).toString(), process, elapsed, gen))
@@ -43,6 +51,10 @@ internal class ChatDispatch(private val store: ThreadChatStore, private val thre
     private var historyOwnsTerminal: Boolean? = null
 
     fun observeTerminal(outcome: Outcome): ChatTerminal? = seal(outcome, forHistory = true)
+
+    fun ownerClosed(reply: Message) {
+        observeTerminal(Outcome.INTERRUPTED)?.let { store.queueOwnerEnd(it, reply) }
+    }
 
     @Synchronized private fun seal(outcome: Outcome, forHistory: Boolean): ChatTerminal? {
         if (historyOwnsTerminal == null && (!closed || forHistory)) {

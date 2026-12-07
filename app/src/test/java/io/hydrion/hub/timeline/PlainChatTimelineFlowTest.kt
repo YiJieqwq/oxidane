@@ -74,18 +74,21 @@ abstract class PlainChatFixture {
             transport.stream(prepared, reply)
         }
 
-    internal fun attach(app: Application, pilot: PlainChatTimeline?, stream: ChatStream): HubViewModel {
+    internal fun attach(app: Application, pilot: PlainChatTimeline?, stream: ChatStream): HubViewModel =
+        attach(app, pilot, owner, stream)
+
+    internal fun attach(app: Application, pilot: PlainChatTimeline?, holder: ViewModelStoreOwner, stream: ChatStream): HubViewModel {
         val vm = screen.runOnIdle {
             val factory = object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T = HubViewModel(app, pilot, stream) as T
             }
-            ViewModelProvider(owner, factory)[HubViewModel::class.java]
+            ViewModelProvider(holder, factory)[HubViewModel::class.java]
         }
         screen.waitUntil(15_000) { shadowOf(Looper.getMainLooper()).idle(); vm.workspaceLoad.value == WorkspaceLoad.Ready }
         screen.activityRule.scenario.onActivity { activity ->
             activity.setContent {
-                key(vm) { CompositionLocalProvider(LocalViewModelStoreOwner provides owner) { AppContent() } }
+                key(vm) { CompositionLocalProvider(LocalViewModelStoreOwner provides holder) { AppContent() } }
             }
         }
         return vm

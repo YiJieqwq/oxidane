@@ -16,7 +16,8 @@ enum class ReplyUpdate(val status: Generation, val outcome: Outcome? = null) {
     Stopped(Generation.Stopped, Outcome.CANCELLED),
     Failed(Generation.Error, Outcome.FAILED),
     TransportInterrupted(Generation.Error, Outcome.INTERRUPTED),
-    ProcessInterrupted(Generation.Stopped, Outcome.INTERRUPTED);
+    ProcessInterrupted(Generation.Stopped, Outcome.INTERRUPTED),
+    OwnerInterrupted(Generation.Stopped, Outcome.INTERRUPTED);
 
     /** The first terminal update wins. A queued snapshot can still carry content after streaming starts. */
     fun after(current: Generation): ReplyUpdate? = when {

@@ -28,6 +28,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
     }
 
     private class Publication {
+        val ownerEnds = java.util.concurrent.ConcurrentLinkedQueue<Pair<ChatTerminal, Message>>()
         var storage: ThreadStoreFiles? = null
         var uncertain: ThreadCommitUncertain? = null
         var saved: SavedWorkspace? = null
@@ -104,7 +105,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                 val chat = readConversation(delta.getJSONObject("thread"))
                 if (!shared.contains(db,chat.id)) storage.register(db,chat.id,storage.prepare(chat))
                 shared.scope(db,chat.id)
-                db.applyDelta(delta)
+                db.applyDelta(delta, preserveOwnerEnds = replacement == null)
             }
             for (id in removed) shared.removeThread(db,id)
             db.setWorkspaceIndex(index)
@@ -143,7 +144,29 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         }, discard = { pending.delete(); Unit })
     }
 
+    // Enqueue before onCleared returns. A same-process reader can finish the handoff even if
+    // it runs ahead of the old owner's IO writer. Neither path waits for a cancelled coroutine.
+    fun queueOwnerEnd(end: ChatTerminal, reply: Message) {
+        publication.ownerEnds.add(end to reply)
+    }
+
+    fun flushOwnerEnds() {
+        if (publication.ownerEnds.isNotEmpty()) synchronized(publication) { recover() }
+    }
+
     private fun recover() {
+        recoverReplacement()
+        while (true) {
+            val (end, reply) = publication.ownerEnds.peek() ?: break
+            if (shared.contains(end.thread)) shared.database(end.thread).use { db ->
+                db.transaction { end.write(db, reply) }
+            }
+            publication.ownerEnds.remove()
+            publication.revision.value++
+        }
+    }
+
+    private fun recoverReplacement() {
         publication.uncertain?.let { throw it }
         if (!decision.exists()) return
         val plan = JSONObject(decision.readText())
@@ -304,12 +327,12 @@ internal inline fun <T> SQLiteDatabase.transaction(block: () -> T): T {
 private fun JSONArray.rows(): List<JSONObject> = List(length(), ::getJSONObject)
 private fun JSONArray.strings(): List<String> = List(length(), ::getString)
 
-private fun SQLiteDatabase.replaceRecord(owner: String, json: JSONObject?) {
+internal fun SQLiteDatabase.replaceRecord(owner: String, json: JSONObject?) {
     execSQL("DELETE FROM saved_part WHERE owner=?", arrayOf(owner))
     if (json != null) writeJson(owner, json)
 }
 
-internal fun SQLiteDatabase.applyDelta(data: JSONObject) = transaction {
+internal fun SQLiteDatabase.applyDelta(data: JSONObject, preserveOwnerEnds: Boolean = false) = transaction {
     data.optString("transaction").takeIf(String::isNotEmpty)?.let {
         replaceRecord("applied", JSONObject().put("transaction", it))
     }
@@ -325,7 +348,10 @@ internal fun SQLiteDatabase.applyDelta(data: JSONObject) = transaction {
         check(!query("SELECT 1 FROM chat_source WHERE source=? AND deleted=1", id).use { it.moveToFirst() }) { "Deleted revision cannot be restored" }
         execSQL("INSERT OR REPLACE INTO chat_revision VALUES(?,?,?,?,?,?)", arrayOf(id, row.getString("slot"), row.getInt("position"),
             row.getInt("version"), row.getInt("selected"), row.getString("turn")))
-        row.optJSONObject("body")?.let { replaceRecord("body:" + id, it) }
+        row.optJSONObject("body")?.let { body ->
+            val next = if (preserveOwnerEnds) preserveClosedReply(id, body) else body
+            replaceRecord("body:" + id, next)
+        }
     }
     data.optJSONArray("forkPrefix")?.let { turns ->
         // This navigation index contains only the new thread's IDs. Copied text is not a dispatch.
@@ -336,6 +362,29 @@ internal fun SQLiteDatabase.applyDelta(data: JSONObject) = transaction {
                 "INSERT OR IGNORE INTO chat_fork_source SELECT source FROM chat_revision WHERE source=?", arrayOf(source))
         }
     }
+}
+
+/** A checkpoint or another editor's earlier Stopped projection may arrive after the owner
+ * committed its last stream update. Only translation and prompt deletion can edit that revision
+ * in place. Editing the response itself allocates a different source. */
+private fun SQLiteDatabase.preserveClosedReply(source: String, body: JSONObject): JSONObject {
+    if (body.optString("role") != Role.Assistant.name) return body
+    val status = body.getString("status")
+    if (status != Generation.Stopped.name && status != Generation.Sending.name && status != Generation.Generating.name) return body
+    val ended = query("""SELECT data FROM evt WHERE eid=? AND kind='ENTITY_END' AND origin='CLIENT'
+        AND gen=? AND parent=gen""", "end:$source", "source:$source").use {
+        it.moveToFirst() && JSONObject(it.getString(0)).optString("outcome") == Outcome.INTERRUPTED.name
+    }
+    if (!ended) return body
+    val saved = readOptionalJson("body:$source") ?: return body
+    if (saved.optString("status") != Generation.Stopped.name) return body
+    if (status != Generation.Stopped.name) return saved
+    val current = readMessage(saved)
+    val incoming = readMessage(body)
+    val translation = if (incoming.text == current.text) incoming.translation else current.translation
+    val scrubbed = current.promptSourceId != null && incoming.promptSourceId == null
+    return writeMessage(if (scrubbed) current.copy(translation = translation, prompt = "",
+        promptSourceId = null, attachments = emptyList()) else current.copy(translation = translation))
 }
 
 private fun SQLiteDatabase.reconcileInterrupted(chat: Conversation, processId: String): Boolean {
@@ -431,7 +480,7 @@ private fun SQLiteDatabase.recoveredInterruptedSources(stoppedSources: List<Stri
         query("""SELECT s.source,e.data FROM chat_source s
             CROSS JOIN evt g ON g.eid=s.event AND g.eid=('source:' || s.source) AND g.kind='GENERATION'
                 AND g.origin='CLIENT' AND g.gen=g.eid AND g.subject=s.source
-            CROSS JOIN evt e ON e.eid=('end:' || s.source) AND e.kind='ENTITY_END' AND e.origin='RECOVERY'
+            CROSS JOIN evt e ON e.eid=('end:' || s.source) AND e.kind='ENTITY_END' AND e.origin IN ('CLIENT','RECOVERY')
                 AND e.turn=g.turn AND e.gen=g.eid AND e.parent=g.eid
             WHERE s.deleted=0 AND s.source IN ($placeholders)""", *batch.toTypedArray()).use { rows ->
             while (rows.moveToNext()) {

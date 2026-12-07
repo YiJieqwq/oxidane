@@ -62,6 +62,7 @@ abstract class ChatSession(
         }
     }
     private val attempts = mutableMapOf<String, GenerationAttempt>()
+    private var closed = false
     // Keep a stable base for history estimates during a stream. Only the active row changes.
     fun contextMessages(chat: Conversation): List<Message> =
         attempts[chat.id]?.startingMessages?.takeIf { it.size == chat.messages.size } ?: chat.messages
@@ -455,7 +456,7 @@ abstract class ChatSession(
     fun send(model: String, parameters: Map<String, String>, search: String?, imageTool: String?,
              image: ImageInvocation? = null, remoteModel: RemoteModel? = null, restoreDraftOnError: Boolean = false) {
         val s = screen
-        if (s.isGenerating) return
+        if (closed || s.isGenerating) return
         val draft = s.draft.copy(search = search ?: s.draft.search, imageTool = imageTool ?: s.draft.imageTool)
         val (user, response) = OutgoingTurn.prepare(draft, model, parameters, image, remoteModel, now) {
             selectedTool(s.current.mode, draft, allowSearch())
@@ -470,6 +471,7 @@ abstract class ChatSession(
 
     private fun generate(chat: Conversation, response: Message, retry: Boolean = false, openBranch: Boolean = false,
                          freshSend: Boolean = false) {
+        if (closed) return
         val id = chat.id
         val mode = chat.mode
         val profile = assistant(chat.assistantId).takeIf { mode == Mode.Chat && response.imageInvocation == null }
@@ -498,7 +500,12 @@ abstract class ChatSession(
                 } else run.interrupt(reason.detail, partial)
                 terminal?.let { publishReply(run, it) }
             } finally {
-                exchange.finish(run.outcome ?: Outcome.CANCELLED.takeIf { cancelled })
+                val cancellation = when {
+                    !cancelled -> null
+                    attempts[id]?.run === run -> Outcome.INTERRUPTED
+                    else -> Outcome.CANCELLED // An explicitly discarded attempt.
+                }
+                exchange.finish(run.outcome ?: cancellation)
             }
         }
         // Publish Sending only after installing the attempt: an observer may immediately stop or retry.
@@ -509,7 +516,7 @@ abstract class ChatSession(
         job.start()
     }
 
-    private fun publishReply(run: ReplyGeneration, snapshot: Message, fromStream: Boolean = false) {
+    private fun publishReply(run: ReplyGeneration, snapshot: Message, fromStream: Boolean = false, ownerClosed: Boolean = false) {
         val conversationId = run.threadId
         val item = conversation(conversationId) ?: return
         val index = item.messages.indexOfFirst { it.id == snapshot.id && it.sourceId == snapshot.sourceId }
@@ -530,9 +537,12 @@ abstract class ChatSession(
             attempt?.checkpointTimer?.cancel()
             val restoredDraft = dictatedDrafts.remove(conversationId)?.takeIf { reply.status == Generation.Error }
             if (restoredDraft != null) drafts[conversationId] = restoredDraft
-            attempt?.exchange?.terminal(reply, terminal)
+            val savedByOwner = if (ownerClosed) attempt?.exchange?.ownerClosed(reply) == true else {
+                attempt?.exchange?.terminal(reply, terminal)
+                false
+            }
             touch(updated, restoredDraft)
-            save()
+            if (!savedByOwner) save()
             if (reply.status == Generation.Error && conversation(conversationId)?.messages?.getOrNull(index) === reply)
                 onGenerationError(conversationId, reply.error ?: "消息生成失败。")
         }
@@ -570,7 +580,20 @@ abstract class ChatSession(
         }
     }
 
+    /** Release this owner's attempts, including background threads and jobs which have not started. */
+    fun close() {
+        if (closed) return
+        closed = true
+        for (attempt in attempts.values.toList()) {
+            val run = attempt.run
+            val current = conversation(run.threadId)?.messages?.find { it.sourceId == run.reply.sourceId }
+            if (current != null) run.ownerClosed(current)?.let { publishReply(run, it, ownerClosed = true) }
+            attempt.job.cancel()
+        }
+    }
+
     fun stop() {
+        if (closed) return
         val item = screen.current
         val response = item.messages.find { it.status.isActive } ?: return
         val attempt = attempts[item.id]
@@ -601,7 +624,7 @@ abstract class ChatSession(
         model: String, parameters: Map<String, String>, image: ImageInvocation?, remoteModel: RemoteModel?,
     ): Boolean {
         val source = screen.current
-        if (source.id != chatId || source.mode != Mode.Chat || screen.isGenerating || title.isBlank() || model.isBlank()) return false
+        if (closed || source.id != chatId || source.mode != Mode.Chat || screen.isGenerating || title.isBlank() || model.isBlank()) return false
         val end = source.messages.indexOfFirst { it.id == messageId && it.role == Role.User }
         if (end < 0 || end == source.messages.lastIndex) return false
         val target = source.messages[end]
@@ -656,7 +679,7 @@ abstract class ChatSession(
     fun continueEditedReply(chatId: String, source: Message, text: String, model: String,
         parameters: Map<String, String>, route: RemoteModel?): Boolean {
         val chat = screen.current
-        if (chat.id != chatId || screen.isGenerating || text.isBlank() || model.isBlank() || !chat.canContinueAfter(source)) return false
+        if (closed || chat.id != chatId || screen.isGenerating || text.isBlank() || model.isBlank() || !chat.canContinueAfter(source)) return false
         val edited = chat.appendEdit(source, text)
         val reply = Message(role = Role.Assistant, status = Generation.Sending, prompt = text, promptSourceId = edited.messages.first { it.id == source.id }.sourceId, model = model,
             parameters = parameters.toMap(), remoteModel = route, replyTo = source.replyTo, continuesAssistant = true, createdAt = now())
@@ -715,7 +738,7 @@ abstract class ChatSession(
         throw IllegalArgumentException(IMAGE_MODEL_REQUIRED)
     }) {
         val item = screen.current
-        if (screen.isGenerating) return
+        if (closed || screen.isGenerating) return
         val target = item.messages.find { it.id == id } ?: return
         if (item.mode == Mode.Chat && !item.canRetryChatMessage(target)) return
         if (target.continuesAssistant && item.mode == Mode.Chat && target.role == Role.Assistant) {

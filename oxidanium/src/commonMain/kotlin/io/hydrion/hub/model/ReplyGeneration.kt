@@ -30,6 +30,9 @@ class ReplyGeneration(val threadId: String, initial: Message) {
     fun stop(current: Message = reply): Message? =
         accept(current.endUnanswered(Generation.Stopped), ReplyUpdate.Stopped)
 
+    fun ownerClosed(current: Message = reply): Message? =
+        accept(current.endUnanswered(Generation.Stopped), ReplyUpdate.OwnerInterrupted)
+
     fun interrupt(detail: String, current: Message = reply): Message? =
         accept(current.endUnanswered(Generation.Error).copy(error = detail), ReplyUpdate.TransportInterrupted)
 

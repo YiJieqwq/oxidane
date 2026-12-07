@@ -44,11 +44,12 @@ Run the two commands from the repository root. On Windows, use `gradlew.bat` wit
   --tests "*ToolReplyRoundsTest"
 
 ./gradlew :app:testReleaseUnitTest \
-  --tests "*ChatSessionFlowTest.interleavedTurns" \
+  --tests "*ChatSessionFlowTest.interleavedTurns" --tests "*ChatOwnerTest" --tests "*OwnerEndStorageTest" \
   --tests "*ChatProtocolRoutingTest"
 ```
 
 - Compare the headless `ConcurrentChatSessionTest` with the ordinary Release Compose entry point in `ChatSessionFlowTest.interleavedTurns`. Thread A submits the answer `Blue` and waits for the follow-up response. Thread B produces three revisions of one reply. Selection is held while a generation is active. Once the reply ends, selecting B's first revision and changing the current model still sends its retry to B's recorded route. Returning to the first revision keeps it selected when A finishes in the background.
+- Clear the ViewModelStore while ordinary HTTP has already written its request and displayed partial text. The owning revision retains its text and a single local interruption. A simultaneous stream in another ViewModel can finish normally. Compare an explicit Stop, then reopen twice in the same process and check that the receipts and request count stay fixed.
 - The Android fixture captures the five synthetic Responses HTTP requests and reads both threads' SQLite records. A's second request alone contains the tool result for slot 0. B's three requests each belong to a distinct reply revision. Check the request bodies, written slot lists and final selection as well as the displayed reply.
 - `ChatRouteTest` covers valid, incomplete and changed historical routes. `ChatProtocolRoutingTest` exercises the Android adapter's protocol dispatch and credential checks, including selected and alternative replies restored from an archive. `ToolReplyRoundsTest` covers successive exchanges, result membership, display offsets, cancellation and the request limit.
 

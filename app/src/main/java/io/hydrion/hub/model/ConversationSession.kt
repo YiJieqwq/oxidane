@@ -80,6 +80,14 @@ internal class ConversationSession(
                 dispatch?.observeTerminal(outcome)?.let(recordTerminal)
             }
 
+            override fun ownerClosed(reply: Message): Boolean {
+                meter?.finished(reply)
+                // Ordinary SQLite commits just this revision. The isolated recorder keeps its
+                // last committed checkpoint on teardown and finishes capture in finish().
+                dispatch?.ownerClosed(reply)
+                return true
+            }
+
             override suspend fun checkpoint() { capture?.checkpoint() }
             override fun discard() { dispatch?.close() }
             override suspend fun finish(outcome: Outcome?) {
