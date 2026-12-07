@@ -41,6 +41,7 @@
     <string name="chat_revision_deleted">Deleted</string>
     <string name="chat_revision_deletion">Version deleted</string>
     <string name="chat_request_written">Request written</string>
+    <string name="chat_request_write_position_unknown">Request write recorded · position unknown</string>
     <string name="chat_request_local">Local generation</string>
     <string name="chat_request_unconfirmed">Request delivery unconfirmed</string>
     <string name="chat_deleted_reference">%1$s (deleted)</string>

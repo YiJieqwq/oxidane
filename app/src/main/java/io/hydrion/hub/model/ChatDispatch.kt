@@ -1,6 +1,7 @@
 package io.hydrion.hub.model
 
 import android.database.sqlite.SQLiteDatabase
+import io.hydrion.hub.timeline.FactKind
 import io.hydrion.hub.timeline.Outcome
 import io.hydrion.hub.timeline.query
 import kotlinx.coroutines.Dispatchers
@@ -82,21 +83,20 @@ internal class ChatDispatch(private val store: ThreadChatStore, private val thre
         require(resultSlots.all { it >= 0 })
         if (!synchronized(this@ChatDispatch) { request in requests }) return@withContext
         store.finishIfPresent(thread) { db ->
-            val prior = db.query("""SELECT data FROM evt WHERE eid=? AND kind='REQUEST'
-                AND parent=? AND gen=parent AND clock_run=?""", request, "source:" + reply.sourceId, store.processId).use {
-                if (it.moveToFirst()) JSONObject(it.getString(0)) else null
+            val declaration = db.query("""SELECT r.data FROM evt r WHERE r.eid=? AND r.kind='REQUEST'
+                AND r.parent=? AND r.gen=r.parent AND r.clock_run=? AND NOT EXISTS (
+                    SELECT 1 FROM evt w WHERE w.kind='REQUEST_WRITTEN' AND w.parent=r.eid)""",
+                request, "source:" + reply.sourceId, store.processId).use {
+                if (it.moveToFirst()) JSONObject(it.getString(0)).optString("delivery") else null
             }
-            // The first observed write seals this request, including a write with no tool outputs.
-            if (prior?.optString("delivery") != "unconfirmed") return@finishIfPresent
-            prior.put("delivery", "written")
-            db.execSQL("UPDATE evt SET data=? WHERE eid=?", arrayOf(prior.toString(), request))
-            if (resultSlots.isNotEmpty()) {
-                val payload = JSONObject().put(TOOL_RESULT_SLOTS, JSONArray(resultSlots.sorted()))
-                db.execSQL("""INSERT INTO evt(eid,kind,turn,gen,parent,observed,origin,data,clock_run,elapsed)
-                    SELECT ?, 'TOOL_RESULTS_WRITTEN', turn, gen, eid, ?, 'CLIENT', ?, clock_run, ?
-                    FROM evt WHERE eid=?""", arrayOf<Any>("tool-results-written:$request", System.currentTimeMillis(),
-                    payload.toString(), elapsed(), request))
-            }
+            if (declaration != "unconfirmed") return@finishIfPresent
+            // One sequence marks the completed local write and exactly the results written with it.
+            val payload = JSONObject()
+            if (resultSlots.isNotEmpty()) payload.put(TOOL_RESULT_SLOTS, JSONArray(resultSlots.sorted()))
+            db.execSQL("""INSERT INTO evt(eid,kind,turn,gen,parent,observed,origin,data,clock_run,elapsed)
+                SELECT ?, 'REQUEST_WRITTEN', turn, gen, eid, ?, 'CLIENT', ?, clock_run, ?
+                FROM evt WHERE eid=?""", arrayOf<Any>("request-written:$request", System.currentTimeMillis(),
+                payload.toString(), elapsed(), request))
         }
     }
 
@@ -111,7 +111,11 @@ internal class ChatDispatch(private val store: ThreadChatStore, private val thre
 /** Only revision-local slot numbers are portable. The call ID and wire answer stay in memory. */
 internal const val TOOL_RESULT_SLOTS = "toolResultSlots"
 
-internal fun JSONObject.writtenToolSlots(): Set<Int> {
+internal fun JSONObject.writtenToolSlots(kind: FactKind): Set<Int> {
+    if (!has(TOOL_RESULT_SLOTS)) {
+        require(kind == FactKind.REQUEST_WRITTEN) { "Missing tool result slots" }
+        return emptySet()
+    }
     val slots = getJSONArray(TOOL_RESULT_SLOTS)
     require(slots.length() > 0)
     return buildSet {

@@ -103,10 +103,12 @@ class NormalThreadChatTest : PlainChatFixture() {
             assertEquals(kept, reply.text)
             assertTrue(reply.toolCalls.isEmpty())
             return target.database(thread).use { db ->
-                db.query("SELECT gen,data FROM evt WHERE kind='REQUEST'").use { rows ->
+                db.query("""SELECT r.gen,r.data,w.data FROM evt r LEFT JOIN evt w ON w.parent=r.eid AND w.kind='REQUEST_WRITTEN'
+                    WHERE r.kind='REQUEST'""").use { rows ->
                     assertTrue(rows.moveToFirst())
                     assertEquals("source:$source", rows.getString(0))
-                    assertEquals("written", JSONObject(rows.getString(1)).getString("delivery"))
+                    assertEquals("unconfirmed", JSONObject(rows.getString(1)).getString("delivery"))
+                    assertEquals(0, JSONObject(rows.getString(2)).length())
                     assertFalse(rows.moveToNext())
                 }
                 assertFalse(db.query("SELECT 1 FROM evt WHERE kind LIKE 'TOOL_%'").use { it.moveToFirst() })
@@ -233,11 +235,13 @@ class NormalThreadChatTest : PlainChatFixture() {
             }
             val source = vm.state.value.current.messages.last().sourceId
             fun checkEvidence(target: ThreadChatStore) = target.database(thread).use { db ->
-                db.query("""SELECT r.data, e.eid, e.origin, e.observed, e.data FROM evt r
+                db.query("""SELECT r.data, e.eid, e.origin, e.observed, e.data, w.data FROM evt r
+                    LEFT JOIN evt w ON w.parent=r.eid AND w.kind='REQUEST_WRITTEN'
                     JOIN evt e ON e.parent=r.gen AND e.kind='ENTITY_END'
                     WHERE r.kind='REQUEST' AND r.gen=?""", "source:$source").use { rows ->
                     assertTrue(rows.moveToFirst())
-                    assertEquals("written", JSONObject(rows.getString(0)).getString("delivery"))
+                    assertEquals("unconfirmed", JSONObject(rows.getString(0)).getString("delivery"))
+                    assertEquals(0, JSONObject(rows.getString(5)).length())
                     assertEquals(Origin.CLIENT.name, rows.getString(2))
                     // The HTTP error interrupted local observation; there was no provider completion.
                     assertEquals(Outcome.INTERRUPTED.name, JSONObject(rows.getString(4)).getString("outcome"))

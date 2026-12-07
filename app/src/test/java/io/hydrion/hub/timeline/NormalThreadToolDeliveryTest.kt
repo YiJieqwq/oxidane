@@ -21,7 +21,7 @@ import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 
 class NormalThreadToolDeliveryTest : PlainChatFixture() {
-    private data class ObservedWrite(val request: String, val receipt: String?, val receiptSeq: Long?, val slots: List<Int>)
+    private data class ObservedWrite(val request: String, val write: String, val writeSeq: Long, val slots: List<Int>)
 
     private fun until(condition: () -> Boolean) = screen.waitUntil(20_000) {
         shadowOf(Looper.getMainLooper()).idle()
@@ -62,24 +62,26 @@ class NormalThreadToolDeliveryTest : PlainChatFixture() {
         }
         fun storedReceipts(store: ThreadChatStore, source: String): List<ObservedWrite> =
             store.database(thread).use { db ->
-                db.query("""SELECT r.eid,r.gen,r.data,w.eid,w.seq,w.gen,w.data FROM evt r
-                    LEFT JOIN evt w ON w.parent=r.eid AND w.kind='TOOL_RESULTS_WRITTEN'
+                db.query("""SELECT r.eid,r.gen,r.data,w.eid,w.seq,w.gen,w.data,w.kind FROM evt r
+                    LEFT JOIN evt w ON w.parent=r.eid AND w.kind IN ('REQUEST_WRITTEN','TOOL_RESULTS_WRITTEN')
                     WHERE r.kind='REQUEST' ORDER BY r.seq,w.seq""").use { rows ->
                     buildList {
                         while (rows.moveToNext()) {
                             assertEquals("source:$source", rows.getString(1))
                             val data = JSONObject(rows.getString(2))
                             assertEquals(setOf("delivery"), data.keys().asSequence().toSet())
-                            assertEquals("written", data.getString("delivery"))
-                            if (rows.isNull(3)) {
-                                add(ObservedWrite(rows.getString(0), null, null, emptyList()))
-                            } else {
-                                assertEquals(rows.getString(1), rows.getString(5))
-                                val receipt = JSONObject(rows.getString(6))
-                                assertEquals(setOf("toolResultSlots"), receipt.keys().asSequence().toSet())
-                                val slots = receipt.getJSONArray("toolResultSlots")
-                                add(ObservedWrite(rows.getString(0), rows.getString(3), rows.getLong(4), List(slots.length(), slots::getInt)))
+                            assertEquals("unconfirmed", data.getString("delivery"))
+                            assertFalse("Each HTTP request had a completed body write", rows.isNull(3))
+                            assertEquals("REQUEST_WRITTEN", rows.getString(7))
+                            assertEquals(rows.getString(1), rows.getString(5))
+                            val write = JSONObject(rows.getString(6))
+                            val slots = if (write.length() == 0) emptyList() else {
+                                assertEquals(setOf("toolResultSlots"), write.keys().asSequence().toSet())
+                                val items = write.getJSONArray("toolResultSlots")
+                                assertTrue(items.length() > 0)
+                                List(items.length(), items::getInt)
                             }
+                            add(ObservedWrite(rows.getString(0), rows.getString(3), rows.getLong(4), slots))
                         }
                     }
                 }
@@ -92,20 +94,21 @@ class NormalThreadToolDeliveryTest : PlainChatFixture() {
             val store = requireNotNull(vm.threadStore)
             val firstFollowup = storedReceipts(store, vm.state.value.current.messages.last().sourceId)
             assertEquals(listOf(emptyList(), listOf(0)), firstFollowup.map { it.slots })
-            val firstWrite = requireNotNull(firstFollowup.last().receiptSeq)
+            val firstWrite = firstFollowup.last().writeSeq
             answer("second-call", 1, "Green")
             until { vm.state.value.current.messages.last().status == Generation.Completed }
             val reply = vm.state.value.current.messages.last()
             until { store.database(thread).use { it.readChat(thread).first.messages.last().status == Generation.Completed } }
             val receipts = storedReceipts(store, reply.sourceId)
             assertEquals(3, receipts.map { it.request }.distinct().size)
-            assertEquals(2, receipts.mapNotNull { it.receipt }.distinct().size)
+            assertEquals(3, receipts.map { it.write }.distinct().size)
+            assertEquals(2, receipts.count { it.slots.isNotEmpty() })
             assertEquals(listOf(emptyList(), listOf(0), listOf(0, 1)), receipts.map { it.slots })
             assertEquals(firstFollowup, receipts.take(2))
 
             // The saved reply now acknowledges both answers. Frozen Timeline readers can only see
             // the writes committed at their watermarks, even when reading after the final response.
-            val secondWrite = requireNotNull(receipts[2].receiptSeq)
+            val secondWrite = receipts[2].writeSeq
             val line = "source:" + reply.sourceId + ":tool:"
             fun checkFrozenWrites(reader: ThreadChatStore) {
                 fun writtenLines(at: Long) = runBlocking {

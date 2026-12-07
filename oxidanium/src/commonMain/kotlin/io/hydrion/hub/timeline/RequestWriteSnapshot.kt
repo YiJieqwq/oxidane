@@ -2,12 +2,15 @@ package io.hydrion.hub.timeline
 
 import io.hydrion.hub.model.ToolResultDelivery
 
-/** Local tool-result writes visible in one thread's turn at a fixed event sequence. */
-class ToolWriteSnapshot private constructor(
+/** Local request and tool-result writes visible in one thread's turn at a fixed event sequence. */
+class RequestWriteSnapshot private constructor(
+    private val requests: Set<String>,
     private val slotsByGeneration: Map<String, Set<Int>>,
     private val endedGenerations: Set<String>,
 ) {
-    fun wasWritten(generation: String, slot: Int, savedDelivery: ToolResultDelivery?): Boolean {
+    fun wasRequestWritten(request: String): Boolean = request in requests
+
+    fun wasToolResultWritten(generation: String, slot: Int, savedDelivery: ToolResultDelivery?): Boolean {
         val measured = slotsByGeneration[generation]
         if (measured != null) return slot in measured
         // Older revisions can record an acknowledgement without identifying its request.
@@ -21,22 +24,25 @@ class ToolWriteSnapshot private constructor(
             events: Iterable<E>,
             headOf: (E) -> EventHead,
             readSlots: (E) -> Set<Int>,
-        ): ToolWriteSnapshot {
+        ): RequestWriteSnapshot {
+            val requests = mutableSetOf<String>()
             val written = mutableMapOf<String, MutableSet<Int>>()
             val ended = mutableSetOf<String>()
             for (event in events) {
                 val head = headOf(event)
                 if (head.seq > watermark) continue
                 when (head.kind) {
-                    FactKind.TOOL_RESULTS_WRITTEN -> {
+                    FactKind.REQUEST_WRITTEN, FactKind.TOOL_RESULTS_WRITTEN -> {
                         val generation = head.generation ?: continue
+                        val request = head.parent ?: continue
+                        requests.add(request)
                         written.getOrPut(generation) { mutableSetOf() }.addAll(readSlots(event))
                     }
                     FactKind.ENTITY_END -> head.parent?.let(ended::add)
                     else -> Unit
                 }
             }
-            return ToolWriteSnapshot(written, ended)
+            return RequestWriteSnapshot(requests, written, ended)
         }
     }
 }

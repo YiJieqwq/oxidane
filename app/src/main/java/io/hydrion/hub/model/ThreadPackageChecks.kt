@@ -19,7 +19,8 @@ private fun SQLiteDatabase.none(sql: String) {
 
 private val packageKeys = mapOf(
     GENERATION to setOf("localCopy","deleted"), INPUT to setOf("localCopy","deleted","text","steer"),
-    REQUEST to setOf("delivery"), TOOL_RESULTS_WRITTEN to setOf(TOOL_RESULT_SLOTS), ASSET to setOf("hash","size"), REQUEST_CONTEXT to setOf("text"),
+    REQUEST to setOf("delivery"), REQUEST_WRITTEN to setOf(TOOL_RESULT_SLOTS), TOOL_RESULTS_WRITTEN to setOf(TOOL_RESULT_SLOTS),
+    ASSET to setOf("hash","size"), REQUEST_CONTEXT to setOf("text"),
     DISPATCH to setOf("attempt","settings","inputDigest","inputCount","observedResults","context"),
     ITEM_BEGIN to setOf("boundary","type","firstObservedResponse"),
     ITEM_END to setOf("outcome","ended","text","firstObservedResponse"),
@@ -100,12 +101,12 @@ internal fun packageReferences(db: SQLiteDatabase, dir: ThreadDirectory): Packag
         WHERE e.kind<>'DISPATCH' OR r.pos<0 OR (r.asset_hash IS NULL AND (s.deleted=1 OR g.deleted=1)) LIMIT 1""")
     db.none("""SELECT 1 FROM chat_input_ref r JOIN evt e ON e.eid=r.request
         WHERE e.kind<>'REQUEST' OR r.position<0 LIMIT 1""")
-    db.none("""SELECT 1 FROM evt w LEFT JOIN evt r ON r.eid=w.parent WHERE w.kind='TOOL_RESULTS_WRITTEN' AND
+    db.none("""SELECT 1 FROM evt w LEFT JOIN evt r ON r.eid=w.parent LEFT JOIN chat_source s ON s.event=w.gen
+        WHERE w.kind IN ('REQUEST_WRITTEN','TOOL_RESULTS_WRITTEN') AND
         (w.origin<>'CLIENT' OR w.subject IS NOT NULL OR w.source_event IS NOT NULL OR w.ordinal IS NOT NULL OR
-         r.kind IS NOT 'REQUEST' OR r.origin<>'CLIENT' OR w.gen IS NULL OR
+         r.kind IS NOT 'REQUEST' OR r.origin<>'CLIENT' OR s.source IS NULL OR
          w.gen IS NOT r.gen OR r.parent IS NOT w.gen OR r.clock_run IS NULL OR r.clock_run IS NOT w.clock_run)
         LIMIT 1""")
-    db.none("""SELECT 1 FROM evt WHERE kind='TOOL_RESULTS_WRITTEN' GROUP BY parent HAVING count(*)>1 LIMIT 1""")
     db.none("""SELECT 1 FROM chat_revision GROUP BY position HAVING min(position)<0 OR count(DISTINCT slot)<>1 OR
         count(DISTINCT turn_id)<>1 OR sum(selected)<>1 OR min(selected)<0 OR max(selected)>1 OR
         min(version)<>0 OR max(version)<>count(*)-1 OR count(DISTINCT version)<>count(*) LIMIT 1""")
@@ -133,8 +134,12 @@ internal fun packageReferences(db: SQLiteDatabase, dir: ThreadDirectory): Packag
     }
     // Slot numbers name receipts on this exact source. A tombstone retains the reference, never the answer.
     val confirmedSlots = mutableMapOf<String, Set<Int>>()
-    val writtenParents = db.query("SELECT parent FROM evt WHERE kind='TOOL_RESULTS_WRITTEN'").use { rows ->
-        buildSet { while (rows.moveToNext()) add(rows.getString(0)) }
+    val receiptKinds = db.query("SELECT parent,kind FROM evt WHERE kind IN ('REQUEST_WRITTEN','TOOL_RESULTS_WRITTEN')").use { rows ->
+        buildMap {
+            while (rows.moveToNext()) require(put(rows.getString(0), FactKind.valueOf(rows.getString(1))) == null) {
+                "A request may have only one write receipt"
+            }
+        }
     }
     db.query("SELECT eid,kind,origin,data,gen FROM evt ORDER BY seq").use { rows ->
         while (rows.moveToNext()) {
@@ -181,13 +186,18 @@ internal fun packageReferences(db: SQLiteDatabase, dir: ThreadDirectory): Packag
                 ENTITY_END, ITEM_END -> Outcome.valueOf(data.getString("outcome"))
                 ITEM_BEGIN -> ItemType.valueOf(data.getString("type"))
                 REQUEST -> {
-                    if (data.has("delivery")) require(data.getString("delivery") in setOf("written","unconfirmed","local"))
-                    if (id in writtenParents) require(data.optString("delivery") == "written")
+                    val delivery = data.opt("delivery")
+                    if (data.has("delivery")) require(delivery in setOf("written","unconfirmed","local"))
+                    when (receiptKinds[id]) {
+                        REQUEST_WRITTEN -> require(delivery == "unconfirmed")
+                        TOOL_RESULTS_WRITTEN -> require(delivery == "written")
+                        else -> Unit
+                    }
                 }
-                TOOL_RESULTS_WRITTEN -> {
-                    val slots = data.writtenToolSlots()
+                REQUEST_WRITTEN, TOOL_RESULTS_WRITTEN -> {
+                    val slots = data.writtenToolSlots(kind)
                     val generation = requireNotNull(rows.getString(4))
-                    if (generation !in deleted) {
+                    if (slots.isNotEmpty() && generation !in deleted) {
                         val confirmed = confirmedSlots.getOrPut(generation) {
                             val source = db.query("SELECT source FROM chat_source WHERE event=? AND deleted=0", generation).use {
                                 require(it.moveToFirst())

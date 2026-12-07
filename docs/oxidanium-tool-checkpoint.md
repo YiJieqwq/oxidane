@@ -7,9 +7,9 @@
 | 3 | Reopen and test thread transfer. | Two cold reads preserve committed output and result status without running anything. A deleted revision can retain numeric references. Its tool answer stays deleted after transfer. |
 | 4 | Freeze the development commit, reproduce the focused tests and check hosted Debug CI. | Use that SHA for the independent Windows and Android checks below. |
 
-The Android host appends one `TOOL_RESULTS_WRITTEN` event per ordinary request that actually wrote a confirmed tool output. Its parent is the request, and its payload contains only revision-local slot numbers. It commits with the request's write status. Call IDs and answer digests used for matching stay in memory. A pinned Timeline can distinguish the instant before a write from the following observation. Provider acknowledgement remains a separate observation. Old chat revisions can retain their acknowledged status without identifying individual writes.
+Ordinary chat creates a request before writing. On a confirmed local write the Android host appends a single `REQUEST_WRITTEN` child event. Its sequence is the first Timeline position that shows the write. The payload is empty for plain requests and lists only revision-local slots for confirmed tool results in that write. Call IDs and wire answers used for matching stay in memory. Provider acknowledgement remains a separate observation.
 
-This candidate reads v71 packages. Packages containing the new receipt event require this candidate or later. The SQLite schema and prior event rows need no migration.
+Existing packages keep their original events. For older requests with a `TOOL_RESULTS_WRITTEN` child, its sequence supplies the write position. Older requests that only recorded the final written flag display an unknown write position. Packages containing `REQUEST_WRITTEN` need a reader that supports it. No SQLite schema migration is required.
 
 ## Inspector handoff
 

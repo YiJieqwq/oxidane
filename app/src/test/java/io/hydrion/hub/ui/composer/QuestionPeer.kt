@@ -29,7 +29,7 @@ internal class QuestionPeer(
         }
     }
 
-    private fun response(host: String, body: JSONObject): String {
+    internal fun response(host: String, body: JSONObject): String {
         val completions = body.has("messages")
         val data = body.getJSONArray(if (completions) "messages" else "input")
         val items = List(data.length()) { data.getJSONObject(it) }

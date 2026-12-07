@@ -40,6 +40,7 @@
     <string name="chat_revision_deleted">已删除</string>
     <string name="chat_revision_deletion">已删除版本</string>
     <string name="chat_request_written">请求已写出</string>
+    <string name="chat_request_write_position_unknown">写出有记录 · 时间轴位置未知</string>
     <string name="chat_request_local">本地生成</string>
     <string name="chat_request_unconfirmed">请求是否发出未确认</string>
     <string name="chat_deleted_reference">%1$s（已删除）</string>

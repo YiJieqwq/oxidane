@@ -1,8 +1,12 @@
 package io.hydrion.hub.model
 
+import io.hydrion.hub.R
+import io.hydrion.hub.timeline.FactKind
 import io.hydrion.hub.timeline.Origin
 import io.hydrion.hub.timeline.Outcome
 import io.hydrion.hub.timeline.query
+import io.hydrion.hub.timeline.preview.page
+import java.time.ZoneOffset
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -11,6 +15,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.SQLiteMode
 
@@ -148,13 +153,13 @@ class ThreadDispatchTerminalTest {
         }
         assertEquals("unconfirmed", records().getValue(followB).getString("delivery"))
         store.database(thread).use { it.execSQL("""CREATE TRIGGER hub.reject_fixture_receipt BEFORE INSERT ON s_evt
-            WHEN NEW.kind='TOOL_RESULTS_WRITTEN' BEGIN SELECT RAISE(ABORT,'Fixture receipt failure'); END""") }
+            WHEN NEW.kind='REQUEST_WRITTEN' BEGIN SELECT RAISE(ABORT,'Fixture receipt failure'); END""") }
         try {
             assertThrows(android.database.sqlite.SQLiteException::class.java) {
                 runBlocking { owner.written(followB, setOf(0)) }
             }
             assertEquals("unconfirmed", records().getValue(followB).getString("delivery"))
-            assertEquals(1, eventCount(store, "TOOL_RESULTS_WRITTEN"))
+            assertEquals(2, eventCount(store, "REQUEST_WRITTEN"))
         } finally {
             store.database(thread).use { it.execSQL("DROP TRIGGER hub.reject_fixture_receipt") }
         }
@@ -164,13 +169,50 @@ class ThreadDispatchTerminalTest {
         owner.written(followA, setOf(9))
         val rows = records()
         assertEquals(3, rows.size)
-        assertTrue(rows.values.all { it.getString("delivery") == "written" && !it.has(TOOL_RESULT_SLOTS) })
+        assertTrue(rows.values.all { it.getString("delivery") == "unconfirmed" && !it.has(TOOL_RESULT_SLOTS) })
         store.database(thread).use { db ->
-            val written = db.query("SELECT parent,data FROM evt WHERE kind='TOOL_RESULTS_WRITTEN' ORDER BY seq").use { cursor ->
-                buildList { while (cursor.moveToNext()) add(cursor.getString(0) to JSONObject(cursor.getString(1)).writtenToolSlots()) }
+            val written = db.query("SELECT parent,data FROM evt WHERE kind='REQUEST_WRITTEN' ORDER BY seq").use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) {
+                        val data = JSONObject(cursor.getString(1))
+                        add(cursor.getString(0) to data.writtenToolSlots(FactKind.REQUEST_WRITTEN))
+                    }
+                }
             }
-            assertEquals(listOf(followA to setOf(0), followB to setOf(0)), written)
+            assertEquals(listOf(emptyRequest to emptySet<Int>(), followA to setOf(0), followB to setOf(0)), written)
         }
+    }
+
+    @Test fun oldRequestWritesUseTheirRecordedBoundaryOrShowThatItIsUnknown() = runBlocking {
+        val store = ThreadChatStore(temp.newFolder(), "v73")
+        val answer = reply("selected", Generation.Generating, listOf(
+            ReplyToolCall(ASK_USER, ToolCallState.Completed, slot = 0, delivery = ToolResultDelivery.Unconfirmed)))
+        save(store, answer, emptyList())
+        val owner = dispatch(store, answer)
+        val plain = owner.beforeWrite()
+        val followup = owner.beforeWrite()
+        val local = owner.beforeWrite(local = true)
+        val before = store.database(thread).use { db ->
+            // Recreate the two on-disk v73 forms: in-place status, with or without a tool receipt.
+            db.execSQL("UPDATE evt SET data=? WHERE eid IN (?,?)",
+                arrayOf("""{"delivery":"written"}""", plain, followup))
+            val at = db.query("SELECT max(seq) FROM evt").use { it.moveToFirst(); it.getLong(0) }
+            db.execSQL("""INSERT INTO evt(eid,kind,turn,gen,parent,observed,origin,data,clock_run)
+                SELECT 'legacy-receipt','TOOL_RESULTS_WRITTEN',turn,gen,eid,observed,'CLIENT',?,clock_run
+                FROM evt WHERE eid=?""", arrayOf("""{"toolResultSlots":[0]}""", followup))
+            at
+        }
+        val res = RuntimeEnvironment.getApplication().resources
+        suspend fun labels(at: Long?) = store.page(thread, at, Long.MAX_VALUE, res, ZoneOffset.UTC)
+            .cards.single().labels.lines.associate { it.id to it.label }
+        val earlier = labels(before)
+        val latest = labels(null)
+        for (rows in listOf(earlier, latest)) {
+            assertEquals(res.getString(R.string.chat_request_write_position_unknown), rows[plain])
+            assertEquals(res.getString(R.string.chat_request_local), rows[local])
+        }
+        assertEquals(res.getString(R.string.chat_request_unconfirmed), earlier[followup])
+        assertEquals(res.getString(R.string.chat_request_written), latest[followup])
     }
 
     @Test fun cancellingAnUnsentRevisionCreatesNoTimelineFacts() = runBlocking {

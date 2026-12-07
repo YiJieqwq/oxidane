@@ -111,7 +111,9 @@ private fun SQLiteDatabase.projectChatTurn(turn: EventHead, at: Long, resources:
     val inputs = events.filter { it.head.kind == FactKind.INPUT }
     val copiedReplies = copies.filter { it.role == Role.Assistant }.associateBy { "source:" + it.sourceId }
     val generations = (copiedReplies.keys + events.filter { it.head.kind == FactKind.GENERATION }.map { it.head.id }).toList()
-    val toolWrites = ToolWriteSnapshot.at(at, events, Stored::head) { it.data.writtenToolSlots() }
+    val writes = RequestWriteSnapshot.at(at, events, Stored::head) {
+        it.data.writtenToolSlots(it.head.kind)
+    }
     val selectedVersion = generations.lastOrNull { it.removePrefix("source:") in selected } ?: generations.lastOrNull()
     val heading = inputs.firstOrNull { it.subject in selected } ?: inputs.firstOrNull()
     // Always consult current source ownership, even when paging at an older event waterline.
@@ -178,7 +180,7 @@ private fun SQLiteDatabase.projectChatTurn(turn: EventHead, at: Long, resources:
                                         ToolCallState.Requested -> R.string.recorded_tool_proposed
                                         ToolCallState.Running -> R.string.recorded_tool_started
                                         ToolCallState.Incomplete -> R.string.recorded_tool_unknown
-                                    }), call.result, toolWrites.wasWritten(head.id, step.slot, call.delivery))))
+                                    }), call.result, writes.wasToolResultWritten(head.id, step.slot, call.delivery))))
                             }
                         }
                     }
@@ -197,11 +199,18 @@ private fun SQLiteDatabase.projectChatTurn(turn: EventHead, at: Long, resources:
                             }
                         }
                     }
-                    add(CardLine(head.id, head.generation, resources.getString(when (event.data.optString("delivery")) {
-                        "written" -> R.string.chat_request_written
-                        "local" -> R.string.chat_request_local
+                    val label = when {
+                        writes.wasRequestWritten(head.id) -> R.string.chat_request_written
+                        event.data.optString("delivery") == "local" -> R.string.chat_request_local
+                        event.data.optString("delivery") == "written" -> {
+                            // v73 updated the request in place. Only a tool receipt can date that write.
+                            val sequenced = query("SELECT 1 FROM evt WHERE kind='TOOL_RESULTS_WRITTEN' AND parent=? LIMIT 1",
+                                head.id).use { it.moveToFirst() }
+                            if (sequenced) R.string.chat_request_unconfirmed else R.string.chat_request_write_position_unknown
+                        }
                         else -> R.string.chat_request_unconfirmed
-                    }), refs.joinToString(", "), summary = if (deletedInputs == 0) "" else
+                    }
+                    add(CardLine(head.id, head.generation, resources.getString(label), refs.joinToString(", "), summary = if (deletedInputs == 0) "" else
                         resources.getString(R.string.timeline_deleted_inputs, deletedInputs)))
                 }
                 else -> Unit
