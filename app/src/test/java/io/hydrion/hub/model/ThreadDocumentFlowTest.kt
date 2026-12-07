@@ -141,6 +141,8 @@ class ThreadDocumentFlowTest : PlainChatFixture() {
 
     @Test fun pickedFileSurvivesRevokedGrantColdOpenAndPortableExport() {
         val base = screen.activity.application
+        // Initialize this simulated installation's manifest provider before it creates a URI for a picked file.
+        requireNotNull(base.contentResolver.acquireContentProviderClient(base.packageName + ".images")).close()
         val selected = Uri.parse("content://pick-fixture/openable/one")
         var granted = true
         var opens = 0

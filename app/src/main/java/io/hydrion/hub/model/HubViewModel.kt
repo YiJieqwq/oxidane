@@ -213,6 +213,8 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
                             if (state.value.assistants.none { it.id == staged.assistantId }) throw MissingThreadAssistant()
                         }
                     }
+                    translations.retain(chat.id, emptyList())
+                    clearError(chat.id)
                     session.adoptImportedThread(chat, draft)
                     // Supersede queued pre-import snapshots, leaving the epoch of unrelated
                     // sessions intact so a pending tool receipt can retry the merged snapshot.

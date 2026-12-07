@@ -15,12 +15,13 @@ internal data class HistoryWrite(val order: Long, val baseId: String, val base: 
     val terminals: HistoryTerminals? = null)
 
 private val historyOrder = AtomicLong()
+internal fun nextHistoryOrder(): Long = historyOrder.incrementAndGet()
 
 /** A checkpoint carries the terminal evidence of its full base. A later full save includes any
  * uncommitted observations as well, even when the selected revision or thread has since changed. */
 internal class HistoryTerminals {
     private val pending = linkedMapOf<ChatTerminal, Long>()
-    @Synchronized fun record(end: ChatTerminal) { pending.putIfAbsent(end, historyOrder.incrementAndGet()) }
+    @Synchronized fun record(end: ChatTerminal) { pending.putIfAbsent(end, nextHistoryOrder()) }
     @Synchronized fun through(baseOrder: Long) = pending.entries.takeWhile { it.value <= baseOrder }.map { it.key }
     @Synchronized fun committed(baseOrder: Long) { pending.entries.removeAll { it.value <= baseOrder } }
 }
@@ -34,11 +35,11 @@ internal class HistoryChanges {
     fun recordTerminal(end: ChatTerminal) = terminals.record(end)
 
     fun full(saved: SavedWorkspace): HistoryWrite =
-        HistoryWrite(historyOrder.incrementAndGet(), newId(), saved, terminals = terminals).also { latest = it }
+        HistoryWrite(nextHistoryOrder(), newId(), saved, terminals = terminals).also { latest = it }
 
     fun checkpoint(chat: String, reply: Message): HistoryWrite? {
         val base = latest ?: return null
-        return base.copy(order = historyOrder.incrementAndGet(), replies = base.replies + (chat to reply)).also { latest = it }
+        return base.copy(order = nextHistoryOrder(), replies = base.replies + (chat to reply)).also { latest = it }
     }
 }
 
@@ -88,7 +89,7 @@ internal class HistoryFile(context: Context) {
 
     fun save(saved: SavedWorkspace) = synchronized(publication) {
         atomicWrite(file, encodeWorkspace(saved))
-        publication.baseOrder = historyOrder.incrementAndGet()
+        publication.baseOrder = nextHistoryOrder()
         publication.committed = publication.baseOrder
         progress.delete()
     }

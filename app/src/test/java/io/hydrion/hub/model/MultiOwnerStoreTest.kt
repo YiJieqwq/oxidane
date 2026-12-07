@@ -123,6 +123,45 @@ class MultiOwnerStoreTest {
         f.verifyPortable()
     }
 
+    @Test fun reimportingOnTheOriginalEditorRejectsItsQueuedWritesAndAcceptsNewEdits() = runBlocking {
+        val f = Fixture(temp.newFolder())
+        f.prepare()
+        val editor = f.manager
+        val oldInstance = checkNotNull(editor.editorInstance(thread.id))
+        val other = Conversation(id = "other-thread", messages = listOf(question))
+        val changes = HistoryChanges()
+        val seen = editor.load().let { it.copy(history = it.history + other, drafts = mapOf(other.id to Draft("Before"))) }
+        assertTrue(editor.write(changes.full(seen)))
+        val staleFull = changes.full(seen.copy(history = listOf(thread.copy(pinned = true), other)))
+        val queued = checkNotNull(changes.checkpoint(thread.id, expired))
+
+        val peer = ThreadChatStore(editor.root, editor.processId)
+        val peerDraft = Draft("Peer's newer draft")
+        val beforeDelete = peer.load()
+        assertTrue(peer.write(HistoryChanges().full(beforeDelete.copy(history = listOf(other), drafts = mapOf(other.id to peerDraft)))))
+        val (restored, draft) = ThreadTransfer(RuntimeEnvironment.getApplication(), editor).importThread(f.archive)
+        assertNotEquals(oldInstance, checkNotNull(editor.editorInstance(thread.id)))
+        assertEquals(listOf(question, portable), restored.messages)
+        assertEquals(savedDraft, draft)
+        fun verify(expected: Conversation, expectedDraft: Draft) {
+            val disk = peer.load()
+            assertEquals(2, disk.history.size)
+            assertEquals(mapOf(thread.id to expected, other.id to other), disk.history.associateBy { it.id })
+            assertEquals(mapOf(thread.id to expectedDraft, other.id to peerDraft), disk.drafts)
+        }
+        assertFalse(editor.write(staleFull))
+        assertFalse(editor.write(queued))
+        // Its queue order is new, but this checkpoint still carries the pre-import full base.
+        assertFalse(editor.write(checkNotNull(changes.checkpoint(thread.id, expired))))
+        verify(restored, savedDraft)
+
+        val renamed = restored.copy(title = "Edited after import")
+        val editedDraft = Draft("New replacement draft")
+        val merged = seen.copy(history = listOf(renamed, other), drafts = seen.drafts + (thread.id to editedDraft))
+        assertTrue(editor.write(changes.full(merged)))
+        verify(renamed, editedDraft)
+    }
+
     @Test fun oldExportHandleCannotExportAReimportedThread() = runBlocking {
         val f = Fixture(temp.newFolder())
         f.prepare()

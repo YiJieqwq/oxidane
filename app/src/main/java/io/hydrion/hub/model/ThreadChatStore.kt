@@ -405,6 +405,14 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
             checkNotNull(stagedState)
         }
         val instance = shared.admin().use { checkNotNull(it.threadInstance(id)) }
+        val previous = editorBase
+        if (previous != null && previous.history.any { it.id == id }) {
+            // This editor still projected the deleted incarnation. Its next full save must
+            // compare with the imported rows, including their newly allocated media references.
+            // Older snapshots and their checkpoints cannot acquire the new binding.
+            editorBase = previous.copy(history = previous.history.filterNot { it.id == id }, drafts = previous.drafts - id)
+            committedBaseOrder = nextHistoryOrder()
+        }
         bindings = bindings.orEmpty() + (id to instance)
         publication.instances = publication.instances + (id to instance)
         publication.revision.value++

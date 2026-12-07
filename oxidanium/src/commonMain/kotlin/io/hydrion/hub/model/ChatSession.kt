@@ -130,11 +130,23 @@ abstract class ChatSession(
     /** Even an empty parked editor still owns its identity until the session discards it. */
     fun editorThreadIds(): Set<String> = parked.values.mapTo(mutableSetOf(screen.current.id)) { it.id }
 
-    /** Merge one published history thread into the live projection without replacing the active editor or generation. */
+    /** Called after the import has committed. Another window may have deleted a thread still shown here. */
     fun adoptImportedThread(chat: Conversation, draft: Draft?) {
         val item = stoppedHistory(chat)
-        if (draft != null) drafts[item.id] = draft
-        mutable.value = screen.copy(history = (screen.history + item).sortedByDescending { it.updatedAt })
+        val id = item.id
+        val replacing = screen.history.any { it.id == id }
+        if (replacing) {
+            discardThreadWork(id)
+            lastThreads.entries.removeAll { it.value == id && (it.key != item.assistantId || item.archived) }
+        }
+        if (draft == null) drafts.remove(id) else drafts[id] = draft
+        val history = (screen.history.filterNot { it.id == id } + item).sortedByDescending { it.updatedAt }
+        if (screen.current.id == id) {
+            choose(if (item.archived) recentOrNew(owner, history) else item, history)
+        } else {
+            mutable.value = screen.copy(history = history)
+        }
+        if (replacing) permissionsChanged()
     }
 
     /** Apply a verified local import/undo while keeping an existing open thread selected. */
@@ -402,9 +414,7 @@ abstract class ChatSession(
         if (screen.current.id in ids) removable += screen.current.id
         if (removable.isEmpty()) return
         removable.forEach { id ->
-            forgetReading(id)
-            attempts.remove(id)?.discard()
-            dictatedDrafts.remove(id)
+            discardThreadWork(id)
             drafts.remove(id)
         }
         lastThreads.entries.removeAll { it.value in removable }
@@ -413,6 +423,12 @@ abstract class ChatSession(
         if (screen.current.id in removable) choose(parked[owner] ?: newChat(owner), history)
         else mutable.value = screen.copy(history = history)
         save()
+    }
+
+    private fun discardThreadWork(id: String) {
+        forgetReading(id)
+        attempts.remove(id)?.discard()
+        dictatedDrafts.remove(id)
     }
 
     private fun rememberDraft(id: String, draft: Draft) {
