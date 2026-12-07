@@ -246,6 +246,25 @@ class ChatProtocolRoutingTest {
         }
     }
 
+    @Test fun activeReplacementCannotTakeOverADisabledHistoricalProvider() = runBlocking {
+        val protocol = ChatProtocol.ResponsesHttp
+        val source = provider(protocol)
+        val replacement = source.copy(id = "replacement")
+        val catalog = ModelCatalog(listOf(source.copy(enabled = false), replacement),
+            active = mapOf(Mode.Chat to RemoteModel(replacement.id, model.id)))
+        val historical = reply(source, protocol)
+        val dispatch = Dispatch(catalog)
+        val preflight = catalog.retryChatRouteIssue(question, historical)
+        assertNotNull(preflight)
+        val error = runCatching {
+            dispatch.repository.generate(Mode.Chat, historical, true, listOf(question)).single()
+        }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertEquals(preflight, error?.message)
+        assertTrue(dispatch.keys.isEmpty())
+        assertTrue(dispatch.prepared.isEmpty())
+    }
+
     @Test fun deepSeekIdentityAndNonOfficialWebSocketHostsCannotReachAnyTransport() = runBlocking {
         val official = provider(ChatProtocol.ResponsesWebSocket)
         for (source in listOf(official.copy(id = DEEPSEEK_PROVIDER_ID),

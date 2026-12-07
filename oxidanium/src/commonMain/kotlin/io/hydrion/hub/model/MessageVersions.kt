@@ -7,17 +7,17 @@ data class MessageVersions(val selected: Int, val others: List<Message>) {
     fun ordered(visible: Message): List<Message> = others.toMutableList().apply { add(selected, visible) }
 }
 
-internal fun Conversation.allStoredMessages() = messages.asSequence() +
+fun Conversation.allStoredMessages() = messages.asSequence() +
     versions.values.asSequence().flatMap { it.others.asSequence() }
 
-internal fun Conversation.appendVersion(previous: Message, replacement: Message): Conversation {
+fun Conversation.appendVersion(previous: Message, replacement: Message): Conversation {
     val history = versions[previous.id]?.ordered(previous) ?: listOf(previous)
     val next = if (history.any { it.sourceId == replacement.sourceId }) replacement.copy(sourceId = newId()) else replacement
     return copy(messages = messages.map { if (it.id == previous.id) next else it },
         versions = versions + (previous.id to MessageVersions(history.size, history)))
 }
 
-internal fun Conversation.withVersion(id: String, ordinal: Int, deleteCurrent: Boolean = false): Conversation {
+fun Conversation.withVersion(id: String, ordinal: Int, deleteCurrent: Boolean = false): Conversation {
     val group = versions[id] ?: return this
     val visible = messages.find { it.id == id } ?: return this
     val ordered = group.ordered(visible).toMutableList()
@@ -28,7 +28,7 @@ internal fun Conversation.withVersion(id: String, ordinal: Int, deleteCurrent: B
         versions = if (ordered.isEmpty()) versions - id else versions + (id to MessageVersions(ordinal, ordered)))
 }
 
-internal fun Conversation.canRetryChatMessage(message: Message): Boolean {
+fun Conversation.canRetryChatMessage(message: Message): Boolean {
     val index = messages.indexOfFirst { it.id == message.id }
     if (index < 0) return false
     val start = contextStart?.let { anchor -> messages.indexOfFirst { it.id == anchor } } ?: 0
@@ -37,7 +37,7 @@ internal fun Conversation.canRetryChatMessage(message: Message): Boolean {
     return message.role == Role.User || messages.subList(start, index).any { it.role == Role.User && it.id == message.replyTo }
 }
 
-internal fun HubState.nextBranchTitle(): String {
+fun HubState.nextBranchTitle(): String {
     val base = current.title.replace(numberedBranches, "")
     val taken = history.mapTo(hashSetOf(), Conversation::title)
     return generateSequence(1) { it + 1 }.map { "$base ($it)" }.first { it !in taken }
@@ -45,14 +45,14 @@ internal fun HubState.nextBranchTitle(): String {
 
 private val numberedBranches = Regex("""(?: \([1-9]\d*\))+$""")
 
-internal fun Conversation.canContinueAfter(message: Message): Boolean {
+fun Conversation.canContinueAfter(message: Message): Boolean {
     val index = messages.indexOfFirst { it === message }
     val start = contextStart?.let { anchor -> messages.indexOfFirst { it.id == anchor } } ?: 0
     return mode == Mode.Chat && message.role == Role.Assistant && !message.status.isActive &&
         message.imageKeys.isEmpty() && message.imageInvocation == null && start >= 0 && index >= start
 }
 
-internal fun Conversation.copyThrough(end: Int, name: String, time: Long, keepVersions: Boolean): Conversation {
+fun Conversation.copyThrough(end: Int, name: String, time: Long, keepVersions: Boolean): Conversation {
     val prefix = messages.take(end + 1)
     val ids = prefix.associate { it.id to newId() }
     val sources = prefix.flatMap { row ->
@@ -73,7 +73,7 @@ internal fun Conversation.copyThrough(end: Int, name: String, time: Long, keepVe
 }
 
 /** Removing a prompt must never orphan or silently remove an unselected reply. */
-internal fun Conversation.canDeleteSelection(ids: Set<String>, allVersions: Boolean): Boolean {
+fun Conversation.canDeleteSelection(ids: Set<String>, allVersions: Boolean): Boolean {
     if (mode != Mode.Chat || ids.isEmpty() || messages.any { it.status.isActive }) return false
     val removedGroups = if (allVersions) ids else ids - versions.keys
     return contextStart !in removedGroups && messages.count { it.id in ids } == ids.size &&

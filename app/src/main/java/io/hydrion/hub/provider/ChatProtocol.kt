@@ -3,12 +3,6 @@ package io.hydrion.hub.provider
 import io.hydrion.hub.model.Mode
 import java.net.URI
 
-internal enum class ChatProtocol(val label: String) {
-    ResponsesHttp("OpenAI Responses"),
-    ChatCompletionsHttp("OpenAI Chat Completions"),
-    ResponsesWebSocket("OpenAI Responses WebSocket")
-}
-
 internal fun Provider.chatProtocol(): ChatProtocol? {
     if (mode != Mode.Chat || id == "demo-chat") return null
     if (id == DEEPSEEK_PROVIDER_ID && (protocol.isBlank() || protocol.trim().equals("OpenAI Compatible", true))) {

@@ -100,11 +100,11 @@ private fun stableId(value: String) = value.isNotBlank() && value.length <= 256 
 private fun SavedWorkspace.checkIds() {
     val owners = assistants.map { it.id }.toSet()
     require(owners.size == assistants.size && LocalAssistant.Default.id in owners && selectedAssistant in owners)
-    require(assistants.all { stableId(it.id) && LocalAssistant.validName(it.name) && (it.sidebarGroup == null || LocalAssistant.validName(it.sidebarGroup)) })
+    require(assistants.all { stableId(it.id) && LocalAssistant.validName(it.name) && (it.sidebarGroup?.let(LocalAssistant::validName) != false) })
     val conversations = history + pending
     require(conversations.all { it.assistantId in owners })
     require(pending.map { it.assistantId }.distinct().size == pending.size)
-    require(unsent == null || unsent.assistantId == selectedAssistant)
+    unsent?.let { require(it.assistantId == selectedAssistant) }
     require(otherUnsent.none { it.assistantId == selectedAssistant })
     val historyOwners = history.associate { it.id to it.assistantId }
     require(lastThreads.all { (assistant, thread) -> historyOwners[thread] == assistant })

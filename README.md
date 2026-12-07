@@ -52,7 +52,7 @@ Image 模式和本机聊天中已启用的图片生成操作使用同一个图�
 
 The [three-version Oxidanium separation plan](docs/oxidanium-separation.md) tracks the portable chat API, the Android adapters and the acceptance checks for each internal build.
 
-The Oxidanium module owns Timeline event headers, snapshot paging rules, and reply lifecycle decisions for streaming, stopping, and recovering interrupted requests. It also owns tool call claims, interruption outcomes, and matching confirmed results to individual writes. See the [tool lifecycle checkpoint and Inspector checks](docs/oxidanium-tool-checkpoint.md). Its common Kotlin code can be tested with `./gradlew :oxidanium:jvmTest`. The Android app supplies the SQLite readers and renders the cards.
+Oxidanium schedules concurrent threads, selects reply versions and checks historical retry routes. It owns Timeline event headers, snapshot paging rules, and reply lifecycle decisions for streaming, stopping, and recovering interrupted requests. It also owns tool call claims, interruption outcomes, and matching confirmed results to individual writes. See the [tool lifecycle checkpoint and Inspector checks](docs/oxidanium-tool-checkpoint.md). Its common Kotlin code can be tested with `./gradlew :oxidanium:jvmTest`. The Android app supplies the SQLite readers and renders the cards.
 
 Before implementing a new feature or component, check first-party online documentation and upstream source for an existing solution. Verify that its API works with the project's dependency versions and that its license permits use in HydrionHub's Apache-2.0 distribution.
 

@@ -24,3 +24,32 @@ From the repository root, run `:oxidanium:jvmTest` with the Gradle wrapper. For 
 `NormalThreadChatTest` sends the same partial reply through ordinary Responses HTTP chat twice in separate fixtures. A `response.failed` event must yield `FAILED`, and EOF before a terminal event must yield `INTERRUPTED`. Both cases must retain the partial text and one terminal record through two cold reads and a thread package round trip, with one request per fixture.
 
 Use synthetic data and the existing [Inspector handoff](oxidanium-tool-checkpoint.md#inspector-handoff). On the ordinary signed build, verify that an upgrade retains the existing thread, branch and attachment draft. Start a local sample, stop it while text is arriving, then retry. Reopen twice and check that the saved rows, request counts and tool results stay stable. Check the attachment and Control Panel buttons against both inner edges and the space between them on the device.
+
+## v76 · Shared chat session
+
+In `:oxidanium`, `ChatSession` owns the open thread, per-thread drafts and active generations. It selects history up to the active reply, switches reply versions and publishes updates to the owning thread and revision, including when a different thread is on screen. `MessageVersions` preserves the order and source IDs of a thread's revisions. Branching creates independent IDs for the copied messages and sources. `SavedWorkspace` is the value passed across the persistence boundary.
+
+For a fresh remote send, the Android adapter resolves the selected provider and catalog model and records the protocol and external model ID. For a historical retry, `ChatRoute` checks those recorded fields against the candidate before the adapter looks up credentials or sends a request. `toolReplyRounds` tracks each submitted result by call and slot within its generation. A saved answer stays unconfirmed until a follow-up containing that result yields an observed response.
+
+Android's `ConversationSession` supplies the exchange for each turn. `ChatGenerationRepository` and `AskUserGeneration.kt` build the wire requests, read the provider streams and present questions through the existing inbox. Android retains credential access, attachment resolution, SQLite writes and the Timeline receipt for each request. The headless fixture supplies synthetic exchanges and can drive the same session commands without an Android activity.
+
+### Reproduce the v76 fixtures
+
+Run the two commands from the repository root. On Windows, use `gradlew.bat` with each task and its filters on one line.
+
+```sh
+./gradlew :oxidanium:jvmTest \
+  --tests "*ConcurrentChatSessionTest" \
+  --tests "*ChatRouteTest" \
+  --tests "*ToolReplyRoundsTest"
+
+./gradlew :app:testReleaseUnitTest \
+  --tests "*ChatSessionFlowTest.interleavedTurns" \
+  --tests "*ChatProtocolRoutingTest"
+```
+
+- Compare the headless `ConcurrentChatSessionTest` with the ordinary Release Compose entry point in `ChatSessionFlowTest.interleavedTurns`. Thread A submits the answer `Blue` and waits for the follow-up response. Thread B produces three revisions of one reply. Selection is held while a generation is active. Once the reply ends, selecting B's first revision and changing the current model still sends its retry to B's recorded route. Returning to the first revision keeps it selected when A finishes in the background.
+- The Android fixture captures the five synthetic Responses HTTP requests and reads both threads' SQLite records. A's second request alone contains the tool result for slot 0. B's three requests each belong to a distinct reply revision. Check the request bodies, written slot lists and final selection as well as the displayed reply.
+- `ChatRouteTest` covers valid, incomplete and changed historical routes. `ChatProtocolRoutingTest` exercises the Android adapter's protocol dispatch and credential checks, including selected and alternative replies restored from an archive. `ToolReplyRoundsTest` covers successive exchanges, result membership, display offsets, cancellation and the request limit.
+
+These checks use synthetic providers and tool answers. Live provider compatibility, device process death and the signed upgrade remain separate device checks. The headless tests run on the Kotlin/JVM target. Other platform adapters need their own integration coverage.

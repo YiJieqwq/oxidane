@@ -11,6 +11,7 @@ import io.hydrion.hub.provider.chatProtocolIssue
 import io.hydrion.hub.provider.chatProtocol
 import io.hydrion.hub.provider.responsesHistory
 import io.hydrion.hub.provider.responsesRequest
+import io.hydrion.hub.provider.route
 import io.hydrion.hub.provider.usesDeepSeekDialect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -87,27 +88,25 @@ internal class ChatGenerationRepository(
 private data class ChatDestination(val model: ProviderModel, val provider: Provider, val protocol: ChatProtocol)
 
 private fun ModelCatalog.chatDestination(route: RemoteModel, parameters: Map<String, String>, retry: Boolean): ChatDestination {
-    val storedProtocol = parameters[CHAT_PROTOCOL_PARAMETER]
-    if (retry) require(ChatProtocol.entries.any { it.name == storedProtocol } && !parameters["model"].isNullOrBlank()) {
-        UNKNOWN_CHAT_RETRY_ROUTE
+    val entry = entries(Mode.Chat).find { it.route == route }
+    val candidate = entry?.let { ChatRoute(it.route, it.second.chatProtocol(), it.first.externalModelId) }
+    ChatRoute.recorded(route, parameters).issueFor(candidate, retry)?.let { issue ->
+        throw IllegalArgumentException(when (issue) {
+            ChatRouteIssue.UnknownHistory -> UNKNOWN_CHAT_RETRY_ROUTE
+            ChatRouteIssue.ModelUnavailable -> "请在供应商设置中恢复并启用此回复使用的聊天模型。"
+            ChatRouteIssue.ProtocolUnavailable -> "此回复使用的供应商已不再配置在线聊天协议。"
+            ChatRouteIssue.ProtocolChanged -> "此回复使用的 API 协议已更改，请恢复原协议后重试。"
+            ChatRouteIssue.ExternalModelChanged -> "此回复使用的模型 ID 已更改，请恢复原模型 ID 后重试。"
+        })
     }
-    val (model, provider) = requireNotNull(entries(Mode.Chat).find { (model, provider) ->
-        provider.id == route.providerId && model.id == route.modelId
-    }) { "请在供应商设置中恢复并启用此回复使用的聊天模型。" }
-    val protocol = requireNotNull(provider.chatProtocol()) { "此回复使用的供应商已不再配置在线聊天协议。" }
-    if (retry) {
-        require(storedProtocol == protocol.name) { "此回复使用的 API 协议已更改，请恢复原协议后重试。" }
-    }
-    parameters["model"]?.let { originalModel ->
-        require(model.externalModelId == originalModel) { "此回复使用的模型 ID 已更改，请恢复原模型 ID 后重试。" }
-    }
+    val (model, provider) = checkNotNull(entry)
     provider.chatProtocolIssue()?.let { throw IllegalArgumentException(it) }
-    return ChatDestination(model, provider, protocol)
+    return ChatDestination(model, provider, checkNotNull(candidate?.protocol))
 }
 
 internal fun ModelCatalog.retryChatRouteIssue(user: Message, original: Message?): String? {
     if (original?.continuesAssistant != true && user.retriesImage(Mode.Chat, original)) return null
-    val route = (if (original?.continuesAssistant == true) original.remoteModel else original?.remoteModel ?: user.remoteModel) ?: return null
+    val route = retryChatModel(user, original) ?: return null
     return try {
         chatDestination(route, original?.parameters ?: user.parameters, retry = true)
         null
@@ -117,7 +116,6 @@ internal fun ModelCatalog.retryChatRouteIssue(user: Message, original: Message?)
 }
 
 internal const val UNKNOWN_CHAT_RETRY_ROUTE = "无法确认这条回复的原始协议或模型 ID。仍可阅读历史；若要重新提问，请选择模型并发送新消息。"
-internal const val CHAT_PROTOCOL_PARAMETER = "chat_protocol"
 
 internal object ChatTransports {
     private val http = ResponsesTransport()

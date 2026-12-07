@@ -397,8 +397,9 @@ class HostToolPanelTest {
         act("Files").assertIsNotEnabled()
         act("Path").assertIsNotEnabled()
         val saved = screen.runOnIdle { decodeWorkspace(encodeWorkspace(vm.backupSnapshot())) }
-        assertTrue(saved.unsent!!.panelActionsDenied)
-        assertEquals(env.id, saved.unsent.environmentId)
+        val unsent = requireNotNull(saved.unsent)
+        assertTrue(unsent.panelActionsDenied)
+        assertEquals(env.id, unsent.environmentId)
     }
 
     @Test fun selectedWorkspaceTextCanBeSavedOrDiscardedAndAConflictKeepsBothVersions() {
