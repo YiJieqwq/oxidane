@@ -125,8 +125,13 @@ private fun Workspace(vm: HubViewModel) {
     val providers = vm.providers
     val state by vm.state.collectAsStateWithLifecycle()
     val load by vm.workspaceLoad.collectAsStateWithLifecycle()
+    val replaced by vm.editorReplaced.collectAsStateWithLifecycle()
     // Do not expose a temporary default chat while the previous assistant is being restored.
     if (load == WorkspaceLoad.Reading) return
+    if (replaced) {
+        ReplacedWorkspace(vm.draftsForRecovery(state))
+        return
+    }
     if (load == WorkspaceLoad.Unavailable && vm.needsThreadReopen) {
         Box(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), contentAlignment = Alignment.Center) {
             Text(stringResource(R.string.thread_commit_uncertain))

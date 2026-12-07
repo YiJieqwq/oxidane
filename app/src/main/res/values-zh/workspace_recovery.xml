@@ -1,0 +1,7 @@
+<resources>
+    <string name="workspace_replaced_title">这个聊天窗口已变为只读</string>
+    <string name="workspace_replaced_recovery">另一个窗口已通过备份更改了工作区。请先复制需要保留的草稿文字，再关闭这个窗口，重新打开应用后继续。</string>
+    <string name="workspace_replaced_copy_draft">复制草稿</string>
+    <string name="workspace_replaced_attachments">附件</string>
+    <string name="chat_draft_conflict">另一窗口已保存本会话的不同草稿。你编辑的草稿仅保留在当前窗口，请在关闭前复制需要的文字。</string>
+</resources>

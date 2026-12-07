@@ -43,9 +43,33 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     private val threadDocuments: ThreadDocumentTransfer? by lazy { threadStore?.let { ThreadTransfer(app, it) } }
     // Guarded by historyLock. A scoped import keeps live generations and their receipt waiters intact.
     private var earliestMergedWrite = 0L
-    private fun writeHistory(batch: HistoryWrite): Boolean {
+    private val replaced = MutableStateFlow(false)
+    internal val editorReplaced = replaced.asStateFlow()
+    @Volatile private var conflictingDrafts = emptySet<String>()
+
+    // Called under historyLock. A thread export or pre-dispatch flush depends only on
+    // its own draft. A whole-workspace operation requires every draft to be committed.
+    private fun writeHistory(batch: HistoryWrite, requiredThread: String? = null): Boolean {
         if (batch.order < earliestMergedWrite) return false
-        return threadStore?.write(batch, fromChat = true) ?: requireNotNull(historyFile).write(batch)
+        val store = threadStore ?: return requireNotNull(historyFile).write(batch)
+        return when (val result = store.writeChat(batch)) {
+            ChatWriteResult.Superseded -> false
+            ChatWriteResult.Replaced -> {
+                replaced.value = true
+                false
+            }
+            is ChatWriteResult.Committed -> {
+                val prior = conflictingDrafts
+                conflictingDrafts = result.conflictingDrafts
+                val current = state.value.current.id
+                if (current in conflictingDrafts && current !in prior) showDraftConflict()
+                if (requiredThread == null) conflictingDrafts.isEmpty() else requiredThread !in conflictingDrafts
+            }
+        }
+    }
+
+    private fun showDraftConflict() {
+        mutableNotice.value = getApplication<Application>().getString(io.hydrion.hub.R.string.chat_draft_conflict)
     }
     private val changes = HistoryChanges()
     private val writes = Channel<Pair<Long, HistoryWrite>>(Channel.CONFLATED)
@@ -104,6 +128,13 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     val notice = mutableNotice.asStateFlow()
 
     init {
+        threadStore?.let { store ->
+            viewModelScope.launch {
+                // Backup publication invalidates peer handles even if they have no queued write.
+                store.awaitEditorReplacement()
+                replaced.value = true
+            }
+        }
         val previousRoutes = if (threadStore == null) providers.legacyRoutes() else null
         providers.onModelPicked = session::selectModel
         providers.onAssistantModelPicked = { route ->
@@ -157,7 +188,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
         }
     }
 
-    private suspend fun commitAnswerHistory(): Boolean {
+    private suspend fun commitAnswerHistory(threadId: String): Boolean {
         if (workspaceLoad.first { it != WorkspaceLoad.Reading } != WorkspaceLoad.Ready) return false
         val epoch = storageEpoch
         var retried = false
@@ -165,7 +196,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
             val batch = changes.latest ?: return false
             try {
                 if (withContext(Dispatchers.IO) {
-                    historyLock.withLock { epoch == storageEpoch && writeHistory(batch) }
+                    historyLock.withLock { epoch == storageEpoch && writeHistory(batch, requiredThread = threadId) }
                 }) return true
                 // A concurrent full save (for example a draft edit) includes the receipt too.
                 if (changes.latest === batch) return false
@@ -176,6 +207,19 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
         }
         return false
     }
+
+    internal fun draftsForRecovery(screen: HubState): List<Pair<Conversation, Draft>> = buildList {
+        add(screen.current to screen.draft)
+        if (loaded) {
+            val saved = session.snapshot(includeUnsent = true)
+            val base = threadStore?.lastEditorDrafts.orEmpty()
+            for (thread in saved.history.asSequence() + saved.pending.asSequence()) {
+                if (thread.id == screen.current.id) continue
+                val draft = saved.drafts[thread.id] ?: continue
+                if (draft != base[thread.id] || thread.id in conflictingDrafts) add(thread to draft)
+            }
+        }
+    }.filter { (_, draft) -> draft.text.isNotEmpty() || draft.attachments.isNotEmpty() }
 
     internal fun backupSnapshot(): SavedWorkspace {
         check(loaded)
@@ -189,7 +233,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
             check(loaded && state.value.history.any { it.id == id })
             val pending = changes.full(session.snapshot())
             withContext(Dispatchers.IO) {
-                check(writeHistory(pending))
+                check(writeHistory(pending, requiredThread = id))
                 documents.export(id, file)
             }
         }
@@ -337,7 +381,10 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
         if (!state.value.modeLocked) clearError(state.value.current.id)
         session.newConversation()
     }
-    fun openConversation(id: String) = session.openConversation(id)
+    fun openConversation(id: String) {
+        session.openConversation(id)
+        if (state.value.current.id == id && id in conflictingDrafts) showDraftConflict()
+    }
     fun setMode(mode: Mode) = session.setMode(mode)
     internal fun setPanelActionsDenied(chatId: String, denied: Boolean) {
         if (loaded) session.setPanelActionsDenied(chatId, denied)
@@ -378,6 +425,11 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     fun send(model: String, parameters: Map<String, String> = emptyMap(), search: String? = null,
              imageTool: String? = null, image: ImageInvocation? = null, remoteModel: RemoteModel? = null,
              restoreDraftOnError: Boolean = false) {
+        if (threadStore?.editorIsReplaced == true) return
+        if (state.value.current.id in conflictingDrafts) {
+            showDraftConflict()
+            return
+        }
         clearError(state.value.current.id)
         session.send(model, parameters, search, imageTool, image, remoteModel, restoreDraftOnError)
     }
@@ -402,6 +454,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     }
     fun deleteMessage(id: String) = session.deleteMessage(id)
     fun regenerate(id: String) {
+        if (threadStore?.editorIsReplaced == true) return
         clearError(state.value.current.id)
         session.regenerate(id, ::validateImage, ::resolveRetryImage)
     }

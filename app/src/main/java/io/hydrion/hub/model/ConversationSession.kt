@@ -20,7 +20,7 @@ internal class ConversationSession(
     onGenerationError: (conversationId: String, detail: String) -> Unit = { _, _ -> },
     private val describeAskFailure: (AskUserFailure) -> String = { it.message.orEmpty() },
     checkpoint: ((String, Message) -> Unit)? = null,
-    private val commitAnswers: suspend () -> Boolean = { true },
+    private val commitAnswers: suspend (String) -> Boolean = { true },
     private val textTimeline: PlainChatTimeline? = null,
     private val threadStore: ThreadChatStore? = null,
     private val recordTerminal: (ChatTerminal) -> Unit = {},
@@ -48,7 +48,8 @@ internal class ConversationSession(
         if (meter != null) inputMeters[chat.id] = meter else inputMeters.remove(chat.id)
         val capture = if (request.freshSend && profile != null && profile.systemPrompt.isBlank())
             textTimeline?.turn(chat, reply, request.history) else null
-        val dispatch = threadStore?.let { ChatDispatch(it, chat.id, reply, commitAnswers) }
+        val flush: suspend () -> Boolean = { commitAnswers(chat.id) }
+        val dispatch = threadStore?.let { ChatDispatch(it, chat.id, reply, flush) }
         return object : SessionExchange {
             private var observation: ReplyObservation? = null
             private var activeReply: Closeable? = null
@@ -73,7 +74,7 @@ internal class ConversationSession(
                 }
                 val prompt = profile?.systemPrompt.orEmpty()
                 return if (request.questionsAllowed) repository.chatWithQuestions(reply, request.retry, request.history, prompt,
-                    AskUserTurn(chat.id, reply.id, questions, recordAnswer = recordAnswer, commitAnswers = commitAnswers))
+                    AskUserTurn(chat.id, reply.id, questions, recordAnswer = recordAnswer, commitAnswers = flush))
                 else repository.generate(chat.mode, reply, request.retry, request.history, prompt)
             }
 

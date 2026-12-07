@@ -1,0 +1,7 @@
+<resources>
+    <string name="workspace_replaced_title">This chat window is read-only</string>
+    <string name="workspace_replaced_recovery">Another window changed the workspace using a backup. Copy any draft text you want to keep before closing this window. Reopen the app to continue.</string>
+    <string name="workspace_replaced_copy_draft">Copy draft</string>
+    <string name="workspace_replaced_attachments">Attached files</string>
+    <string name="chat_draft_conflict">Another window saved a different draft for this conversation. Your edit is only in this window. Copy any text you want to keep before closing it.</string>
+</resources>

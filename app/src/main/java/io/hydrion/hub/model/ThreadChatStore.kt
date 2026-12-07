@@ -11,10 +11,17 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal class ThreadCommitUncertain(cause: Throwable) : Exception("Cannot verify the thread commit", cause)
+
+internal sealed interface ChatWriteResult {
+    data class Committed(val conflictingDrafts: Set<String>) : ChatWriteResult
+    data object Superseded : ChatWriteResult
+    data object Replaced : ChatWriteResult
+}
 
 internal fun Message.chatTurnId(): String = "turn:" + id
 
@@ -35,26 +42,32 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         var storage: ThreadStoreFiles? = null
         var uncertain: ThreadCommitUncertain? = null
         @Volatile var instances = emptyMap<String, String>()
-        @Volatile var replacementEpoch = 0L
+        val replacementEpoch = MutableStateFlow(0L)
         val revision = MutableStateFlow(0L)
     }
     private companion object { val locks = mutableMapOf<File, Publication>() }
     private val publication = synchronized(locks) { locks.getOrPut(root.canonicalFile) { Publication() } }
     // The SQLite publication lock is shared, but an editor can only remove or update what
     // it previously saw. A read for export/inspection must not silently rebind a live editor.
-    private var editorBase = SavedWorkspace()
+    @Volatile private var editorBase = SavedWorkspace()
+    internal val lastEditorDrafts: Map<String, Draft> get() = editorBase.drafts
     // A transfer-only handle may have seen imported rows before it first opens the whole workspace.
     private var hasWorkspaceSnapshot = false
     // The physical order last observed by this editor. A full backup replacement must still
     // detect another editor's explicit reorder, even if both orders look identical in chat.
     private var observedHistoryOrder: List<String>? = emptyList()
     @Volatile private var bindings: Map<String, String>? = null
-    @Volatile private var editorEpoch = publication.replacementEpoch
+    @Volatile private var editorEpoch = publication.replacementEpoch.value
     private var committedOrder = 0L
     private var newestOrder = 0L
     private var committedBaseOrder = 0L
+    private var draftConflicts: Map<String, Set<DraftField>> = emptyMap()
+    val editorIsReplaced get() = publication.replacementEpoch.value > editorEpoch
+    suspend fun awaitEditorReplacement() {
+        publication.replacementEpoch.first { it > editorEpoch }
+    }
     internal fun editorInstance(id: String): String? =
-        if (editorEpoch == publication.replacementEpoch) (bindings ?: publication.instances)[id] else null
+        if (!editorIsReplaced) (bindings ?: publication.instances)[id] else null
 
     /** A scheduled send can already be visible to another editor before its first REQUEST. */
     internal fun registerActiveReply(thread: String, source: String): java.io.Closeable {
@@ -112,22 +125,29 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         }
     }
 
-    fun write(batch: HistoryWrite, fromChat: Boolean = false): Boolean = synchronized(publication) {
+    fun write(batch: HistoryWrite, fromChat: Boolean = false): Boolean =
+        persist(batch, fromChat, allowDraftConflict = false) is ChatWriteResult.Committed
+
+    fun writeChat(batch: HistoryWrite): ChatWriteResult = persist(batch, fromChat = true, allowDraftConflict = true)
+
+    private fun persist(batch: HistoryWrite, fromChat: Boolean, allowDraftConflict: Boolean): ChatWriteResult = synchronized(publication) {
         recover()
-        if (editorEpoch != publication.replacementEpoch || batch.order < newestOrder || batch.baseOrder < committedBaseOrder)
-            return@synchronized false
-        if (batch.order == committedOrder) return@synchronized true
+        if (editorIsReplaced) return@synchronized ChatWriteResult.Replaced
+        if (batch.order < newestOrder || batch.baseOrder < committedBaseOrder) return@synchronized ChatWriteResult.Superseded
+        if (!allowDraftConflict && batch.baseOrder == committedBaseOrder) check(draftConflicts.isEmpty()) { "Unresolved draft conflict" }
+        if (batch.order == committedOrder) return@synchronized ChatWriteResult.Committed(draftConflicts.keys.toSet())
         newestOrder = batch.order
         val freshBase = batch.baseOrder != committedBaseOrder
         val previous = editorBase
         var updated: EditorRegistry? = null
+        val unresolved = mutableMapOf<String, Set<DraftField>>()
         val ends = batch.terminals?.through(batch.baseOrder).orEmpty()
         shared.admin().use { db -> db.transaction {
             for (end in ends) if (shared.contains(db, end.thread)) {
                 shared.scope(db, end.thread)
                 end.write(db)
             }
-            if (freshBase) updated = applyEditorBase(db, previous, batch.base, fromChat)
+            if (freshBase) updated = applyEditorBase(db, previous, batch.base, fromChat, allowDraftConflict, unresolved)
             val nextBindings = updated?.bound ?: bindings.orEmpty()
             // Conflation can attach several replies to one uncommitted base. A checkpoint
             // addresses existing revisions only and has no authority over the catalog.
@@ -147,7 +167,10 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                 for (reply in active) if (reply.writer === this && reply.instance == null) reply.instance = it.bound[reply.thread]
             }
             publication.instances = it.live
-            editorBase = batch.base
+            draftConflicts = unresolved
+            // Keep the author's comparison base for drafts excluded from this commit.
+            editorBase = if (unresolved.isEmpty()) batch.base else batch.base.copy(
+                drafts = (batch.base.drafts - unresolved.keys) + previous.drafts.filterKeys { id -> id in unresolved })
             hasWorkspaceSnapshot = true
             observedHistoryOrder = it.observedOrder
             committedBaseOrder = batch.baseOrder
@@ -155,26 +178,35 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         }
         committedOrder = batch.order
         publication.revision.value++
-        true
+        ChatWriteResult.Committed(draftConflicts.keys.toSet())
     }
 
     private data class EditorRegistry(val bound: Map<String, String>, val live: Map<String, String>, val observedOrder: List<String>?)
 
-    private fun applyEditorBase(db: SQLiteDatabase, before: SavedWorkspace, after: SavedWorkspace, fromChat: Boolean): EditorRegistry {
+    private fun applyEditorBase(db: SQLiteDatabase, before: SavedWorkspace, after: SavedWorkspace, fromChat: Boolean,
+        allowDraftConflict: Boolean, unresolved: MutableMap<String, Set<DraftField>>): EditorRegistry {
         val bound = bindings.orEmpty().toMutableMap()
         val live = db.threadInstances().toMutableMap()
         val editable = mutableSetOf<String>()
         val old = before.threads().associateBy { it.id }
         val next = after.threads().associateBy { it.id }
         for ((id, prior) in old) {
-            val instance = bound[id] ?: continue
-            if (instance != live[id]) continue
+            val instance = bound[id]
+            if (instance == null || instance != live[id]) {
+                // A peer removed this incarnation. Skipping the write cannot acknowledge
+                // a draft we already reported as unsaved while the editor still holds it.
+                if (id in next) draftConflicts[id]?.let {
+                    check(allowDraftConflict) { "Unresolved draft conflict" }
+                    unresolved[id] = it
+                }
+                continue
+            }
             editable += id
             val chat = next[id]
             if (chat == null) {
                 // An absent local pending editor may mean its draft was cleared. If a peer
                 // edited that draft, the clear must not delete the newer contents.
-                if (id == before.unsent?.id || before.otherUnsent.any { it.id == id }) {
+                if (allowDraftConflict || id == before.unsent?.id || before.otherUnsent.any { it.id == id }) {
                     shared.scope(db, id)
                     val draft = db.readOptionalJson("draft")?.let { decodeWorkspace(JSONObject().put("drafts", it)).drafts[id] }
                     check(draft == before.drafts[id]) { "Pending draft changed in another editor" }
@@ -182,11 +214,13 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                 shared.removeThread(db, id)
                 bound.remove(id)
                 live.remove(id)
-            } else if (prior !== chat || before.drafts[id] != after.drafts[id]) {
+            } else if (prior !== chat || before.drafts[id] != after.drafts[id] || id in draftConflicts) {
                 shared.scope(db, id)
-                db.applyEditorDelta(delta(prior, chat, after.drafts[id]), prior, chat, before.drafts[id], after.drafts[id]) { source ->
+                val conflicts = db.applyEditorDelta(delta(prior, chat, after.drafts[id]), prior, chat,
+                    before.drafts[id], after.drafts[id], allowDraftConflict, draftConflicts[id].orEmpty()) { source ->
                     hasOtherActiveReply(id, source)
                 }
+                if (conflicts.isNotEmpty()) unresolved[id] = conflicts
             }
         }
 
@@ -265,7 +299,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
             val comparable = if (fromChat && physicalOrder != expected.history.map { it.id }) {
                 before.copy(history = before.history.sortedByDescending { it.updatedAt })
             } else before
-            check(editorEpoch == publication.replacementEpoch && unchangedInstances &&
+            check(!editorIsReplaced && unchangedInstances &&
                 (comparable == expected || decodeWorkspace(encodeWorkspace(comparable)) == decodeWorkspace(encodeWorkspace(expected)))) {
                 "The workspace changed in another editor"
             }
@@ -286,12 +320,13 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                 check(!decision.exists() && revision == publication.revision.value)
                 beforeDecision()
                 Files.move(pending.toPath(),decision.toPath(),ATOMIC_MOVE)
-                publication.replacementEpoch++
-                editorEpoch = publication.replacementEpoch
+                editorEpoch = publication.replacementEpoch.value + 1
                 editorBase = SavedWorkspace()
+                draftConflicts = emptyMap()
                 hasWorkspaceSnapshot = false
                 observedHistoryOrder = null
                 bindings = null
+                publication.replacementEpoch.value = editorEpoch
                 publication.revision.value++
             }
         }, discard = { pending.delete() })
@@ -353,7 +388,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
             // A document picker may return after the selected thread was deleted and reimported.
             // An unbound transfer reader deliberately addresses the current catalog by logical ID.
             bindings?.let { bound ->
-                check(editorEpoch == publication.replacementEpoch && bound[id] != null && bound[id] == db.threadInstance(id)) {
+                check(!editorIsReplaced && bound[id] != null && bound[id] == db.threadInstance(id)) {
                     "The selected conversation is no longer available in this editor"
                 }
             }
@@ -384,12 +419,14 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
 
     internal fun checkImportId(id: String, reserved: Set<String>) = synchronized(publication) {
         recover()
+        check(!editorIsReplaced) { "The workspace changed in another editor" }
         if (id in reserved || shared.contains(id)) throw ThreadIdConflict()
     }
 
     internal fun publishImported(stage: File, id: String, reserved: Set<String>,
         validate: (Conversation) -> Unit): Pair<Conversation,Draft?> = synchronized(publication) {
         recover()
+        check(!editorIsReplaced) { "The workspace changed in another editor" }
         if (id in reserved || shared.contains(id)) throw ThreadIdConflict()
         val source = ThreadDirectory.read(stage,id)
         // This random generation remains unreachable if publication is interrupted.
@@ -438,6 +475,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
             otherUnsent = editorBase.otherUnsent.filterNot { it.id == id },
         )
         committedBaseOrder = nextHistoryOrder()
+        draftConflicts = draftConflicts - id
         observedHistoryOrder = observedHistoryOrder?.let { it.filterNot { prior -> prior == id } + id }
         bindings = bindings.orEmpty() + (id to instance)
         publication.instances = publication.instances + (id to instance)

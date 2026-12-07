@@ -18,20 +18,28 @@ internal fun Conversation.slots(): Map<String, RevisionSlot> = buildMap {
     }
 }
 
+internal enum class DraftField { Entry, Text, Attachments, Search, ImageTool }
+
 /** Apply only this editor's changes inside the caller's scoped transaction. A conflicting layout
- * aborts the transaction before a source can be retired, recreated or moved to the wrong slot. */
+ * aborts the transaction. Only an independent draft may be skipped, returning its unresolved fields. */
 internal fun SQLiteDatabase.applyEditorDelta(delta: JSONObject, before: Conversation, after: Conversation,
-    beforeDraft: Draft?, afterDraft: Draft?, peerIsGenerating: (String) -> Boolean) {
+    beforeDraft: Draft?, afterDraft: Draft?, allowDraftConflict: Boolean, previousConflicts: Set<DraftField>,
+    peerIsGenerating: (String) -> Boolean): Set<DraftField> {
     val changes = delta.getJSONArray("changes")
     val removed = delta.getJSONArray("removed")
+    var layoutChanged = removed.length() != 0
+    var appendsUserInput = false
     if (changes.length() != 0 || removed.length() != 0) {
         val previous = before.slots()
         val next = after.slots()
         val placements = JSONArray()
         for (i in 0 until changes.length()) {
             val row = changes.getJSONObject(i)
-            val old = previous[row.getString("source")]
+            val source = row.getString("source")
+            val old = previous[source]
             if (old == null) {
+                if (row.getInt("position") >= before.messages.size && next.getValue(source).message.role == Role.User)
+                    appendsUserInput = true
                 placements.put(row)
             } else {
                 check(old.message.id == row.getString("slot"))
@@ -40,7 +48,8 @@ internal fun SQLiteDatabase.applyEditorDelta(delta: JSONObject, before: Conversa
                     placements.put(JSONObject(row, arrayOf("source", "slot", "position", "version", "selected", "turn")))
             }
         }
-        if (placements.length() != 0 || removed.length() != 0) {
+        layoutChanged = layoutChanged || placements.length() != 0
+        if (layoutChanged) {
             checkRevisionLayout(previous)
             val activeAnchor = readConversation(readJson("thread")).contextStart
             check(activeAnchor == null || activeAnchor == before.contextStart || after.messages.any { it.id == activeAnchor }) {
@@ -91,19 +100,51 @@ internal fun SQLiteDatabase.applyEditorDelta(delta: JSONObject, before: Conversa
             panelActionsDenied = editValue(before.panelActionsDenied, after.panelActionsDenied, current.panelActionsDenied))
         if (merged != current) replaceRecord("thread", writeConversation(merged))
     }
-    if (beforeDraft != afterDraft) {
-        val current = readOptionalJson("draft")?.let { decodeWorkspace(JSONObject().put("drafts", it)).drafts.getValue(after.id) }
-        val merged = if (current != null && afterDraft != null) {
-            val baseline = beforeDraft ?: Draft()
-            Draft(editValue(baseline.text, afterDraft.text, current.text),
-                editValue(baseline.attachments, afterDraft.attachments, current.attachments),
-                editValue(baseline.search, afterDraft.search, current.search),
-                editValue(baseline.imageTool, afterDraft.imageTool, current.imageTool))
-        } else editValue(beforeDraft, afterDraft, current)
-        if (current != merged) replaceRecord("draft", merged?.let {
-            encodeWorkspace(SavedWorkspace(drafts = mapOf(after.id to it))).getJSONObject("drafts")
-        })
+    val consumesDraft = allowDraftConflict && appendsUserInput
+    if (!consumesDraft && beforeDraft == afterDraft && previousConflicts.isEmpty()) return emptySet()
+    val current = readOptionalJson("draft")?.let { decodeWorkspace(JSONObject().put("drafts", it)).drafts.getValue(after.id) }
+    // A send consumes text and attachments as one prompt. A concurrent attachment edit
+    // must not leave the peer's new attachment behind while clearing the text it belonged to.
+    if (consumesDraft) {
+        fun samePrompt(a: Draft?, b: Draft?) =
+            a?.text.orEmpty() == b?.text.orEmpty() && a?.attachments.orEmpty() == b?.attachments.orEmpty()
+        check(samePrompt(current, beforeDraft) || samePrompt(current, afterDraft)) { "The draft to send changed in another editor" }
+        if (beforeDraft == afterDraft && previousConflicts.isEmpty()) return emptySet()
     }
+    val conflicts = mutableSetOf<DraftField>()
+    fun <T> mergeField(field: DraftField, base: T, desired: T, stored: T): T {
+        // Reverting a known conflicting field to the original local value does not resolve
+        // it while the peer's value still differs. Unrelated peer edits stay mergeable.
+        val retrying = field in previousConflicts || (field == DraftField.Entry && previousConflicts.isNotEmpty())
+        if (desired == stored || (!retrying && desired == base)) return stored
+        if (stored == base) return desired
+        conflicts += field
+        return stored
+    }
+    // A default post-send draft has no stored row. Merge its settings normally so a
+    // peer's independent selector edit is preserved when clearing the consumed prompt.
+    val desired = if (consumesDraft && afterDraft == null) Draft() else afterDraft
+    val merged = if (current == null || desired == null || DraftField.Entry in previousConflicts) {
+        mergeField(DraftField.Entry, beforeDraft, afterDraft, current)
+    } else {
+        val baseline = beforeDraft ?: Draft()
+        Draft(mergeField(DraftField.Text, baseline.text, desired.text, current.text),
+            mergeField(DraftField.Attachments, baseline.attachments, desired.attachments, current.attachments),
+            mergeField(DraftField.Search, baseline.search, desired.search, current.search),
+            mergeField(DraftField.ImageTool, baseline.imageTool, desired.imageTool, current.imageTool))
+            .takeUnless { afterDraft == null && it == Draft() }
+    }
+    if (conflicts.isNotEmpty()) {
+        // Saving a new turn while refusing to consume its draft would split a single send.
+        check(allowDraftConflict && !layoutChanged) { "The same draft was changed by another editor" }
+        // This draft was excluded as a unit. A temporary agreement on just one of
+        // its contested fields must not acknowledge that field ahead of the full write.
+        return previousConflicts + conflicts
+    }
+    if (current != merged) replaceRecord("draft", merged?.let {
+        encodeWorkspace(SavedWorkspace(drafts = mapOf(after.id to it))).getJSONObject("drafts")
+    })
+    return emptySet()
 }
 
 // An editor may preserve a peer's change or converge on it. Conflicting author edits abort the save.
