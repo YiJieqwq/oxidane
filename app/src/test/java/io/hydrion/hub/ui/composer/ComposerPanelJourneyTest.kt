@@ -172,7 +172,8 @@ class ComposerPanelJourneyTest {
     private val editorBacking = 0xFF1C1C1C.toInt()
     private val controlBacking = 0xFF262B2D.toInt()
     private val lightMessageBacking = 0xFF303030.toInt()
-    private val editorRim = 0xFF353839.toInt()
+    private val editorRim = 0xFF303030.toInt()
+    private val controlRim = 0xFF353839.toInt()
     private val editorHint = 0xFFAFAFAF.toInt()
     private val lightMessageRim = 0xFF4F4F4F.toInt()
 
@@ -658,7 +659,10 @@ class ComposerPanelJourneyTest {
         val folded = shell
         tag("chat-composer-attach").performTouchInput { click() }
         tag("chat-attachments-handle").assertIsDisplayed()
-        assertEquals("Attachments retain their original panel fill", 0xFF303030.toInt(), backingPixel(shell))
+        val attachmentFrame = windowFrame()
+        assertEquals("Attachments retain their original panel fill", 0xFF303030.toInt(), backingPixel(shell, attachmentFrame))
+        assertEquals("Attachments retain their original panel outline", 0xFF4F4F4F.toInt(),
+            attachmentFrame.getPixel(shell.center.x.roundToInt(), shell.top.roundToInt()))
         val clock = ui.mainClock
         val heights = mutableListOf(shell.height)
         val handle = ui.onAllNodesWithTag("chat-attachments-handle", useUnmergedTree = true)
@@ -1252,7 +1256,7 @@ class ComposerPanelJourneyTest {
         assertEquals("Models shell", controlBacking, surface)
         val darkerFill = lerp(ComposeColor(controlBacking), ComposeColor.Black, .16f).toArgb()
         assertEquals("Recessed model search", darkerFill, fill)
-        assertEquals("Unfocused search edge", editorRim, edge)
+        assertEquals("Unfocused search edge", controlRim, edge)
         val row = bounds(rowTag)
         tag(rowTag).assertIsSelected()
         assertEquals("Selected chat model", 0xFF2B323A.toInt(),
@@ -1799,7 +1803,7 @@ class ComposerPanelJourneyTest {
             if (name == "folded") {
                 for (id in listOf("header-drawer-capsule", "conversation-chip", "header-actions-capsule")) {
                     val capsule = tag(id).fetchSemanticsNode().boundsInWindow.roundToIntRect()
-                    assertTwoPixelChatRim(frame, capsule, "$density $id", editorRim, controlBacking)
+                    assertTwoPixelChatRim(frame, capsule, "$density $id", controlRim, controlBacking)
                 }
             }
             if (empty) {
@@ -1850,7 +1854,7 @@ class ComposerPanelJourneyTest {
             keyboard(260, navDp)
             ui.waitForIdle()
             val invoking = shell
-            val stroke = editorRim
+            val stroke = controlRim
             assertEquals("Chat outline before $panel", editorRim,
                 windowFrame().getPixel(invoking.left.roundToInt(), invoking.center.y.roundToInt()))
             if (panel == "model") {
@@ -1873,7 +1877,7 @@ class ComposerPanelJourneyTest {
             val bottom = box.bottom.roundToInt() - 1
             val panelStrokeWidth = ceil(.66f * dp).toInt()
             val centerX = box.center.x.roundToInt()
-            for (dy in 0 until panelStrokeWidth) assertEquals("$panel stroke uses editor ink", stroke, frame.getPixel(centerX, bottom - dy))
+            for (dy in 0 until panelStrokeWidth) assertEquals("$panel keeps its outline", stroke, frame.getPixel(centerX, bottom - dy))
             assertEquals("$panel fill after the original stroke width", controlBacking, frame.getPixel(centerX, bottom - panelStrokeWidth))
             // Three dp into a 24 dp corner, the outer arc starts about 12.4 dp from the side.
             val depth = (3f * dp).roundToInt()
@@ -1906,9 +1910,9 @@ class ComposerPanelJourneyTest {
                 val dialogWindow = ui.runOnUiThread { requireNotNull(ShadowDialog.getLatestDialog()?.window) }
                 val dialog = windowFrame(dialogWindow)
                 assertEquals("Captured the dialog surface", 255, Color.alpha(dialog.getPixel(dialog.width / 2, dialog.height / 2)))
-                assertFalse("Permission dialog has no chat editor outline",
-                    (0 until dialog.width).any { dialog.getPixel(it, dialog.height / 2) == editorRim } ||
-                        (0 until dialog.height).any { dialog.getPixel(dialog.width / 2, it) == editorRim })
+                assertFalse("Permission dialog has no control panel outline",
+                    (0 until dialog.width).any { dialog.getPixel(it, dialog.height / 2) == controlRim } ||
+                        (0 until dialog.height).any { dialog.getPixel(dialog.width / 2, it) == controlRim })
                 ui.onNode(hasText(ui.activity.getString(android.R.string.ok)) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
             }
             back()
@@ -2070,20 +2074,22 @@ class ComposerPanelJourneyTest {
                 val current = shell
                 // The floating model controls cast a shadow above the editor. The bottom stroke stays unobscured.
                 val rim = sampled.getPixel(current.center.x.roundToInt(), current.bottom.roundToInt() - 1)
-                assertEquals("$name keeps its editor outline at frame $i", editorRim, rim)
                 val fraction = (current.width - parked.width) / (wide.width - parked.width)
-                if (i == 8 || i == 25) {
-                    val actual = backingPixel(current, sampled)
+                fun checkPaint(label: String, from: Int, to: Int, actual: Int) {
                     if (i == 25) {
-                        assertEquals("$name settled backing", if (opening) controlBacking else editorBacking, actual)
+                        assertEquals("$name settled $label", if (opening) to else from, actual)
                     } else {
-                        val expected = lerp(ComposeColor(editorBacking), ComposeColor(controlBacking), fraction.coerceIn(0f, 1f)).toArgb()
+                        val expected = lerp(ComposeColor(from), ComposeColor(to), fraction.coerceIn(0f, 1f)).toArgb()
                         // Reconstructing the animation fraction from the rounded shell width can shift a channel by one.
                         for (shift in listOf(16, 8, 0)) {
-                            assertEquals("$name backing at frame $i", ((expected ushr shift) and 255).toFloat(),
+                            assertEquals("$name $label at frame $i", ((expected ushr shift) and 255).toFloat(),
                                 ((actual ushr shift) and 255).toFloat(), 1f)
                         }
                     }
+                }
+                checkPaint("outline", editorRim, controlRim, rim)
+                if (i == 8 || i == 25) {
+                    checkPaint("backing", editorBacking, controlBacking, backingPixel(current, sampled))
                     capture("$name-" + if (i == 8) "moving" else "settled", sampled, "HYDRION_COMPOSER_OUTLINE_FRAMES")
                 }
                 val prev = path.last()

@@ -598,7 +598,8 @@ class ChatTimelineViewportTest : PlainChatFixture() {
                 val y = r.top.roundToInt()
                 val controlFill = Color(0xFF262B2D)
                 val fill = lerp(Color(0xFF1C1C1C), controlFill, timelineFraction)
-                val rim = Color(0xFF353839)
+                val controlRim = Color(0xFF353839)
+                val rim = lerp(Color(0xFF303030), controlRim, timelineFraction)
                 fun sample(expected: Color, row: Int, column: Int = x) {
                     val pixel = bitmap.getPixel(column, row)
                     if (timelineFraction == 1f || timelineFraction == 0f) assertEquals(expected.toArgb(), pixel)
@@ -616,8 +617,8 @@ class ChatTimelineViewportTest : PlainChatFixture() {
                 // The header retains its two-pixel rim throughout the same swipe.
                 val headerX = header.center.x.roundToInt()
                 val headerTop = header.top.roundToInt()
-                sample(rim, headerTop, headerX)
-                sample(rim, headerTop + 1, headerX)
+                sample(controlRim, headerTop, headerX)
+                sample(controlRim, headerTop + 1, headerX)
                 sample(controlFill, headerTop + 2, headerX)
                 bitmap.getPixel(x, y - 1) != android.graphics.Color.BLACK
             } finally { bitmap.recycle() }

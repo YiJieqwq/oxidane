@@ -181,6 +181,7 @@ private const val AttachmentToolbarMillis = 144
 
 private val ComposerSecondary = Color(0xFFAFAFAF)
 private val DarkChatEditorFill = Color(0xFF1C1C1C)
+private val DarkChatEditorRim = Color(0xFF303030)
 private val ComposerGlyphSize = 18.dp
 private val ComposerGlyphStroke = 2.dp
 private val ComposerGlyphFineStroke = 1.5.dp
@@ -622,11 +623,14 @@ internal fun HubComposer(
         val editorFraction = if (chat) 1f - pageProgress.coerceIn(0f, 1f) else 0f
         val darkChat = chat && colors.darkChatPanel
         val darkEditorFraction = if (darkChat) editorFraction else 0f
-        val panelPaintFraction = if (darkChat && panelContent != null) 1f else darkEditorFraction
-        val rimColor = lerpColor(HubStyle.ComposerBorder, HubStyle.DarkChatControlRim, panelPaintFraction)
+        val surfaceProgress = maxOf(pageProgress, timelineFraction)
+        val rimColor = if (darkChat) {
+            val destination = if (attachmentsPanel != null) HubStyle.ComposerBorder else HubStyle.DarkChatControlRim
+            lerpColor(DarkChatEditorRim, destination, surfaceProgress)
+        } else HubStyle.ComposerBorder
         val fill = if (darkChat) {
             val destination = if (attachmentsPanel != null) colors.surfaceContainerHigh else colors.chatPanelSurface
-            lerpColor(DarkChatEditorFill, destination, maxOf(pageProgress, timelineFraction))
+            lerpColor(DarkChatEditorFill, destination, surfaceProgress)
         } else colors.surfaceContainerHigh
         MorphingComposerSurface(
             modifier = Modifier.fillMaxWidth().testTag("composer-capsule")
