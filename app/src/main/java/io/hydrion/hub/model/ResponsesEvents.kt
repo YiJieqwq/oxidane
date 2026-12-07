@@ -35,6 +35,9 @@ private fun parseResponseEvent(data: String): JSONObject = try { JSONObject(data
     throw IOException("服务端返回了无效的 Responses 流式事件。")
 }
 
+/** An explicit response.failed frame for this response, as distinct from a lost stream. */
+internal class ReportedResponseFailure(detail: String) : IOException(detail)
+
 internal data class ResponsesUpdate(val snapshot: Message? = null, val failure: IOException? = null) {
     suspend fun deliver(emit: suspend (Message) -> Unit): Boolean {
         snapshot?.let { emit(it) }
@@ -85,7 +88,8 @@ internal class ResponsesEventAccumulator(request: Message, privacy: ToolRecordTe
                         }
                         return ResponsesUpdate(message.copy(status = Generation.Completed))
                     }
-                    return ResponsesUpdate(message.takeIf { it != before }, IOException(failure))
+                    val problem = if (type == "response.failed") ReportedResponseFailure(failure) else IOException(failure)
+                    return ResponsesUpdate(message.takeIf { it != before }, problem)
                 }
                 "error" -> return ResponsesUpdate(failure = IOException(
                     responseProblem("响应失败", event.optJSONObject("error") ?: event, "message")

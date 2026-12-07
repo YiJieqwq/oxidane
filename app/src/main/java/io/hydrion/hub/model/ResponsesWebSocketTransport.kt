@@ -134,7 +134,7 @@ internal class ResponsesWebSocketTransport(
                 val update = withContext(Dispatchers.Default) { turn.accept(frame, "") }
                 val failure = update.failure
                 val safe = if (failure == null) update else update.copy(
-                    failure = IOException(redactTransportError(failure.message.orEmpty(), prepared.headers))
+                    failure = failure.redactedForChat(prepared.headers, "")
                 )
                 if (safe.deliver {
                     wire?.observe(it)

@@ -513,7 +513,10 @@ internal class ConversationSession(
                 if (attempts[id]?.run !== run) return@launch
                 val partial = conversation(id)?.messages?.find { it.id == response.id } ?: return@launch
                 val detail = if (failure is AskUserFailure) describeAskFailure(failure) else failure.localizedMessage?.takeIf { it.isNotBlank() } ?: "生成中断，请重新生成。"
-                run.interrupt(detail, partial)?.let { publishReply(run, it) }
+                val terminal = if (failure is ReportedResponseFailure) {
+                    run.receive(partial.endUnanswered(Generation.Error).copy(error = detail))
+                } else run.interrupt(detail, partial)
+                terminal?.let { publishReply(run, it) }
             } finally {
                 dispatch?.close()
                 capture?.finish(run.outcome ?: Outcome.CANCELLED.takeIf { cancelled })

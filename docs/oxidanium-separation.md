@@ -18,6 +18,9 @@ From the repository root, run `:oxidanium:jvmTest` with the Gradle wrapper. For 
 --tests "*ConversationSessionTest" --tests "*StreamCancellationRaceTest" --tests "*StreamRegenerationTest"
 --tests "*ChatProtocolRoutingTest" --tests "*NormalThreadChatTest" --tests "*ThreadDispatchTerminalTest"
 --tests "*NormalRequestWatermarkTest" --tests "*NormalThreadToolDeliveryTest" --tests "*ThreadPackageTest"
+--tests "*ComposerPanelJourneyTest.attachmentAndControlPanelHaveSeparateTouchTargets*"
 ```
+
+`NormalThreadChatTest` sends the same partial reply through ordinary Responses HTTP chat twice in separate fixtures. A `response.failed` event must yield `FAILED`, and EOF before a terminal event must yield `INTERRUPTED`. Both cases must retain the partial text and one terminal record through two cold reads and a thread package round trip, with one request per fixture.
 
 Use synthetic data and the existing [Inspector handoff](oxidanium-tool-checkpoint.md#inspector-handoff). On the ordinary signed build, verify that an upgrade retains the existing thread, branch and attachment draft. Start a local sample, stop it while text is arriving, then retry. Reopen twice and check that the saved rows, request counts and tool results stay stable. Check the attachment and Control Panel buttons against both inner edges and the space between them on the device.

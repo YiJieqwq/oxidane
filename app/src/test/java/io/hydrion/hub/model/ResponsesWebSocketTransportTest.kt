@@ -109,13 +109,14 @@ class ResponsesWebSocketTransportTest {
     }
 
     @Test fun errorsAreRedactedAndRetainPreviouslyDeliveredText() = runBlocking {
-        val scripts = listOf<Socket.() -> Unit>(
-            { text("""{"type":"error","error":{"message":"bad $credential"}}""") },
-            { text("""{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}""") },
-            { text("""{"type":"response.failed","response":{"error":{"message":"busy"}}}""") },
-            { text("invalid-json") }, { disconnect() }, { binary() }
+        val scripts = mapOf<String, Socket.() -> Unit>(
+            "error" to { text("""{"type":"error","error":{"message":"bad $credential"}}""") },
+            "incomplete" to { text("""{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}""") },
+            "response.failed" to { text("""{"type":"response.failed","response":{"error":{"message":"busy: Bearer $credential"}}}""") },
+            "contradictory completion" to { text("""{"type":"response.completed","response":{"status":"failed","error":{"message":"busy: Bearer $credential"}}}""") },
+            "invalid JSON" to { text("invalid-json") }, "closed before completion" to { disconnect() }, "binary" to { binary() }
         )
-        for (script in scripts) {
+        for ((name, script) in scripts) {
             lateinit var socket: Socket
             val transport = ResponsesWebSocketTransport(open = { req, listener ->
                 Socket(req, listener) { text(delta); script() }.also { socket = it; it.open() }
@@ -123,7 +124,9 @@ class ResponsesWebSocketTransportTest {
             val seen = mutableListOf<Message>()
             val error = runCatching { transport.stream(prepared(), reply).toList(seen) }.exceptionOrNull()
             assertTrue(error is IOException)
+            assertEquals(name, name == "response.failed", error is ReportedResponseFailure)
             assertFalse(error!!.message.orEmpty().contains(credential))
+            assertFalse(generateSequence(error.cause) { it.cause }.any { it.message.orEmpty().contains(credential) })
             assertEquals("answer", seen.last().text)
             assertFalse(seen.any { it.status == Generation.Completed })
             assertTrue(socket.cancelled)

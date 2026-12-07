@@ -11,6 +11,7 @@ import io.hydrion.hub.provider.ProviderModel
 import io.hydrion.hub.timeline.preview.PhaseInk
 import io.hydrion.hub.timeline.preview.page
 import io.hydrion.hub.ui.openConversationTimeline
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -256,6 +257,132 @@ class NormalThreadChatTest : PlainChatFixture() {
             assertEquals(persisted, checkEvidence(reopened))
             assertEquals(1, calls.get())
         } finally {
+            screen.runOnIdle { owner.viewModelStore.clear() }
+        }
+    }
+
+    @Test fun explicitResponsesFailureKeepsPartialReplyAndFailedTerminalAcrossTransfer() {
+        checkPartialResponsesFailure(providerFailed = true)
+    }
+
+    @Test fun responsesEofKeepsTheSamePartialReplyAndInterruptedTerminalAcrossTransfer() {
+        checkPartialResponsesFailure(providerFailed = false)
+    }
+
+    private fun checkPartialResponsesFailure(providerFailed: Boolean) {
+        val app = isolatedApp()
+        val calls = AtomicInteger()
+        val writes = AtomicInteger()
+        val releaseEnd = CountDownLatch(1)
+        val partial = "A partial response before the stream ended."
+        val credential = "fixture-session-token-should-stay-private"
+        val detail = "Synthetic provider refusal"
+        val outcome = if (providerFailed) Outcome.FAILED else Outcome.INTERRUPTED
+        val terminalFrame = if (providerFailed) {
+            val failure = JSONObject().put("message", "$detail: $credential")
+            val response = JSONObject().put("id", "resp-fixture").put("status", "failed").put("error", failure)
+            "data: " + JSONObject().put("type", "response.failed").put("response", response) + "\n\n"
+        } else ""
+        val transport = ResponsesTransport { url ->
+            check(calls.incrementAndGet() == 1) { "Read or restore reopened the transport" }
+            object : HttpURLConnection(url) {
+                override fun connect() = Unit
+                override fun disconnect() = Unit
+                override fun usingProxy() = false
+                override fun getOutputStream() = ByteArrayOutputStream().also { writes.incrementAndGet() }
+                override fun getResponseCode() = 200
+                override fun getContentType() = "text/event-stream"
+                override fun getInputStream(): InputStream {
+                    val ending = object : ByteArrayInputStream(terminalFrame.encodeToByteArray()) {
+                        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                            check(releaseEnd.await(60, TimeUnit.SECONDS)) { "Fixture did not release the stream ending" }
+                            return super.read(buffer, offset, length)
+                        }
+                    }
+                    return SequenceInputStream(frames(partial, false).byteInputStream(), ending)
+                }
+            }
+        }
+        var vm = attach(app, null, transport)
+        val store = requireNotNull(vm.threadStore)
+        val thread = vm.state.value.current.id
+        fun await(predicate: () -> Boolean) = screen.waitUntil(20_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            predicate()
+        }
+        fun verifyReply(message: Message, source: String) {
+            assertEquals(source, message.sourceId)
+            assertEquals(Generation.Error, message.status)
+            assertEquals(partial, message.text)
+            val error = requireNotNull(message.error)
+            assertTrue(error.isNotBlank())
+            assertFalse(error.contains(credential))
+            if (providerFailed) {
+                assertTrue(error.contains(detail))
+                assertTrue(error.contains("[redacted]"))
+            }
+        }
+        fun verifyDisk(target: ThreadChatStore, source: String): EventHead = target.database(thread).use { db ->
+            verifyReply(db.readChat(thread).first.messages.last(), source)
+            val end = db.query("SELECT * FROM evt WHERE kind='ENTITY_END'").use { rows ->
+                assertTrue("Missing generation end", rows.moveToFirst())
+                rows.head().also { assertFalse("An extra terminal was recorded", rows.moveToNext()) }
+            }
+            assertEquals("source:" + source, end.parent)
+            assertEquals(end.parent, end.generation)
+            assertEquals(Origin.CLIENT, end.origin)
+            assertEquals(outcome.name, end.outcome)
+            assertNull(end.endedAtMs)
+            end
+        }
+        try {
+            val model = ProviderModel("fixture-model", "Fixture")
+            screen.runOnIdle {
+                vm.providers.save(Provider("fixture-provider", Mode.Chat, "Fixture", ChatProtocol.ResponsesHttp.label,
+                    "https://fixture.invalid/v1", listOf(model)), credential, model.id)
+            }
+            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement("Read synthetic partial reply")
+            screen.onNodeWithContentDescription("发送消息").performClick()
+            await { vm.state.value.current.messages.lastOrNull()?.let { it.status.isActive && it.text == partial } == true }
+            val source = vm.state.value.current.messages.last().sourceId
+            releaseEnd.countDown()
+            await {
+                vm.state.value.current.messages.last().status == Generation.Error &&
+                    store.database(thread).use { it.readChat(thread).first.messages.last().status == Generation.Error }
+            }
+            verifyReply(vm.state.value.current.messages.last(), source)
+            val original = verifyDisk(store, source)
+            repeat(2) { n ->
+                screen.runOnIdle { owner.viewModelStore.clear() }
+                val cold = ThreadChatStore(store.root, "cold-failure-$n")
+                verifyReply(cold.load().history.single().messages.last(), source)
+                assertEquals(original, verifyDisk(cold, source))
+                vm = attach(app, null, transport)
+                screen.runOnIdle { vm.openConversation(thread) }
+                verifyReply(vm.state.value.current.messages.last(), source)
+            }
+            val archive = File(app.filesDir, "out.hydrion")
+            val restored = ThreadChatStore(File(app.filesDir, "r"), "after-import")
+            val reopened = requireNotNull(vm.threadStore)
+            runBlocking {
+                ThreadTransfer(app, reopened).export(thread, archive)
+                val (chat, _) = ThreadTransfer(app, restored).importThread(archive)
+                verifyReply(chat.messages.last(), source)
+                val card = restored.page(thread, null, Long.MAX_VALUE, app.resources, ZoneOffset.UTC).cards.single()
+                assertEquals(outcome, card.outcome)
+                assertEquals(Origin.CLIENT, card.terminalOrigin)
+                assertEquals(partial, card.labels.lines.single { it.stepInk == PhaseInk.TEXT }.body)
+            }
+            assertEquals(original, verifyDisk(restored, source))
+            ZipFile(archive).use { zip ->
+                for (entry in zip.entries()) zip.getInputStream(entry).use {
+                    assertFalse("Credential leaked into thread package", it.readBytes().decodeToString().contains(credential))
+                }
+            }
+            assertEquals(1, calls.get())
+            assertEquals(1, writes.get())
+        } finally {
+            releaseEnd.countDown()
             screen.runOnIdle { owner.viewModelStore.clear() }
         }
     }

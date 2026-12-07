@@ -90,8 +90,7 @@ internal class ResponsesTransport(
                 // A platform read can return EOF or an IOException when cancellation closes the socket.
                 ensureActive()
                 this@callbackFlow.ensureActive()
-                val detail = failure.message?.takeIf(String::isNotBlank) ?: "$protocol 连接中断。"
-                close(if (failure is AskUserFailure) failure else IOException(redactTransportError(detail, prepared.headers)))
+                close(if (failure is AskUserFailure) failure else failure.redactedForChat(prepared.headers, "$protocol 连接中断。"))
             } finally {
                 wire?.end()
             }
@@ -126,6 +125,11 @@ private fun HttpURLConnection.httpError(status: Int, protocol: String): String {
         null
     }
     return if (detail.isNullOrBlank()) prefix else "$prefix · $detail"
+}
+
+internal fun Exception.redactedForChat(headers: Map<String, String>, fallback: String): IOException {
+    val safe = redactTransportError(message?.takeIf(String::isNotBlank) ?: fallback, headers)
+    return if (this is ReportedResponseFailure) ReportedResponseFailure(safe) else IOException(safe)
 }
 
 internal fun redactTransportError(detail: String, headers: Map<String, String>): String =
