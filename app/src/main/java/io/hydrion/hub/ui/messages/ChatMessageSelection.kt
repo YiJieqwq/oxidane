@@ -78,9 +78,10 @@ internal fun ChatMessageSelection(chat: Conversation, anchor: Message, close: ()
                         Column {
                             Text(if (m.role == Role.User) user else m.model.ifBlank { assistant },
                                 style = MaterialTheme.typography.labelSmall)
+                            val error = m.error
                             val preview = when {
                                 m.text.isNotBlank() -> m.text
-                                m.error != null -> m.error
+                                error != null -> error
                                 m.role == Role.User && m.attachments.isNotEmpty() -> m.attachments.first().name
                                 m.imageKeys.isNotEmpty() -> stringResource(R.string.turn_media)
                                 else -> stringResource(R.string.turn_no_text)

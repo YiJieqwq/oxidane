@@ -15,10 +15,6 @@ import kotlin.coroutines.CoroutineContext
 internal data class RequestInput(val model: String, val estimate: RequestInputEstimate? = null,
     val reported: TokenUsage? = null, val number: Int = 1, val timeline: List<RequestTimeline> = emptyList())
 
-/** Local monotonic instants for one dispatched request in this reply revision. */
-data class RequestTimeline(val number: Int, val startedMs: Long, val firstBodyMs: Long? = null,
-    val toolMs: List<Long> = emptyList(), val endedMs: Long? = null)
-
 /** Counts belong to the latest wire request. Only its ordinal and observed event times go into local history. */
 internal class RequestInputMeter(reply: Message, private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L }) :
     AbstractCoroutineContextElement(Key) {

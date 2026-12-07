@@ -77,10 +77,11 @@ private fun Message.timelineEvents(): List<TimelineEvent> {
     val body = TimelineEvent(R.string.timeline_reply, replyColor)
     val calls = toolSlots()
     if (replySteps.isEmpty()) {
+        val legacyTool = tool
         if (thought.isNotBlank()) {
-            return if (text.isBlank() && calls.isEmpty() && tool == null) listOf(thoughtEvent) else listOf(unknown)
+            return if (text.isBlank() && calls.isEmpty() && legacyTool == null) listOf(thoughtEvent) else listOf(unknown)
         }
-        if (tool != null) return if (text.isBlank() && calls.isEmpty()) listOf(toolEvent(tool)) else listOf(unknown)
+        if (legacyTool != null) return if (text.isBlank() && calls.isEmpty()) listOf(toolEvent(legacyTool)) else listOf(unknown)
         // The old aggregate format does not order tools at the same body offset.
         if (calls.size > 1 && calls.values.distinctBy { it.bodyOffset }.size != calls.size) return listOf(unknown)
     } else {

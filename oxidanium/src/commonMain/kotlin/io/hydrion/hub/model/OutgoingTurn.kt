@@ -1,0 +1,33 @@
+package io.hydrion.hub.model
+
+const val CUSTOM_IMAGE_TOOL = "自定义图片生成"
+
+data class Draft(
+    val text: String = "",
+    val attachments: List<Attachment> = emptyList(),
+    val search: String = "模型内置搜索",
+    val imageTool: String = CUSTOM_IMAGE_TOOL
+)
+
+data class OutgoingTurn(val user: Message, val reply: Message) {
+    companion object {
+        fun prepare(draft: Draft, model: String, parameters: Map<String, String>, image: ImageInvocation?,
+                    remoteModel: RemoteModel?, now: () -> Long, localTool: () -> String?): OutgoingTurn? {
+            val prompt = draft.text.trim()
+            if (model.isBlank() || (prompt.isEmpty() && draft.attachments.isEmpty())) return null
+            val user = Message(role = Role.User, text = prompt, attachments = draft.attachments, createdAt = now(),
+                model = model, remoteModel = remoteModel, parameters = parameters.toMap(),
+                imageInvocation = image?.copy(parameters = image.parameters.toMap()))
+            return OutgoingTurn(user, user.pendingReply(now, localTool))
+        }
+    }
+}
+
+/** The reply points to both the visible question and its exact source revision. */
+fun Message.pendingReply(now: () -> Long, localTool: () -> String?): Message {
+    val image = imageInvocation
+    return Message(role = Role.Assistant, status = Generation.Sending, prompt = text, promptSourceId = sourceId,
+        model = image?.model ?: model, parameters = image?.parameters ?: parameters,
+        replyTo = id, createdAt = now(), remoteModel = remoteModel, imageInvocation = image,
+        attachments = attachments, tool = if (remoteModel == null) localTool() else null)
+}

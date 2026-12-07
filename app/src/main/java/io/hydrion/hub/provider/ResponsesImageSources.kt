@@ -85,15 +85,16 @@ internal suspend fun Context.responsesImageSources(
     for (file in attachments.distinct()) {
         currentCoroutineContext().ensureActive()
         val uri = file.uri?.let(Uri::parse)
-        val source = if (file.imageKey != null || uri?.scheme == ContentResolver.SCHEME_CONTENT) {
+        val imageKey = file.imageKey
+        val source = if (imageKey != null || uri?.scheme == ContentResolver.SCHEME_CONTENT) {
             val mime = file.imageType().ifEmpty { contentResolver.getType(requireNotNull(uri))?.substringBefore(';')?.trim()?.lowercase().orEmpty() }
             require(mime in imageTypes) { "当前支持 PNG、JPEG、GIF 和 WebP 图片，无法加入附件「${file.name}」。" }
             val prefix = "data:$mime;base64,"
             val buffer = LimitedImageBuffer(minOf(remaining, MAX_INLINE_SIZE + prefix.length))
             buffer.write(prefix.toByteArray(Charsets.US_ASCII))
             Base64OutputStream(buffer, Base64.NO_WRAP).use { encoded ->
-                if (file.imageKey != null) {
-                    writePng(this@responsesImageSources, encoded, file.imageKey, file.width ?: 1024, file.height ?: 1024)
+                if (imageKey != null) {
+                    writePng(this@responsesImageSources, encoded, imageKey, file.width ?: 1024, file.height ?: 1024)
                 } else {
                     val input = contentResolver.openInputStream(requireNotNull(uri)) ?: throw IOException("无法打开附件「${file.name}」。")
                     input.use {

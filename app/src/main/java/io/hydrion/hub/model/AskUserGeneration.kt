@@ -10,11 +10,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.flow
 import org.json.JSONObject
 
-internal fun Message.endUnanswered(final: Generation) = withoutLiveStepTimes().copy(status = final, toolCalls = toolCalls.map { call ->
-    val state = call.state.afterInterruption()
-    if (state == call.state) call else call.copy(state = state)
-})
-
 /** Each HTTP response finishes before waiting. Only a submitted answer can initiate a follow-up request. */
 internal fun questionRounds(protocol: ChatProtocol, initial: LocalModelRequest, request: Message, turn: AskUserTurn,
     budget: Int?, stream: ChatStream) = flow {

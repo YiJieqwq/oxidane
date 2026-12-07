@@ -11,7 +11,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.coroutines.EmptyCoroutineContext
@@ -19,12 +18,6 @@ import kotlin.coroutines.EmptyCoroutineContext
 internal fun Message.retriesImage(mode: Mode, original: Message?): Boolean =
     mode == Mode.Image || imageInvocation != null ||
         original?.tool?.contains("图片生成") == true || !original?.imageKeys.isNullOrEmpty()
-
-/** The prefix includes the current question. The assistant limit counts individual messages. */
-internal fun List<Message>.withinChatContext(anchor: String?, limit: Int?): List<Message> {
-    val context = if (anchor == null) this else dropWhile { it.id != anchor }
-    return limit?.let(context::takeLast) ?: context
-}
 
 /** User events and generation emissions are serialized by the ViewModel's main scope. */
 internal class ConversationSession(
@@ -58,10 +51,11 @@ internal class ConversationSession(
     private val drafts = mutableMapOf<String, Draft>()
     // Present only while a dictated send is active and its cleared draft is still untouched.
     private val dictatedDrafts = mutableMapOf<String, Draft>()
-    private class GenerationAttempt(val job: Job, val startingMessages: List<Message>, val capture: PlainChatTurn?, val dispatch: ChatDispatch?) {
-        var terminal: Outcome? = null
+    private class GenerationAttempt(val run: ReplyGeneration, val job: Job, val startingMessages: List<Message>,
+        val capture: PlainChatTurn?, val dispatch: ChatDispatch?) {
         var checkpointTimer: Job? = null
         fun discard() {
+            run.discard()
             dispatch?.close()
             checkpointTimer?.cancel()
             job.cancel()
@@ -467,27 +461,17 @@ internal class ConversationSession(
     fun send(model: String, parameters: Map<String, String>, search: String?, imageTool: String?,
              image: ImageInvocation? = null, remoteModel: RemoteModel? = null, restoreDraftOnError: Boolean = false) {
         val s = screen
+        if (s.isGenerating) return
         val draft = s.draft.copy(search = search ?: s.draft.search, imageTool = imageTool ?: s.draft.imageTool)
-        val prompt = draft.text.trim()
-        if (s.isGenerating || model.isBlank() || (prompt.isEmpty() && draft.attachments.isEmpty())) return
-        val user = Message(role = Role.User, text = prompt, attachments = draft.attachments, createdAt = now(),
-            model = model, remoteModel = remoteModel, parameters = parameters.toMap(),
-            imageInvocation = image?.copy(parameters = image.parameters.toMap()))
-        val response = pendingReply(s.current.mode, draft, user)
+        val (user, response) = OutgoingTurn.prepare(draft, model, parameters, image, remoteModel, now) {
+            selectedTool(s.current.mode, draft, allowSearch())
+        } ?: return
         val title = if (!s.modeLocked && s.current.title == "新会话")
-            prompt.ifBlank { draft.attachments.first().name }.lineSequence().first().take(32) else s.current.title
+            user.text.ifBlank { draft.attachments.first().name }.lineSequence().first().take(32) else s.current.title
         changeDraft(draft.copy(text = "", attachments = emptyList()))
         if (restoreDraftOnError) dictatedDrafts[s.current.id] = s.draft
         lastThreads[s.current.assistantId] = s.current.id
         generate(s.current.copy(title = title, titleSourceId = if (!s.modeLocked && s.current.title == "新会话") user.sourceId else s.current.titleSourceId, messages = s.current.messages + user + response), response, freshSend = true)
-    }
-
-    private fun pendingReply(mode: Mode, draft: Draft, user: Message): Message {
-        val image = user.imageInvocation
-        return Message(role = Role.Assistant, status = Generation.Sending, prompt = user.text, promptSourceId = user.sourceId,
-            model = image?.model ?: user.model, parameters = image?.parameters ?: user.parameters,
-            replyTo = user.id, createdAt = now(), remoteModel = user.remoteModel, imageInvocation = image,
-            attachments = user.attachments, tool = if (user.remoteModel == null) selectedTool(mode, draft, allowSearch()) else null)
     }
 
     private fun generate(chat: Conversation, response: Message, retry: Boolean = false, openBranch: Boolean = false,
@@ -495,71 +479,67 @@ internal class ConversationSession(
         val id = chat.id
         val mode = chat.mode
         val profile = assistant(chat.assistantId).takeIf { mode == Mode.Chat && response.imageInvocation == null }
-        // Ordinary retries replay the original prompt. A continuation also includes the visible edited answer.
-        val prefix = if (response.continuesAssistant) chat.messages.takeWhile { it.id != response.id }
-            else chat.messages.take(chat.messages.indexOfFirst { it.id == response.replyTo } + 1)
-        val history = prefix.withinChatContext(chat.contextStart, profile?.contextLimit)
+        val history = replyHistory(chat.messages, response, chat.contextStart, profile?.contextLimit)
         val meter = if (mode == Mode.Chat && response.remoteModel != null && response.imageInvocation == null)
             RequestInputMeter(response, monotonicMs) else null
         if (meter != null) inputMeters[id] = meter else inputMeters.remove(id)
         val capture = if (freshSend && profile != null && profile.systemPrompt.isBlank())
             textTimeline?.turn(chat, response, history) else null
         val dispatch = threadStore?.let { ChatDispatch(it, id, response, commitAnswers) }
-        lateinit var attempt: GenerationAttempt
+        val run = ReplyGeneration(id, response)
         val job = scope.launch((dispatch ?: EmptyCoroutineContext) + (meter ?: EmptyCoroutineContext) + (capture ?: EmptyCoroutineContext), start = CoroutineStart.LAZY) {
-            val generation = coroutineContext[Job]
+            var cancelled = false
             try {
-                capture?.begin()
-                if (dispatch != null && response.remoteModel == null) {
-                    dispatch.inputs = listOfNotNull(history.lastOrNull { it.sourceId == response.promptSourceId })
-                    if (response.imageInvocation?.remoteModel == null) dispatch.beforeWrite(local = true)
+                run.collect(open = {
+                    capture?.begin()
+                    if (dispatch != null && response.remoteModel == null) {
+                        dispatch.inputs = listOfNotNull(history.lastOrNull { it.sourceId == response.promptSourceId })
+                        if (response.imageInvocation?.remoteModel == null) dispatch.beforeWrite(local = true)
+                    }
+                    if (response.remoteModel != null && profile != null && !chat.panelActionsDenied &&
+                        ManualPanelTool.AskUser in profile.manualPanelTools) {
+                        repository.chatWithQuestions(response, retry, history, profile.systemPrompt, AskUserTurn(id, response.id, questions,
+                            recordAnswer = { receipt ->
+                                if (attempts[id]?.run === run) run.receive(receipt)?.let { publishReply(run, it) }
+                            }, commitAnswers = commitAnswers))
+                    } else repository.generate(mode, response, retry, history, profile?.systemPrompt.orEmpty())
+                }) { message ->
+                    if (attempts[id]?.run === run) publishReply(run, message, fromStream = true)
                 }
-                val events = if (response.remoteModel != null && profile != null && !chat.panelActionsDenied &&
-                    ManualPanelTool.AskUser in profile.manualPanelTools) {
-                    repository.chatWithQuestions(response, retry, history, profile.systemPrompt, AskUserTurn(id, response.id, questions,
-                        recordAnswer = { receipt ->
-                            if (attempts[id]?.job === generation) replaceReply(id, response.id, receipt)
-                        }, commitAnswers = commitAnswers))
-                } else repository.generate(mode, response, retry, history, profile?.systemPrompt.orEmpty())
-                events.collect { message ->
-                    if (attempts[id]?.job === generation) replaceReply(id, response.id, message, fromStream = true)
-                }
-            } catch (cancelled: CancellationException) {
-                if (attempt.terminal == null) attempt.terminal = Outcome.CANCELLED
-                throw cancelled
+            } catch (failure: CancellationException) {
+                cancelled = true
+                throw failure
             } catch (failure: Exception) {
-                if (attempts[id]?.job !== generation) return@launch
+                if (attempts[id]?.run !== run) return@launch
                 val partial = conversation(id)?.messages?.find { it.id == response.id } ?: return@launch
                 val detail = if (failure is AskUserFailure) describeAskFailure(failure) else failure.localizedMessage?.takeIf { it.isNotBlank() } ?: "生成中断，请重新生成。"
-                replaceReply(id, response.id, partial.endUnanswered(Generation.Error).copy(error = detail), change = ReplyUpdate.TransportInterrupted)
+                run.interrupt(detail, partial)?.let { publishReply(run, it) }
             } finally {
                 dispatch?.close()
-                capture?.finish(attempt.terminal)
+                capture?.finish(run.outcome ?: Outcome.CANCELLED.takeIf { cancelled })
             }
         }
         // An observer of Sending can stop or retry synchronously, before transport startup.
         if (mode == Mode.Chat && response.remoteModel != null && response.imageInvocation == null)
             observations[id] = ReplyObservation(monotonicMs)
-        attempt = GenerationAttempt(job, chat.messages, capture, dispatch)
-        attempts[id] = attempt
+        attempts[id] = GenerationAttempt(run, job, chat.messages, capture, dispatch)
         if (openBranch) choose(chat, listOf(chat) + screen.history) else touch(chat)
         save()
         job.start()
     }
 
-    private fun replaceReply(conversationId: String, messageId: String, snapshot: Message, fromStream: Boolean = false,
-        change: ReplyUpdate = ReplyUpdate.reported(snapshot.status)) {
+    private fun publishReply(run: ReplyGeneration, snapshot: Message, fromStream: Boolean = false) {
+        val conversationId = run.threadId
         val item = conversation(conversationId) ?: return
-        val index = item.messages.indexOfFirst { it.id == messageId && it.sourceId == snapshot.sourceId }
+        val index = item.messages.indexOfFirst { it.id == snapshot.id && it.sourceId == snapshot.sourceId }
         if (index < 0) return
         val previous = item.messages[index]
-        val accepted = change.after(previous.status) ?: return
-        val next = if (snapshot.status == accepted.status) snapshot else snapshot.copy(status = accepted.status)
-        val observed = observations[conversationId]?.record(next, fromStream) ?: next
+        if (!previous.status.isActive) return
+        val observed = observations[conversationId]?.record(snapshot, fromStream) ?: snapshot
         val meter = inputMeters[conversationId]
         val timeline = if (observed.status.isActive) meter?.reading?.value?.timeline else meter?.finishTimeline()
         val reply = if (timeline.isNullOrEmpty()) observed else observed.copy(requestTimeline = timeline)
-        val terminal = accepted.outcome
+        val terminal = run.outcome
         if (terminal != null) observations.remove(conversationId)
         val updated = item.copy(messages = item.messages.toMutableList().apply { set(index, reply) })
         if (terminal == null) {
@@ -570,7 +550,6 @@ internal class ConversationSession(
         } else {
             // Release this attempt before observers can start another one for the same reply.
             val attempt = attempts.remove(conversationId)
-            attempt?.terminal = terminal
             attempt?.checkpointTimer?.cancel()
             inputMeters[conversationId]?.finished(reply)
             val restoredDraft = dictatedDrafts.remove(conversationId)?.takeIf { reply.status == Generation.Error }
@@ -618,9 +597,10 @@ internal class ConversationSession(
     fun stop() {
         val item = screen.current
         val response = item.messages.find { it.status.isActive } ?: return
-        val job = attempts[item.id]?.job
-        replaceReply(item.id, response.id, response.endUnanswered(Generation.Stopped))
-        job?.cancel()
+        val attempt = attempts[item.id]
+        val run = attempt?.run ?: ReplyGeneration(item.id, response)
+        run.stop(response)?.let { publishReply(run, it) }
+        attempt?.job?.cancel()
     }
 
     fun preparePrompt(id: String) {
@@ -655,7 +635,7 @@ internal class ConversationSession(
         val question = branch.messages.last().copy(text = text, model = model, remoteModel = remoteModel,
             parameters = parameters.toMap(), imageInvocation = image?.copy(parameters = image.parameters.toMap()))
         val draft = screen.draft.copy(text = text, attachments = question.attachments)
-        val reply = pendingReply(Mode.Chat, draft, question)
+        val reply = question.pendingReply(now) { selectedTool(Mode.Chat, draft, allowSearch()) }
         val ready = branch.copy(messages = branch.messages.dropLast(1) + question + reply)
         generate(ready, reply, openBranch = true)
         return true
