@@ -17,6 +17,14 @@ fun Conversation.appendVersion(previous: Message, replacement: Message): Convers
         versions = versions + (previous.id to MessageVersions(history.size, history)))
 }
 
+fun Conversation.appendEdit(source: Message, text: String, at: Long): Conversation {
+    val edited = if (source.role == Role.User) source.copy(text = text) else source.copy(text = text,
+        thought = "", tool = null, totalTokens = null, usage = null, timing = null, requestTimeline = emptyList(),
+        toolCalls = emptyList(), replySteps = emptyList(),
+        translation = null, status = Generation.Completed, error = null)
+    return appendVersion(source, edited.copy(sourceId = newId(), sourceCreatedAt = at))
+}
+
 fun Conversation.withVersion(id: String, ordinal: Int, deleteCurrent: Boolean = false): Conversation {
     val group = versions[id] ?: return this
     val visible = messages.find { it.id == id } ?: return this

@@ -98,6 +98,13 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         shared.admin().use { db -> contextMatches(db, id, instance, start) }
     }
 
+    // Every window commits context changes under this publication monitor. Keep it through
+    // the synchronous OkHttp queue insertion only. The SQLite read handle is already closed.
+    fun enqueueWithContext(id: String, start: String?, instance: String?, enqueue: () -> Boolean): Boolean? =
+        synchronized(publication) {
+            if (contextIsCurrent(id, start, instance)) enqueue() else null
+        }
+
     /** A scheduled send can already be visible to another editor before its first REQUEST. */
     internal fun registerActiveReply(thread: String, source: String): java.io.Closeable {
         val active = publication.activeReplies
@@ -484,6 +491,27 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
     fun finishIfPresent(id: String, block: (SQLiteDatabase) -> Unit) = synchronized(publication) {
         recover()
         if (shared.contains(id)) thread(id, block)
+    }
+
+    /** The rejected editor will reopen to read the new context. Save only its explicit
+     * reply edit, without rebinding its stale workspace or publishing its draft. */
+    fun saveRecoveredReply(chat: Conversation, source: Message, text: String) = thread(chat.id) { db ->
+        val instance = editorInstance(chat.id)
+        check(instance != null && db.threadInstance(chat.id) == instance)
+        require(source.role == Role.Assistant && !source.status.isActive && text.isNotBlank())
+        check(db.query("SELECT 1 FROM chat_revision WHERE slot=? AND source=? AND selected=1",
+            source.id, source.sourceId).use { it.moveToFirst() })
+        check(readMessage(db.readJson("body:" + source.sourceId)) == source)
+        if (source.text != text) {
+            val edited = chat.appendEdit(source, text, System.currentTimeMillis())
+            // Use the ordinary version/delta writer, including its compare against the
+            // persisted revision layout. The unchanged draft and metadata are out of scope.
+            db.applyEditorDelta(delta(chat, edited, null), chat, edited, null, null,
+                allowDraftConflict = false, previousConflicts = emptySet(), promptChanged = { error("Reply edit changed a draft") }) { id ->
+                hasOtherActiveReply(chat.id, id)
+            }
+        }
+        Unit
     }
 
     internal fun stageExport(id: String, stage: File) = synchronized(publication) {

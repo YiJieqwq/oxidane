@@ -6,4 +6,7 @@
     <string name="chat_draft_conflict">另一窗口已保存本会话的不同草稿。你编辑的草稿仅保留在当前窗口，请在关闭前复制需要的文字。</string>
     <string name="chat_context_changed">此会话的上下文已在另一窗口更改。请重新打开聊天窗口，载入最新上下文后再发送。</string>
     <string name="stop_pending_chat_send">停止待发送消息</string>
+    <string name="reply_edit_save_before_reopen">上下文已更改。请先点「保存」，将改文存为本地回复版本。看到保存成功的提示后，再重新打开聊天窗口。</string>
+    <string name="reply_edit_saved_reopen">改文已保存在本机。请重新打开聊天窗口，载入已保存的回复和当前上下文。</string>
+    <string name="reply_edit_save_failed">改文未保存。请先复制编辑框里的文字，再重新打开聊天窗口。</string>
 </resources>

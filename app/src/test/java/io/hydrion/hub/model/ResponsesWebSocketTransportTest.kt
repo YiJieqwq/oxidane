@@ -44,6 +44,7 @@ class ResponsesWebSocketTransportTest {
         private val listener: WebSocketListener,
         private val script: Socket.() -> Unit
     ) : WebSocket {
+        var beforeEnqueue: () -> Unit = {}
         val sent = mutableListOf<String>()
         var cancelled = false
         var closeCode: Int? = null
@@ -59,6 +60,7 @@ class ResponsesWebSocketTransportTest {
         override fun request() = handshake
         override fun queueSize() = 0L
         override fun send(text: String): Boolean {
+            beforeEnqueue()
             sent.add(text)
             script()
             return true

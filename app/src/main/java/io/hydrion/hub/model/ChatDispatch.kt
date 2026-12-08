@@ -62,6 +62,11 @@ internal class ChatDispatch(private val store: ThreadChatStore, private val thre
             throw changedContext(armedRequest)
     }
 
+    fun enqueueWebSocket(request: String, enqueue: () -> Boolean): Boolean {
+        val context = scope ?: return enqueue()
+        return store.enqueueWithContext(thread, context.start, instance, enqueue) ?: throw changedContext(request)
+    }
+
     @Synchronized private fun changedContext(armedRequest: String? = null) =
         ChangedChatContext(requests.isEmpty() || (armedRequest != null && requests.singleOrNull() == armedRequest))
 

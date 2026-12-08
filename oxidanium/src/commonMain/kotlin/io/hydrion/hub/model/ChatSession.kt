@@ -791,25 +791,17 @@ abstract class ChatSession(
         if (target.status.isActive || (item.mode == Mode.Chat && screen.isGenerating) ||
             (cleaned.isBlank() && (target.attachments.isEmpty() || (item.mode == Mode.Chat && target.role != Role.User)))) return false
         if (cleaned == target.text) return true
-        if (item.mode == Mode.Chat) touch(item.appendEdit(target, cleaned))
+        if (item.mode == Mode.Chat) touch(item.appendEdit(target, cleaned, now()))
         else touch(item.copy(messages = item.messages.map { if (it.id == id) it.copy(text = cleaned) else it }))
         save()
         return true
-    }
-
-    private fun Conversation.appendEdit(source: Message, text: String): Conversation {
-        val edited = if (source.role == Role.User) source.copy(text = text) else source.copy(text = text,
-            thought = "", tool = null, totalTokens = null, usage = null, timing = null, requestTimeline = emptyList(),
-            toolCalls = emptyList(), replySteps = emptyList(),
-            translation = null, status = Generation.Completed, error = null)
-        return appendVersion(source, edited.copy(sourceId = newId(), sourceCreatedAt = now()))
     }
 
     fun continueEditedReply(chatId: String, source: Message, text: String, model: String,
         parameters: Map<String, String>, route: RemoteModel?): Boolean {
         val chat = screen.current
         if (closed || chat.id != chatId || screen.isGenerating || text.isBlank() || model.isBlank() || !chat.canContinueAfter(source)) return false
-        val edited = chat.appendEdit(source, text)
+        val edited = chat.appendEdit(source, text, now())
         val reply = Message(role = Role.Assistant, status = Generation.Sending, prompt = text, promptSourceId = edited.messages.first { it.id == source.id }.sourceId, model = model,
             parameters = parameters.toMap(), remoteModel = route, replyTo = source.replyTo, continuesAssistant = true, createdAt = now())
         val messages = edited.messages.toMutableList()

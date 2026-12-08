@@ -6,4 +6,7 @@
     <string name="chat_draft_conflict">Another window saved a different draft for this conversation. Your edit is only in this window. Copy any text you want to keep before closing it.</string>
     <string name="chat_context_changed">The context for this conversation changed in another window. Reopen the chat window to reload it before sending.</string>
     <string name="stop_pending_chat_send">Stop pending send</string>
+    <string name="reply_edit_save_before_reopen">The context changed. Tap Save to keep your edit as a local reply version. Wait for confirmation before reopening this window.</string>
+    <string name="reply_edit_saved_reopen">Edit saved locally. Reopen the chat window to load the saved reply and current context.</string>
+    <string name="reply_edit_save_failed">Your edit was not saved. Copy the text in this editor before reopening the chat.</string>
 </resources>

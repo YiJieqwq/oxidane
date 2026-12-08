@@ -540,7 +540,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     internal fun forkMessage(id: String) = session.forkMessage(id)
     // Admit an action on the version the user saw. Flush any pending local anchor edit
     // before comparing with SQLite. The transport checks the same scope again at handoff.
-    private suspend fun replyActionIssue(chat: Conversation): String? {
+    private suspend fun replyActionIssue(chat: Conversation): Int? {
         val store = threadStore ?: return null
         val issue = try {
             historyLock.withLock {
@@ -558,21 +558,39 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
         } catch (_: Exception) {
             R.string.chat_timeline_save_failed
         }
-        val app = getApplication<Application>()
-        if (issue != null) return app.getString(issue)
+        if (issue != null) return issue
         if (state.value.current != chat || state.value.isGenerating || awaitingSend(chat.id))
-            return app.getString(R.string.turn_branch_model_changed)
+            return R.string.turn_branch_model_changed
         return null
     }
 
     internal suspend fun continueEditedReply(chat: Conversation, source: Message, text: String, model: String,
         parameters: Map<String, String>, route: RemoteModel?): String? {
         val selected = providers.catalog.value
-        replyActionIssue(chat)?.let { return it }
+        replyActionIssue(chat)?.let { issue ->
+            if (issue == R.string.chat_context_changed) throw ChangedChatContext()
+            return getApplication<Application>().getString(issue)
+        }
         if (selected == providers.catalog.value && session.continueEditedReply(chat.id, source, text, model, parameters, route))
             return null
         return getApplication<Application>().getString(R.string.turn_branch_model_changed)
     }
+    internal suspend fun saveRecoveredReply(chat: Conversation, source: Message, text: String): Boolean {
+        val store = threadStore ?: return false
+        return try {
+            historyLock.withLock {
+                if (state.value.current != chat || state.value.isGenerating || !loaded) return false
+                withContext(Dispatchers.IO) { store.saveRecoveredReply(chat, source, text) }
+            }
+            mutableNotice.value = getApplication<Application>().getString(R.string.reply_edit_saved_reopen)
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     internal fun forkEditedMessage(
         chatId: String, messageId: String, text: String, title: String,
         model: String, parameters: Map<String, String>, image: ImageInvocation?, remoteModel: RemoteModel?,
@@ -605,7 +623,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
         }
         viewModelScope.launch {
             val issue = replyActionIssue(chat)
-            if (issue == null) retry() else reportError(chat.id, issue)
+            if (issue == null) retry() else reportError(chat.id, getApplication<Application>().getString(issue))
         }
     }
 

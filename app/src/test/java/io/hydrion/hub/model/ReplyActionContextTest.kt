@@ -13,6 +13,9 @@ import io.hydrion.hub.ui.messages.HeadlessMagnifier
 import io.hydrion.hub.timeline.PlainChatFixture
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
+import kotlin.concurrent.thread
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.onStart
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -31,7 +34,7 @@ import org.robolectric.annotation.SQLiteMode
 class ReplyActionContextTest : PlainChatFixture() {
     private val peer = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
     private enum class Action { Retry, Edit }
-    private enum class At { BeforeClick, Handshake, Armed, Written, Reopened }
+    private enum class At { BeforeClick, PeerEdit, Handshake, AwaitEnqueue, Enqueuing, Armed, Written, Reopened }
 
     @After fun close() = screen.runOnIdle { peer.viewModelStore.clear(); owner.viewModelStore.clear() }
 
@@ -54,6 +57,15 @@ class ReplyActionContextTest : PlainChatFixture() {
 
     @Test fun websocketContinuationRechecksAfterTheHandshakeBeforeEnqueuing() =
         exercise(Action.Edit, At.Handshake, ChatProtocol.ResponsesWebSocket)
+
+    @Test fun recoverySaveRefusesAConcurrentEditAndKeepsTheLocalText() =
+        exercise(Action.Edit, At.PeerEdit)
+
+    @Test fun committedContextChangeWinsBeforeLocalWebSocketEnqueue() =
+        exercise(Action.Retry, At.AwaitEnqueue, ChatProtocol.ResponsesWebSocket)
+
+    @Test fun localWebSocketEnqueueFinishesBeforeAConcurrentContextCommit() =
+        exercise(Action.Retry, At.Enqueuing, ChatProtocol.ResponsesWebSocket)
 
     private fun exercise(action: Action, at: At, protocol: ChatProtocol = ChatProtocol.ResponsesHttp) {
         val app = isolatedApp()
@@ -91,19 +103,23 @@ class ReplyActionContextTest : PlainChatFixture() {
                 override fun getInputStream() = frames("synthetic response", true).byteInputStream()
             }
         }
+        val meter = AtomicReference<RequestInputMeter>()
         val socket = AtomicReference<ResponsesWebSocketTransportTest.Socket>()
         val ws = ResponsesWebSocketTransport(open = { handshake, listener ->
             opens.incrementAndGet()
             ResponsesWebSocketTransportTest.Socket(handshake, listener) {
                 body.write(sent.last().toByteArray())
-            }.also { socket.set(it) }
+            }.also {
+                if (at == At.Enqueuing) it.beforeEnqueue = ::pause
+                socket.set(it)
+            }
         })
         val stream: ChatStream = { selected, request, row ->
             check(selected == protocol)
             when (selected) {
                 ChatProtocol.ResponsesHttp -> transport.stream(request, row)
                 ChatProtocol.ChatCompletionsHttp -> transport.streamChatCompletions(request, row)
-                ChatProtocol.ResponsesWebSocket -> ws.stream(request, row)
+                ChatProtocol.ResponsesWebSocket -> ws.stream(request, row).onStart { meter.set(currentCoroutineContext()[RequestInputMeter]) }
             }
         }
         val b = attach(app, null, peer, stream)
@@ -122,14 +138,16 @@ class ReplyActionContextTest : PlainChatFixture() {
             screen.runOnIdle { b.setContextStart(keep.id) }
             until("peer context committed") { saved().first.contextStart == keep.id }
         }
-        if (at == At.BeforeClick || at == At.Reopened) narrow()
+        val rejectedInEditor = at == At.BeforeClick || at == At.PeerEdit
+        if (rejectedInEditor || at == At.Reopened) narrow()
         if (at == At.Reopened) {
             screen.runOnIdle { owner.viewModelStore.clear() }
             a = attach(app, null, owner, stream)
             openEditor()
         }
         val edit = "edited first line\nedited second line"
-        val warning = app.getString(R.string.chat_context_changed)
+        val warning = app.getString(if (rejectedInEditor && action == Action.Edit)
+            R.string.reply_edit_save_before_reopen else R.string.chat_context_changed)
         try {
             if (action == Action.Retry) {
                 screen.onNodeWithContentDescription("Regenerate reply").performClick()
@@ -140,7 +158,43 @@ class ReplyActionContextTest : PlainChatFixture() {
                 screen.onNode(hasSetTextAction() and hasText(answer.text)).performTextReplacement(edit)
                 screen.onNodeWithText("Save and send").assertIsEnabled().performClick()
             }
-            if (at == At.Handshake) {
+            if (at == At.AwaitEnqueue) {
+                until("fake WebSocket awaiting upgrade") { socket.get() != null }
+                // The wire meter serializes accepted frames and timing samples. Hold it
+                // until the request is registered and the other window has committed.
+                val ownsMeter = CountDownLatch(1)
+                val holder = thread {
+                    synchronized(meter.get()) {
+                        ownsMeter.countDown()
+                        check(resume.await(15, TimeUnit.SECONDS))
+                    }
+                }
+                try {
+                    check(ownsMeter.await(15, TimeUnit.SECONDS))
+                    socket.get().open()
+                    until("request registered") { count("REQUEST") == 1L }
+                    narrow()
+                } finally {
+                    resume.countDown()
+                    holder.join(15_000)
+                }
+            } else if (at == At.Enqueuing) {
+                // A pre-opened read handle can inspect the committed row while the writer
+                // is waiting. Opening one through the store would take its publication lock.
+                disk.database(chat.id).use { reader ->
+                    until("fake WebSocket awaiting upgrade") { socket.get() != null }
+                    socket.get().open()
+                    until("entered synchronous frame enqueue") { reached.count == 0L }
+                    screen.runOnIdle { b.setContextStart(keep.id) }
+                    val writer = historyWriter(b)
+                    until("peer started saving the narrower context") { writer.isLocked || reader.readChat(chat.id).first.contextStart == keep.id }
+                    assertNull(reader.readChat(chat.id).first.contextStart)
+                    resume.countDown()
+                    until("context commits while the socket still awaits a response") { reader.readChat(chat.id).first.contextStart == keep.id }
+                    assertTrue(body.toString("UTF-8").contains(excluded.text))
+                    socket.get().text("""{"type":"response.completed","response":{"status":"completed"}}""")
+                }
+            } else if (at == At.Handshake) {
                 until("fake WebSocket awaiting upgrade") { socket.get() != null }
                 assertEquals(0L, count("REQUEST"))
                 narrow()
@@ -152,20 +206,48 @@ class ReplyActionContextTest : PlainChatFixture() {
                 narrow()
             }
         } finally { resume.countDown() }
-        if (at != At.Written && at != At.Reopened) {
+        if (at != At.Written && at != At.Enqueuing && at != At.Reopened) {
             until("submission settled or reload requested") {
                 body.size() > 0 || a.errors.value[chat.id] == warning ||
                     screen.onAllNodesWithText(warning).fetchSemanticsNodes().isNotEmpty()
             }
             assertFalse(body.toString("UTF-8").contains(excluded.text))
             assertEquals("bytes handed to HTTP", 0, body.size())
-            assertEquals(if (at == At.BeforeClick) 0 else 1, opens.get())
-            assertEquals(if (at == At.Armed) 1L else 0L, count("REQUEST"))
+            assertEquals(if (rejectedInEditor) 0 else 1, opens.get())
+            assertEquals(if (at == At.Armed || at == At.AwaitEnqueue) 1L else 0L, count("REQUEST"))
             assertEquals(0L, count("REQUEST_WRITTEN"))
-            if (at == At.BeforeClick) {
+            if (rejectedInEditor) {
                 assertEquals(chat.messages, saved().first.messages)
                 assertEquals(chat.versions, saved().first.versions)
-                if (action == Action.Edit) screen.onNode(hasSetTextAction() and hasText(edit)).assertExists()
+                if (action == Action.Edit) {
+                    screen.onNodeWithText(warning).assertIsDisplayed()
+                    screen.onNode(hasSetTextAction() and hasText(edit)).assertExists()
+                    if (at == At.PeerEdit) {
+                        screen.runOnIdle { check(b.editMessage(answer.id, "peer saved edit")) }
+                        until("peer edit committed") { saved().first.messages.last().text == "peer saved edit" }
+                    }
+                    screen.onNode(hasText(app.getString(R.string.settings_save)) and hasClickAction()).performClick()
+                    if (at == At.PeerEdit) {
+                        val failure = app.getString(R.string.reply_edit_save_failed)
+                        until("editor reports the save conflict") { screen.onAllNodesWithText(failure).fetchSemanticsNodes().isNotEmpty() }
+                        screen.onNode(hasSetTextAction() and hasText(edit)).assertExists()
+                    } else {
+                        until("successful save closes editor") {
+                            screen.onAllNodes(hasSetTextAction() and hasText(edit)).fetchSemanticsNodes().isEmpty()
+                        }
+                    }
+                    screen.runOnIdle { owner.viewModelStore.clear() }
+                    a = attach(app, null, owner, stream)
+                    screen.runOnIdle { a.openConversation(chat.id) }
+                    val restored = a.state.value.current
+                    assertEquals(if (at == At.PeerEdit) "peer saved edit" else edit, restored.messages.last().text)
+                    assertEquals(listOf(answer.sourceId), restored.versions.getValue(answer.id).others.map { it.sourceId })
+                    assertEquals(chat.messages.size, restored.messages.size)
+                    assertEquals(keep.id, restored.contextStart)
+                    assertEquals(draft, a.state.value.draft)
+                    assertEquals(0, opens.get())
+                    assertEquals(0L, count("REQUEST"))
+                }
             } else if (action == Action.Edit) {
                 until("accepted edit stays saved") { saved().first.messages.any { it.text == edit } }
                 assertEquals(edit, saved().first.messages.first { it.id == answer.id }.text)
@@ -173,7 +255,7 @@ class ReplyActionContextTest : PlainChatFixture() {
         } else {
             until("one completed request") { count("ENTITY_END") == 1L }
             val wire = body.toString("UTF-8")
-            assertEquals(at == At.Written, wire.contains(excluded.text))
+            assertEquals(at == At.Written || at == At.Enqueuing, wire.contains(excluded.text))
             assertTrue(wire.contains(keep.text))
             assertTrue(wire.contains(model.name))
             if (action == Action.Edit) {
@@ -181,7 +263,7 @@ class ReplyActionContextTest : PlainChatFixture() {
                 assertFalse(wire.contains(answer.text))
             }
             assertEquals(1, opens.get())
-            assertEquals(1L, count("REQUEST_WRITTEN"))
+            assertEquals(if (protocol == ChatProtocol.ResponsesWebSocket) 0L else 1L, count("REQUEST_WRITTEN"))
             assertEquals(Generation.Completed, saved().first.messages.last().status)
             assertEquals(route, saved().first.messages.last().remoteModel)
         }

@@ -184,6 +184,9 @@ private fun Conversation.retryModelLabel(target: Message, catalog: ModelCatalog)
 @Composable
 private fun AssistantReplyEditor(msg: Message, chat: Conversation, vm: HubViewModel, busy: Boolean, close: () -> Unit) {
     var text by rememberSaveable(chat.id, msg.id) { mutableStateOf(msg.text) }
+    var saveBeforeReopen by rememberSaveable(chat.id, msg.sourceId) { mutableStateOf(false) }
+    val saveFirst = stringResource(R.string.reply_edit_save_before_reopen)
+    val saveFailed = stringResource(R.string.reply_edit_save_failed)
     var submitting by remember { mutableStateOf(false) }
     var issue by remember(text) { mutableStateOf<String?>(null) }
     val catalog by vm.providers.catalog.collectAsState()
@@ -204,6 +207,9 @@ private fun AssistantReplyEditor(msg: Message, chat: Conversation, vm: HubViewMo
                         try {
                             val problem = continueEditedReply(vm, before, selectedCatalog, msg, submittedText)
                             if (problem == null) close() else issue = problem
+                        } catch (_: ChangedChatContext) {
+                            saveBeforeReopen = true
+                            issue = saveFirst
                         } finally {
                             submitting = false
                         }
@@ -212,10 +218,21 @@ private fun AssistantReplyEditor(msg: Message, chat: Conversation, vm: HubViewMo
                 Text(stringResource(R.string.turn_edit), Modifier.weight(1f), textAlign = TextAlign.Center,
                     fontSize = 18.sp, fontWeight = LocalChatStrongWeight.current ?: FontWeight.Medium)
                 TextButton(enabled = valid, onClick = {
-                    if (vm.state.value.current == chat && vm.editMessage(msg.id, text)) close()
+                    if (vm.state.value.current != chat || submitting) return@TextButton
+                    if (saveBeforeReopen) {
+                        val submitted = text
+                        submitting = true
+                        scope.launch {
+                            try {
+                                if (vm.saveRecoveredReply(chat, msg, submitted)) close() else issue = saveFailed
+                            } finally {
+                                submitting = false
+                            }
+                        }
+                    } else if (vm.editMessage(msg.id, text)) close()
                 }) { Text(stringResource(R.string.settings_save)) }
             }
-            issue?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            (issue ?: saveFirst.takeIf { saveBeforeReopen })?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), enabled = !submitting, minLines = 4, maxLines = 16,
                 textStyle = if (chat.mode == Mode.Chat) LocalTextStyle.current.forChatText() else LocalTextStyle.current)
         }
