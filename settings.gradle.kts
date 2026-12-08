@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "HydrionHub"
 include(":app", ":oxidanium")
+include(":tools:history-reader")

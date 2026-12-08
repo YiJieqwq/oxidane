@@ -60,6 +60,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
     implementation("org.commonmark:commonmark:0.24.0")
     implementation("com.patrykandpatrick.vico:compose:1.14.0")
+    testImplementation(project(":tools:history-reader"))
     testImplementation(composeBom)
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("org.robolectric:robolectric:4.14.1")

@@ -1,6 +1,8 @@
 package io.hydrion.hub.model
 
 import android.database.sqlite.SQLiteDatabase
+import io.hydrion.hub.timeline.ChatHistoryReader
+import io.hydrion.hub.timeline.RecordedThreadReader
 import io.hydrion.hub.timeline.Outcome
 import io.hydrion.hub.timeline.ThreadDirectory
 import io.hydrion.hub.timeline.ThreadTurnSnapshot
@@ -10,6 +12,9 @@ import io.hydrion.hub.timeline.query
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
@@ -36,7 +41,7 @@ internal fun Message.chatTurnId(): String = "turn:" + id
 /** The catalog and thread facts share one commit. A private filesystem generation is made
  * reachable only by its committed catalog row. Legacy directories are never modified. */
 internal class ThreadChatStore(val root: File, internal val processId: String = chatProcessClock,
-    private val beforeThreadImportCommit: (() -> Unit)? = null) {
+    private val beforeThreadImportCommit: (() -> Unit)? = null) : ChatHistoryReader {
     private val pendingForks = java.util.Collections.synchronizedMap(java.util.WeakHashMap<String, Map<String, List<String>>>())
     fun stageFork(fork: Conversation) {
         pendingForks[fork.id] = fork.slots().values.groupBy({ it.turn }, { it.message.sourceId })
@@ -475,6 +480,48 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
     }
 
     internal fun database(id: String): SQLiteDatabase = synchronized(publication) { recover(); shared.database(id) }
+
+    // Read the already published generation. Opening a reader never initializes a store,
+    // migrates a legacy workspace or drains another owner's pending terminal records.
+    private fun publishedDatabase(): SharedThreadDatabase? {
+        val files = publication.storage ?: ThreadStoreFiles(File(root, sharedStoreFolder))
+        publication.uncertain?.let { throw it }
+        check(!File(files.folder, "replacement.json").exists()) { "Workspace replacement is pending" }
+        return files.shared.takeIf { files.folder.exists() }
+    }
+
+    private fun SQLiteDatabase.historyIds() = workspaceIndex().getJSONArray("threads").rows()
+        .filter { it.getString("collection") == "history" }.map { it.getString("id") }
+
+    override suspend fun threadIds(): List<String> = withContext(Dispatchers.IO) {
+        synchronized(publication) { publishedDatabase()?.admin()?.use { it.historyIds() }.orEmpty() }
+    }
+
+    override suspend fun readChat(threadId: String): Conversation? = withContext(Dispatchers.IO) {
+        synchronized(publication) {
+            val source = publishedDatabase() ?: return@synchronized null
+            if (!source.contains(threadId)) return@synchronized null
+            source.database(threadId, readOnly = true).use { it.readChat(threadId).first }
+        }
+    }
+
+    override suspend fun openRecordedThread(threadId: String): RecordedThreadReader? {
+        var handle: SQLiteDatabase? = null
+        try {
+            return withContext(Dispatchers.IO) {
+                synchronized(publication) {
+                    val source = publishedDatabase() ?: return@synchronized null
+                    if (!source.contains(threadId)) return@synchronized null
+                    val db = source.database(threadId, readOnly = true)
+                    handle = db
+                    RecordedChatHistory(threadId, db.historyIds(), ThreadTurnSnapshot.fromConnection(db, null))
+                }
+            }
+        } catch (failure: Throwable) {
+            withContext(NonCancellable + Dispatchers.IO) { handle?.close() }
+            throw failure
+        }
+    }
 
     internal fun snapshot(id: String, at: Long? = null): ThreadTurnSnapshot? = synchronized(publication) {
         recover()

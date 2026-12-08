@@ -65,3 +65,11 @@ For the first save after a thread import, also run `:app:testReleaseUnitTest` wi
 - `ChatRouteTest` covers valid, incomplete and changed historical routes. `ChatProtocolRoutingTest` exercises the Android adapter's protocol dispatch and credential checks, including selected and alternative replies restored from an archive. `ToolReplyRoundsTest` covers successive exchanges, result membership, display offsets, cancellation and the request limit.
 
 These checks use synthetic providers and tool answers. Live provider compatibility, device process death and the signed upgrade remain separate device checks. The headless tests run on the Kotlin/JVM target. Other platform adapters need their own integration coverage.
+
+## v77 · First read-only checkpoint
+
+`ChatHistoryReader` in the public Oxidanium artifact lists persisted conversations, reads the current chat (including alternatives), and opens a recorded-turn reader for a particular thread. Its catalog order, selected revision IDs and per-thread event watermark are captured when opened. Later pages reuse the existing indexed turn reader and exclusive cursors. Request evidence distinguishes a local write, an unconfirmed request, a local request, and a legacy write whose sequence is unknown. No network receipt is inferred.
+
+Opening a reader captures selected slot IDs for the requested thread; it does not copy message bodies or load other conversations. An explicit current-chat read still loads that one conversation in full. Close a recorded reader when done. This checkpoint covers recorded TURN events. Copied branch-only rows continue to use the existing Android Timeline projection.
+
+The headless consumer in `:tools:history-reader` compiles separately against the main Oxidanium JVM artifact. The Release acceptance test hosts it with the Android read adapter over the same synthetic SQLite store that ordinary chat wrote. It supplies no transport to the reader. Reproduce with `:app:testReleaseUnitTest --tests "*RecordedHistoryClientTest" --tests "*NormalRequestWatermarkTest" --tests "*ChatSessionFlowTest"`. The consumer is a test dependency of the app. No desktop storage driver or on-disk fixture format is introduced.
