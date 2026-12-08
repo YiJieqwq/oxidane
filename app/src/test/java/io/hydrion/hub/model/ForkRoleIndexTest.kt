@@ -85,6 +85,9 @@ class ForkRoleIndexTest {
                     assertFalse(rows.moveToNext())
                 }
             }
+            if (role == Role.User && roleAfterText) {
+                verifyPartialIndex(reordered, child.copy(id = "other"), ::verify)
+            }
             verify(destination)
             val reexport = File(temp.newFolder(), "reexport.zip")
             ThreadTransfer(app, ThreadChatStore(destination)).export(child.id, reexport)
@@ -121,4 +124,42 @@ class ForkRoleIndexTest {
             assertEquals(role == Role.User, rail.landmarks(listOf(1)).single().complete)
         }
     }
+
+    private suspend fun verifyPartialIndex(archive: File, other: Conversation, verify: suspend (File) -> Unit) {
+        val root = temp.newFolder()
+        val store = ThreadChatStore(root)
+        store.stageFork(other)
+        check(store.write(HistoryChanges().full(SavedWorkspace(history = listOf(other)))))
+        ThreadTransfer(RuntimeEnvironment.getApplication(), store).importThread(archive)
+        val cold = temp.newFolder()
+        check(root.copyRecursively(cold, overwrite = true))
+        val live = File(cold, "$sharedStoreFolder/threads.sqlite")
+        fun admin() = SQLiteDatabase.openDatabase(live.path, null, SQLiteDatabase.OPEN_READWRITE)
+        val delete = "DELETE FROM fork_role WHERE thread_id='branch' AND source='copy'"
+        val update = "UPDATE s_saved_part SET bytes=? WHERE thread_id=? AND owner='body:copy' AND part=0"
+        val original = admin().use { db ->
+            db.execSQL(delete)
+            // The same source ID in a fully indexed neighbour must never be decoded.
+            db.execSQL(update, arrayOf(byteArrayOf(0), other.id))
+            db.query("SELECT bytes FROM s_saved_part WHERE thread_id='branch' AND owner='body:copy' AND part=0")
+                .use { rows -> check(rows.moveToFirst()); rows.getBlob(0) }
+        }
+        admin().use { it.execSQL(update, arrayOf(byteArrayOf(0), "branch")) }
+        assertTrue(runCatching { ThreadChatStore(cold).openCardView("branch") }.isFailure)
+        admin().use { db ->
+            db.query("SELECT thread_id FROM fork_role").use { rows ->
+                assertTrue(rows.moveToFirst())
+                assertEquals(other.id, rows.getString(0))
+                assertFalse(rows.moveToNext())
+            }
+            db.execSQL(update, arrayOf(original, "branch"))
+        }
+        verify(cold)
+        admin().use { it.execSQL("ALTER TABLE s_saved_part RENAME TO unavailable_parts") }
+        val reopened = temp.newFolder()
+        check(cold.copyRecursively(reopened, overwrite = true))
+        val rail = requireNotNull(ThreadChatStore(reopened).openCardView("branch"))
+        assertTrue(rail.landmarks(listOf(1)).single().complete)
+    }
+
 }

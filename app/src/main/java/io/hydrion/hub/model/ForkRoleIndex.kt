@@ -3,24 +3,32 @@ package io.hydrion.hub.model
 import android.database.sqlite.SQLiteDatabase
 import io.hydrion.hub.timeline.query
 
-// Only the live database owns this derived table. Its existence commits atomically with
-// the complete backfill. Dropping it while offline makes the next open rebuild it.
+// Probe only copied source keys. A thread registry entry may be newer than its derived
+// rows even when fork_role already exists. Retired sources have no live revision.
+private const val threadsMissingForkRoles = """SELECT t.thread_id FROM hub.thread_registry t
+    WHERE t.has_fork=1 AND EXISTS (
+        SELECT 1 FROM hub.s_chat_fork_source f
+        WHERE f.thread_id=t.thread_id
+          AND NOT EXISTS (SELECT 1 FROM hub.fork_role k
+              WHERE k.thread_id=t.thread_id AND k.instance=t.instance AND k.source=f.source)
+          AND EXISTS (SELECT 1 FROM hub.s_chat_revision r
+              WHERE r.thread_id=t.thread_id AND r.source=f.source))"""
+
 internal fun SharedThreadDatabase.ensureForkRoles() = admin().use { db ->
-    fun installed() = db.query("SELECT 1 FROM hub.sqlite_master WHERE type='table' AND name='fork_role'")
+    val installed = db.query("SELECT 1 FROM hub.sqlite_master WHERE type='table' AND name='fork_role'")
         .use { it.moveToFirst() }
-    if (!installed()) db.transaction {
-        if (!installed()) {
-            db.execSQL("""CREATE TABLE hub.fork_role(
-                thread_id TEXT NOT NULL REFERENCES thread_registry(thread_id) ON DELETE CASCADE,
-                instance TEXT NOT NULL, source TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('User','Assistant')),
-                PRIMARY KEY(thread_id,instance,source)) WITHOUT ROWID""")
-            val threads = db.query("SELECT thread_id FROM hub.thread_registry WHERE has_fork=1").use { rows ->
-                buildList { while (rows.moveToNext()) add(rows.getString(0)) }
-            }
-            for (id in threads) {
-                scope(db, id)
-                db.indexScopedForkRoles()
-            }
+    if (installed && !db.query("$threadsMissingForkRoles LIMIT 1").use { it.moveToFirst() }) return@use
+    db.transaction {
+        if (!installed) db.execSQL("""CREATE TABLE IF NOT EXISTS hub.fork_role(
+            thread_id TEXT NOT NULL REFERENCES thread_registry(thread_id) ON DELETE CASCADE,
+            instance TEXT NOT NULL, source TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('User','Assistant')),
+            PRIMARY KEY(thread_id,instance,source)) WITHOUT ROWID""")
+        val threads = db.query(threadsMissingForkRoles).use { rows ->
+            buildList { while (rows.moveToNext()) add(rows.getString(0)) }
+        }
+        for (id in threads) {
+            scope(db, id)
+            db.indexScopedForkRoles()
         }
     }
 }
