@@ -30,6 +30,17 @@ class PackageReaderTest {
             assertTrue(second.complete)
             assertEquals("local-answer", second.selected.single { !it.copied }.selection.sourceId)
             assertTrue(reader.turnPage(TurnWindow.After(second.cursor), 1).isEmpty())
+            val book = ReplyBook.open(file)
+            val p1 = book.page(size = 1)
+            assertFalse(p1.hasPrevious)
+            assertTrue(p1.hasNext)
+            assertEquals(SelectedReply(reply.selection.sourceId, 1, "Selected synthetic version"),
+                p1.turns.single().replies.single())
+            val p2 = book.page(p1.turns.single().cursor, size = 1)
+            assertEquals(SelectedReply("local-answer", 0, "Synthetic answer"), p2.turns.single().replies.single())
+            assertTrue(p2.hasPrevious)
+            assertFalse(p2.hasNext)
+            assertEquals(p1, book.page(p2.turns.single().cursor, backwards = true, size = 1))
             assertEquals(before, sha(file.readBytes()))
         } finally { Files.delete(file.toPath()) }
     }

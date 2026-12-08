@@ -47,7 +47,7 @@ internal fun fields(bytes: ByteArray, manifest: Boolean = false): JsonObject {
                     }
                     reader.peek() == JsonToken.STRING -> obj.addProperty(key, reader.nextString())
                     manifest && key == "version" && reader.peek() == JsonToken.NUMBER -> {
-                        require(reader.nextString() == THREAD_PACKAGE_VERSION.toString())
+                        require(reader.nextString() == THREAD_PACKAGE_VERSION.toString()) { "Unsupported thread package version" }
                         obj.add(key, JsonPrimitive(THREAD_PACKAGE_VERSION))
                     }
                     else -> { require(!manifest); reader.skipValue() }
@@ -62,15 +62,16 @@ internal fun fields(bytes: ByteArray, manifest: Boolean = false): JsonObject {
 
 internal fun sha(bytes: ByteArray): String = java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
-internal fun readPackage(file: File): PackageTimeline {
-    require(file.length() in 1..MAX_PACKAGE_BYTES.toLong()) { "CLI package size limit exceeded" }
+internal fun readPackage(file: File, includeReplyText: Boolean = false): PackageTimeline {
+    require(file.length() <= MAX_PACKAGE_BYTES.toLong()) { "Package exceeds the 32 MiB limit" }
     return ZipFile(file).use { zip ->
         require(zip.size() in 3..8192)
         val entries = zip.entries().asSequence().associateBy { it.name }
         require(entries.size == zip.size())
         var available = MAX_PACKAGE_BYTES.toLong()
         for (entry in entries.values) {
-            require(!entry.isDirectory && entry.size in 0..available)
+            require(!entry.isDirectory && entry.size >= 0)
+            require(entry.size <= available) { "Expanded package exceeds the 32 MiB limit" }
             available -= entry.size
         }
         fun bytes(name: String): ByteArray {
@@ -83,7 +84,7 @@ internal fun readPackage(file: File): PackageTimeline {
         val meta = fields(bytes("manifest.json"), manifest = true)
         require(meta.keySet() == setOf("format","version","thread","initialSettings","sha256"))
         require(meta["format"].asString == THREAD_PACKAGE_FORMAT && meta["version"].asJsonPrimitive.isNumber &&
-            meta["version"].asInt == THREAD_PACKAGE_VERSION)
+            meta["version"].asInt == THREAD_PACKAGE_VERSION) { "Unsupported thread package format" }
         val thread = identifier(meta["thread"].asString)
         val initial = meta["initialSettings"].asString
         val sums = meta["sha256"].asJsonObject
@@ -91,7 +92,7 @@ internal fun readPackage(file: File): PackageTimeline {
         require(sums.keySet() == entries.keys - "manifest.json")
         val tables = ThreadPackageWire.packageTables(sums.keySet().filter { it.startsWith("rows/") }.toSet())
             .associateBy { it.path }
-        val projection = PackageProjection(thread, "rows/chat_fork_turn" in tables)
+        val projection = PackageProjection(thread, "rows/chat_fork_turn" in tables, includeReplyText)
         var count = 0
         for ((name, digest) in sums.entrySet()) {
             val table = tables[name]

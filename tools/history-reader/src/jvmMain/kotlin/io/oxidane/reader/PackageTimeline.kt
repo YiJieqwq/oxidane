@@ -4,15 +4,16 @@ import io.hydrion.hub.model.Role
 import io.hydrion.hub.model.ThreadPackageTable
 import io.hydrion.hub.timeline.*
 
-internal data class Revision(val selection: SelectedChatRevision, val role: Role, val copied: Boolean)
+internal data class Revision(val selection: SelectedChatRevision, val role: Role, val copied: Boolean, val replyText: String?)
 internal data class PackageTurn(val id: String, val cursor: Long, val selected: List<Revision>, val complete: Boolean)
+private data class Body(val slot: String, val role: Role, val replyText: String?)
 private data class Slot(val source: String, val slot: String, val position: Long, val version: Int, val selected: Boolean, val turn: String)
 
-internal class PackageProjection(private val thread: String, private val fork: Boolean) {
+internal class PackageProjection(private val thread: String, private val fork: Boolean, private val includeReplyText: Boolean) {
     private val turns = mutableMapOf<String, Long>()
     private val branchOrder = mutableMapOf<String, Long>()
     private val copied = mutableSetOf<String>()
-    private val bodies = mutableMapOf<String, Pair<String, Role>>()
+    private val bodies = mutableMapOf<String, Body>()
     private val slots = mutableListOf<Slot>()
     private val generations = mutableMapOf<String, MutableList<Pair<String,String?>>>()
     private val ends = mutableMapOf<String, Outcome>()
@@ -41,8 +42,10 @@ internal class PackageProjection(private val thread: String, private val fork: B
                     key == "draft" -> Unit
                     key.startsWith("body:") -> {
                         val source = identifier(body["source"].asString)
+                        val role = Role.valueOf(body["role"].asString)
+                        val replyText = if (includeReplyText && role == Role.Assistant) body["text"].asString else null
                         require(key == "body:$source" && bodies.put(source,
-                            identifier(body["id"].asString) to Role.valueOf(body["role"].asString)) == null)
+                            Body(identifier(body["id"].asString), role, replyText)) == null)
                     }
                     else -> error("Unknown saved record")
                 }
@@ -72,7 +75,7 @@ internal class PackageProjection(private val thread: String, private val fork: B
             require(usedSlots.add(first.slot) && versions.count { it.selected } == 1)
             versions.forEachIndexed { index, revision ->
                 require(revision.slot == first.slot && revision.turn == first.turn && revision.version == index)
-                require(bodies.getValue(revision.source).first == revision.slot)
+                require(bodies.getValue(revision.source).slot == revision.slot)
             }
         }
         val grouped = slots.groupBy { it.turn }
@@ -83,11 +86,12 @@ internal class PackageProjection(private val thread: String, private val fork: B
             val copies = revisions.filter { it.source in copied }
             if (turn !in turns && copies.isEmpty()) return@mapNotNull null
             val selected = revisions.filter { it.selected }.map { slot ->
-                Revision(SelectedChatRevision(slot.slot, slot.source, slot.version), bodies.getValue(slot.source).second, slot.source in copied)
+                val body = bodies.getValue(slot.source)
+                Revision(SelectedChatRevision(slot.slot, slot.source, slot.version), body.role, slot.source in copied, body.replyText)
             }
             val subjects = selected.mapTo(mutableSetOf()) { it.selection.sourceId }
             val candidates = linkedSetOf<String>()
-            copies.filter { bodies.getValue(it.source).second == Role.Assistant }.forEach { candidates.add("source:${it.source}") }
+            copies.filter { bodies.getValue(it.source).role == Role.Assistant }.forEach { candidates.add("source:${it.source}") }
             var recorded: String? = null
             for ((id, source) in generations[turn].orEmpty()) {
                 candidates.add(id)
