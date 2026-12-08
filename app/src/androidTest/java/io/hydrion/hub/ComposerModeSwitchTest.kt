@@ -205,17 +205,17 @@ class ComposerModeSwitchTest {
         val store = vm
         val suffix = UUID.randomUUID().toString().take(8)
         val created = mutableListOf<String>()
-        fun seed(mode: Mode): String = screen.runOnIdle {
-            store.newConversation()
-            store.setMode(mode)
-            val title = "${mode.name} $suffix"
-            store.setDraft(title)
-            store.send("Hydrion", remoteModel = null)
-            store.stop()
-            val id = store.state.value.current.id
+        fun seed(mode: Mode): String {
+            val id = screen.runOnIdle {
+                store.newConversation()
+                store.setMode(mode)
+                store.state.value.current.id
+            }
             created += id
-            store.setDraft("parked $title")
-            id
+            val title = "${mode.name} $suffix"
+            screen.seedStoppedReply(store, title)
+            screen.runOnIdle { store.setDraft("parked $title") }
+            return id
         }
         try {
             val chat = seed(Mode.Chat)

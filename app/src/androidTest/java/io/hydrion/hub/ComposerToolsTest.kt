@@ -379,12 +379,10 @@ class ComposerToolsTest {
 
     @Test fun openingToolsKeepsTheLastMessageStillAsTheShellExpands() {
         val vm = screen.runOnIdle { ViewModelProvider(screen.activity)[HubViewModel::class.java] }
+        screen.runOnIdle { check(vm.state.value.current.messages.isEmpty() && vm.state.value.draft.text.isEmpty()) }
+        val replyId = screen.seedStoppedReply(vm, (1..48).joinToString("\n") { "offline line $it" })
         val conversation = screen.runOnIdle {
-            check(vm.state.value.current.messages.isEmpty() && vm.state.value.draft.text.isEmpty())
-            vm.setDraft((1..48).joinToString("\n") { "offline line $it" })
-            vm.send("Hydrion")
-            vm.stop()
-            vm.editMessage(vm.state.value.current.messages.last().id, "end of transcript")
+            vm.editMessage(replyId, "end of transcript")
             vm.setDraft("line one\nline two\nline three")
             vm.state.value.current
         }

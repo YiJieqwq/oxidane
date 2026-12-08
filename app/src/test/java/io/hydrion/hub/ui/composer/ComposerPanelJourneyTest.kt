@@ -110,11 +110,9 @@ class ComposerPanelJourneyTest {
             shadowOf(Looper.getMainLooper()).idle()
             vm.workspaceLoad.value == WorkspaceLoad.Ready
         }
+        val replyId = ui.seedStoppedReply(vm, "Can we compare a few models?", "Offline demo", search = "禁用", imageTool = "禁用")
         ui.runOnIdle {
-            vm.setDraft("Can we compare a few models?")
-            vm.send("Offline demo", search = "禁用", imageTool = "禁用", remoteModel = null)
-            vm.stop()
-            check(vm.editMessage(vm.state.value.current.messages.last().id, "The list has three sample providers. Open Models to browse them."))
+            check(vm.editMessage(replyId, "The list has three sample providers. Open Models to browse them."))
             vm.rename(vm.state.value.current.id, "Model comparison")
             for ((id, label) in listOf("a" to "OpenAI examples", "b" to "Research lab", "c" to "Local archive")) {
                 val names = listOf("GPT-4.1", "GPT-4o mini", "GPT reasoning", "Atlas", "Orion", "Nova")
@@ -185,14 +183,12 @@ class ComposerPanelJourneyTest {
 
     private fun tapOutside(at: Offset) = ui.onRoot().performTouchInput { click(at) }
 
-    private fun fillTimeline() = ui.runOnIdle {
+    private fun fillTimeline() {
         repeat(12) { turn ->
-            vm.setDraft("Offline question ${turn + 1}")
-            vm.send("Offline demo", search = "禁用", imageTool = "禁用", remoteModel = null)
-            vm.stop()
-            check(vm.editMessage(vm.state.value.current.messages.last().id, "Offline answer ${turn + 1}.\nA second line for the viewport."))
+            val replyId = ui.seedStoppedReply(vm, "Offline question ${turn + 1}", "Offline demo", search = "禁用", imageTool = "禁用")
+            ui.runOnIdle { check(vm.editMessage(replyId, "Offline answer ${turn + 1}.\nA second line for the viewport.")) }
         }
-        vm.setDraft(draft)
+        ui.runOnIdle { vm.setDraft(draft) }
     }
 
     private fun openPanel(panel: String) {

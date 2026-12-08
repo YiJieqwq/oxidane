@@ -132,7 +132,10 @@ class ChatSessionFlowTest : PlainChatFixture() {
         val aThread = vm.state.value.current.id
         fun read(thread: String) = store.database(thread).use { it.readChat(thread).first }
         fun visible() = vm.state.value.current.messages.last()
-        fun expectB(version: Int) = until { visible().text == "B reply $version" && visible().status == Generation.Completed }
+        fun expectB(version: Int) = until {
+            val reply = vm.state.value.current.messages.lastOrNull()
+            reply?.text == "B reply $version" && reply.status == Generation.Completed
+        }
         try {
             screen.runOnIdle {
                 vm.providers.save(Provider("a", Mode.Chat, "A", ChatProtocol.ResponsesHttp.label,

@@ -227,21 +227,21 @@ class FloatingChatChromeTest {
         // A uniform, colored reply makes each sampled pixel independent of glyphs and font scale.
         val fill = "#C42C82"
         val card = MessageCardStyle(fill, fill, fill)
-        val conversationId = screen.runOnIdle {
+        screen.runOnIdle {
             check(vm.state.value.current.messages.isEmpty() && vm.state.value.draft.text.isEmpty())
             styles.update { style ->
                 style.copy(tone = MessageTone.Dark, material = CardMaterial.Solid, assistantBubble = true,
                     dark = style.dark.copy(assistant = card), light = style.light.copy(assistant = card))
             }
-            vm.setDraft("开始")
-            vm.send("Hydrion")
-            vm.stop()
+        }
+        val firstReply = screen.seedStoppedReply(vm, "开始")
+        screen.runOnIdle {
             val longAnswer = (1..64).joinToString("\n") { "第 $it 行。向上或向下滚动这段离线示例，可以检查浮动按钮旁的消息底色。" }
-            vm.editMessage(vm.state.value.current.messages.last().id, longAnswer)
-            vm.setDraft("最后一轮")
-            vm.send("Hydrion")
-            vm.stop()
-            vm.editMessage(vm.state.value.current.messages.last().id, "结束")
+            vm.editMessage(firstReply, longAnswer)
+        }
+        val lastReply = screen.seedStoppedReply(vm, "最后一轮")
+        val conversationId = screen.runOnIdle {
+            vm.editMessage(lastReply, "结束")
             vm.state.value.current.id
         }
         try {

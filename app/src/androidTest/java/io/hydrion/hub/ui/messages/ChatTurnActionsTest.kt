@@ -79,7 +79,10 @@ class ChatTurnActionsTest {
         val vm = screen.runOnIdle { ViewModelProvider(screen.activity)[HubViewModel::class.java] }
         fun sendLocal(text: String) {
             screen.runOnIdle { vm.setDraft(text); vm.send("Local fixture") }
-            screen.waitUntil(20_000) { !vm.state.value.isGenerating }
+            screen.waitUntil(20_000) {
+                val state = vm.state.value
+                state.current.messages.lastOrNull()?.prompt == text && !state.isGenerating
+            }
         }
         screen.runOnIdle { vm.newConversation() }
         sendLocal(prompt)

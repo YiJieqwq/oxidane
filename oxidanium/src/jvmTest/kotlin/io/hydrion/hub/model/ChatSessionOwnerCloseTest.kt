@@ -119,6 +119,103 @@ class ChatSessionOwnerCloseTest {
         }
     }
 
+    @Test fun acceptingAParkedSendKeepsLaterDraftEditsAndTheSelectedThread() = runBlocking {
+        val exchanges = mutableListOf<Exchange>()
+        val saves = mutableListOf<SavedWorkspace>()
+        val session = object : ChatSession(this, saves::add, durableThreads = true) {
+            override fun prepareTurn(request: SessionRequest) = Exchange(request).also(exchanges::add)
+        }
+        try {
+            val other = Conversation(title = "Other thread")
+            session.restore(SavedWorkspace(history = listOf(other)))
+            val id = session.state.value.current.id
+            session.setDraft("Original")
+            session.addAttachment(Attachment("sample", "Sample.txt"))
+            val clicked = session.state.value.draft
+            val before = saves.last()
+            val prepared = requireNotNull(session.prepareSend("fixture", emptyMap(), null, null))
+            val firstProjection = requireNotNull(session.projectSend(prepared))
+            assertEquals(before, session.snapshot())
+            assertEquals(before, saves.last())
+            assertTrue(exchanges.isEmpty())
+            assertFalse(id in firstProjection.drafts)
+
+            // Restoring the picker can return the very same Draft object as the one in the click.
+            session.setDraft("Intermediate edit")
+            assertTrue(session.restoreModelPickerDraft(id, clicked))
+            session.openConversation(other.id)
+            session.setDraft("Still working here")
+            val projected = requireNotNull(session.projectSend(prepared))
+            assertEquals(listOf(prepared.user, prepared.reply), projected.history.single { it.id == id }.messages)
+            assertTrue(projected.pending.none { it.id == id })
+            assertEquals(clicked, projected.drafts[id])
+            assertEquals(other.id, projected.lastThreads[other.assistantId])
+            assertTrue(session.acceptSend(prepared))
+            assertEquals(projected, session.snapshot())
+            assertEquals(projected, saves.last())
+            assertEquals(other.id, session.state.value.current.id)
+            assertEquals("Still working here", session.state.value.draft.text)
+            assertEquals(prepared.reply, exchanges.single().request.reply)
+            assertFalse(session.acceptSend(prepared))
+            assertEquals(1, exchanges.size)
+        } finally { session.close() }
+    }
+
+    @Test fun acceptedSendAfterOwnerClosePublishesStoppedWithoutAnExchange() = runBlocking {
+        val saves = mutableListOf<SavedWorkspace>()
+        val session = object : ChatSession(this, saves::add, durableThreads = true) {
+            override fun prepareTurn(request: SessionRequest): SessionExchange = error("Unexpected exchange")
+        }
+        session.setDraft("Original")
+        val prepared = requireNotNull(session.prepareSend("fixture", emptyMap(), null, null))
+        val projected = requireNotNull(session.projectSend(prepared))
+        session.close()
+        assertTrue(session.acceptSend(prepared, start = false))
+        val stopped = projected.history.single().copy(messages = listOf(prepared.user, prepared.reply.copy(status = Generation.Stopped)))
+        assertEquals(projected.copy(history = listOf(stopped)), saves.last())
+        assertFalse(session.acceptSend(prepared))
+    }
+
+    @Test fun historyEditAfterCommitKeepsBothTheEditAndTheUnstartedTurn() = runBlocking {
+        val session = object : ChatSession(this, {}, durableThreads = true) {
+            override fun prepareTurn(request: SessionRequest): SessionExchange = error("Unexpected dispatch after history edit")
+        }
+        val prior = Message(role = Role.User, text = "Before")
+        val thread = Conversation(messages = listOf(prior))
+        session.restore(SavedWorkspace(history = listOf(thread)))
+        session.openConversation(thread.id)
+        session.setDraft("Next turn")
+        val prepared = requireNotNull(session.prepareSend("fixture", emptyMap(), null, null))
+        requireNotNull(session.projectSend(prepared))
+        assertTrue(session.editMessage(prior.id, "After"))
+        session.setDraft("Keep this edit")
+        val edited = session.state.value.current
+        assertEquals(null, session.projectSend(prepared))
+        assertTrue(session.acceptSend(prepared))
+        val installed = session.snapshot().history.single()
+        assertEquals(edited.messages + prepared.user + prepared.reply.copy(status = Generation.Stopped), installed.messages)
+        assertEquals(edited.versions, installed.versions)
+        assertEquals("Keep this edit", session.state.value.draft.text)
+    }
+
+    @Test fun deletingAndReimportingIdenticalHistoryInvalidatesAnOutstandingSend() = runBlocking {
+        val session = object : ChatSession(this, {}, durableThreads = true) {
+            override fun prepareTurn(request: SessionRequest): SessionExchange = error("Unexpected exchange for a replacement")
+        }
+        val thread = Conversation(messages = listOf(Message(role = Role.User, text = "Original")))
+        session.restore(SavedWorkspace(history = listOf(thread)))
+        session.openConversation(thread.id)
+        session.setDraft("Next turn")
+        val prepared = requireNotNull(session.prepareSend("fixture", emptyMap(), null, null))
+        requireNotNull(session.projectSend(prepared))
+        session.deleteConversation(thread.id)
+        assertFalse(session.acceptSend(prepared))
+        session.adoptImportedThread(thread, Draft("Imported draft"))
+        assertFalse(session.acceptSend(prepared))
+        assertEquals(thread, session.snapshot().history.single())
+        assertEquals(Draft("Imported draft"), session.snapshot().drafts[thread.id])
+    }
+
     @Test fun closingAnOwnerInterruptsBothItsThreadsAndLeavesTheOtherOwnerRunning() = runBlocking {
         withTimeout(10_000) {
             val closing = newOwner()

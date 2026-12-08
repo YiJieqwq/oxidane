@@ -222,12 +222,8 @@ class ChatModelSearchTest {
             val search = enterModels()
             reveal(option(first, "batch-beta")).performTouchInput { longClick(center) }
             control("editor").assertIsDisplayed()
-            val messages = screen.runOnIdle {
-                vm.setDraft("offline background fixture")
-                vm.send("Offline fixture", search = "禁用", imageTool = "禁用", remoteModel = null)
-                vm.stop()
-                vm.state.value.current.messages
-            }
+            screen.seedStoppedReply(vm, "offline background fixture", "Offline fixture", search = "禁用", imageTool = "禁用")
+            val messages = screen.runOnIdle { vm.state.value.current.messages }
             assertTrue(messages.any { it.text == "offline background fixture" })
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             search.assertIsDisplayed().assertIsNotFocused()

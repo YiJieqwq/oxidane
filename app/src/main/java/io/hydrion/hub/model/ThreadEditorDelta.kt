@@ -24,7 +24,7 @@ internal enum class DraftField { Entry, Text, Attachments, Search, ImageTool }
  * aborts the transaction. Only an independent draft may be skipped, returning its unresolved fields. */
 internal fun SQLiteDatabase.applyEditorDelta(delta: JSONObject, before: Conversation, after: Conversation,
     beforeDraft: Draft?, afterDraft: Draft?, allowDraftConflict: Boolean, previousConflicts: Set<DraftField>,
-    peerIsGenerating: (String) -> Boolean): Set<DraftField> {
+    preparedDraft: Draft? = null, peerIsGenerating: (String) -> Boolean): Set<DraftField> {
     val changes = delta.getJSONArray("changes")
     val removed = delta.getJSONArray("removed")
     var layoutChanged = removed.length() != 0
@@ -100,14 +100,17 @@ internal fun SQLiteDatabase.applyEditorDelta(delta: JSONObject, before: Conversa
             panelActionsDenied = editValue(before.panelActionsDenied, after.panelActionsDenied, current.panelActionsDenied))
         if (merged != current) replaceRecord("thread", writeConversation(merged))
     }
-    val consumesDraft = allowDraftConflict && appendsUserInput
+    val consumesDraft = preparedDraft != null || (allowDraftConflict && appendsUserInput)
     if (!consumesDraft && beforeDraft == afterDraft && previousConflicts.isEmpty()) return emptySet()
     val current = readOptionalJson("draft")?.let { decodeWorkspace(JSONObject().put("drafts", it)).drafts.getValue(after.id) }
     // A send consumes text and attachments as one prompt. A concurrent attachment edit
     // must not leave the peer's new attachment behind while clearing the text it belonged to.
+    if (preparedDraft != null) {
+        val accepted = acceptedSendDraft(beforeDraft, preparedDraft, afterDraft, current, previousConflicts)
+        if (current != accepted) replaceDraft(after.id, accepted)
+        return emptySet()
+    }
     if (consumesDraft) {
-        fun samePrompt(a: Draft?, b: Draft?) =
-            a?.text.orEmpty() == b?.text.orEmpty() && a?.attachments.orEmpty() == b?.attachments.orEmpty()
         check(samePrompt(current, beforeDraft) || samePrompt(current, afterDraft)) { "The draft to send changed in another editor" }
         if (beforeDraft == afterDraft && previousConflicts.isEmpty()) return emptySet()
     }
@@ -141,10 +144,35 @@ internal fun SQLiteDatabase.applyEditorDelta(delta: JSONObject, before: Conversa
         // its contested fields must not acknowledge that field ahead of the full write.
         return previousConflicts + conflicts
     }
-    if (current != merged) replaceRecord("draft", merged?.let {
-        encodeWorkspace(SavedWorkspace(drafts = mapOf(after.id to it))).getJSONObject("drafts")
-    })
+    if (current != merged) replaceDraft(after.id, merged)
     return emptySet()
+}
+
+private fun samePrompt(a: Draft?, b: Draft?) =
+    a?.text.orEmpty() == b?.text.orEmpty() && a?.attachments.orEmpty() == b?.attachments.orEmpty()
+
+private fun SQLiteDatabase.replaceDraft(id: String, draft: Draft?) {
+    replaceRecord("draft", draft?.let { encodeWorkspace(SavedWorkspace(drafts = mapOf(id to it))).getJSONObject("drafts") })
+}
+
+private fun acceptedSendDraft(before: Draft?, clicked: Draft, after: Draft?, current: Draft?,
+    previousConflicts: Set<DraftField>): Draft? {
+    // Compare the input the user actually pressed Send on, independently of a newer
+    // draft in the projected workspace. Matching the post-send (empty) text is insufficient.
+    if (!samePrompt(current, before) && !samePrompt(current, clicked)) throw FreshSendRejected(true)
+    val base = before ?: Draft()
+    val stored = current ?: Draft()
+    val desired = after ?: Draft()
+    if (DraftField.Entry in previousConflicts && stored != base && stored != clicked) throw FreshSendRejected(true)
+    fun selector(field: DraftField, old: String, input: String, next: String, disk: String): String {
+        if (disk == old || disk == input) return next
+        if (input != old || field in previousConflicts || (next != input && next != disk)) throw FreshSendRejected(true)
+        return disk
+    }
+    val merged = desired.copy(
+        search = selector(DraftField.Search, base.search, clicked.search, desired.search, stored.search),
+        imageTool = selector(DraftField.ImageTool, base.imageTool, clicked.imageTool, desired.imageTool, stored.imageTool))
+    return merged.takeUnless { after == null && it == Draft() }
 }
 
 // An editor may preserve a peer's change or converge on it. Conflicting author edits abort the save.

@@ -38,6 +38,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -54,6 +55,9 @@ import org.robolectric.annotation.Config
 abstract class PlainChatFixture {
     @get:Rule val screen = createAndroidComposeRule<MainActivity>()
     protected val owner = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
+
+    protected fun historyWriter(vm: HubViewModel): Mutex =
+        HubViewModel::class.java.getDeclaredField("historyLock").apply { isAccessible = true }.get(vm) as Mutex
 
     @Composable protected open fun AppContent() = HydrionApp()
 

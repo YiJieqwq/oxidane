@@ -17,6 +17,21 @@ fun Message.retriesImage(mode: Mode, original: Message?): Boolean =
     mode == Mode.Image || imageInvocation != null ||
         original?.tool?.contains("图片生成") == true || !original?.imageKeys.isNullOrEmpty()
 
+/** A fresh send owns the same two stable source IDs from the click through acknowledgement. */
+class PreparedChatSend internal constructor(
+    internal val incarnation: Any,
+    val before: Conversation,
+    val draft: Draft,
+    val chat: Conversation,
+    val draftAfterSend: Draft,
+    internal val restoreDraftOnError: Boolean,
+    internal val wasInHistory: Boolean,
+) {
+    val user: Message get() = chat.messages[chat.messages.lastIndex - 1]
+    val reply: Message get() = chat.messages.last()
+    internal var accepted = false
+}
+
 /** The owner serializes commands and stream emissions on the supplied scope. */
 abstract class ChatSession(
     private val scope: CoroutineScope,
@@ -62,6 +77,8 @@ abstract class ChatSession(
         }
     }
     private val attempts = mutableMapOf<String, GenerationAttempt>()
+    // A deleted/reimported logical ID must not receive an acknowledgement for its predecessor.
+    private val sendIncarnations = mutableMapOf<String, Any>()
     private var closed = false
     // Keep a stable base for history estimates during a stream. Only the active row changes.
     fun contextMessages(chat: Conversation): List<Message> =
@@ -134,6 +151,7 @@ abstract class ChatSession(
     fun adoptImportedThread(chat: Conversation, draft: Draft?) {
         val item = stoppedHistory(chat)
         val id = item.id
+        sendIncarnations.remove(id)
         val replacing = screen.history.any { it.id == id }
         if (replacing) {
             discardThreadWork(id)
@@ -153,6 +171,7 @@ abstract class ChatSession(
     fun adoptBackup(saved: SavedWorkspace) {
         val oldId = screen.current.id
         clearReadings()
+        sendIncarnations.clear()
         parked.clear()
         lastThreads.clear()
         drafts.clear()
@@ -269,18 +288,22 @@ abstract class ChatSession(
     private fun conversation(id: String): Conversation? =
         if (screen.current.id == id) screen.current else screen.history.firstOrNull { !it.archived && it.id == id }
 
+    private fun List<Conversation>.withThread(item: Conversation, activity: Boolean): List<Conversation> {
+        val index = indexOfFirst { it.id == item.id }
+        val updated = when {
+            index >= 0 -> toMutableList().apply { set(index, item) }
+            activity -> listOf(item) + this
+            else -> this
+        }
+        return if (activity) updated.sortedByDescending { it.updatedAt } else updated
+    }
+
     private fun update(item: Conversation, activity: Boolean = false, draft: Draft? = null) {
         val s = screen
-        val index = s.history.indexOfFirst { it.id == item.id }
-        val history = when {
-            index >= 0 -> s.history.toMutableList().apply { set(index, item) }
-            activity -> listOf(item) + s.history
-            else -> s.history
-        }
         if (draft != null) rememberDraft(item.id, draft)
         mutable.value = s.copy(current = if (s.current.id == item.id) item else s.current,
             draft = if (s.current.id == item.id && draft != null) draft else s.draft,
-            history = if (activity) history.sortedByDescending { it.updatedAt } else history)
+            history = s.history.withThread(item, activity))
     }
 
     private fun touch(item: Conversation, draft: Draft? = null) {
@@ -416,6 +439,7 @@ abstract class ChatSession(
         removable.forEach { id ->
             discardThreadWork(id)
             drafts.remove(id)
+            sendIncarnations.remove(id)
         }
         lastThreads.entries.removeAll { it.value in removable }
         parked.entries.removeAll { it.value.id in removable }
@@ -457,7 +481,8 @@ abstract class ChatSession(
                 choose(pending)
             }
         }
-        changeDraft(draft)
+        // Restoring the picker can reintroduce the exact object captured before a later edit.
+        changeDraft(draft.copy())
         return true
     }
 
@@ -476,19 +501,95 @@ abstract class ChatSession(
 
     fun send(model: String, parameters: Map<String, String>, search: String?, imageTool: String?,
              image: ImageInvocation? = null, remoteModel: RemoteModel? = null, restoreDraftOnError: Boolean = false) {
+        prepareSend(model, parameters, search, imageTool, image, remoteModel, restoreDraftOnError)?.let { acceptSend(it) }
+    }
+
+    fun prepareSend(model: String, parameters: Map<String, String>, search: String?, imageTool: String?,
+                    image: ImageInvocation? = null, remoteModel: RemoteModel? = null, restoreDraftOnError: Boolean = false): PreparedChatSend? {
         val s = screen
-        if (closed || s.isGenerating) return
+        if (closed || s.isGenerating) return null
         val draft = s.draft.copy(search = search ?: s.draft.search, imageTool = imageTool ?: s.draft.imageTool)
         val (user, response) = OutgoingTurn.prepare(draft, model, parameters, image, remoteModel, now) {
             selectedTool(s.current.mode, draft, allowSearch())
-        } ?: return
-        val title = if (!s.modeLocked && s.current.title == "新会话")
+        } ?: return null
+        val inHistory = s.modeLocked
+        val nameFromInput = !inHistory && s.current.title == "新会话"
+        val title = if (nameFromInput)
             user.text.ifBlank { draft.attachments.first().name }.lineSequence().first().take(32) else s.current.title
-        if (restoreDraftOnError) dictatedDrafts[s.current.id] = s.draft else dictatedDrafts.remove(s.current.id)
-        lastThreads[s.current.assistantId] = s.current.id
-        val chat = s.current.copy(title = title, titleSourceId = if (!s.modeLocked && s.current.title == "新会话") user.sourceId else s.current.titleSourceId,
-            messages = s.current.messages + user + response)
-        generate(chat, response, draftAfterSend = draft.copy(text = "", attachments = emptyList()))
+        val chat = s.current.copy(title = title, titleSourceId = if (nameFromInput) user.sourceId else s.current.titleSourceId,
+            messages = s.current.messages + user + response, updatedAt = now())
+        return PreparedChatSend(sendIncarnations.getOrPut(chat.id, ::Any), s.current, s.draft, chat,
+            draft.copy(text = "", attachments = emptyList()), restoreDraftOnError, inHistory)
+    }
+
+    private fun sendTarget(before: Conversation): Conversation? =
+        if (screen.current.id == before.id) screen.current else screen.history.find { it.id == before.id }
+            ?: parked[before.assistantId]?.takeIf { it.id == before.id }
+
+    private fun owns(send: PreparedChatSend) = !send.accepted && sendIncarnations[send.before.id] === send.incarnation
+
+    private fun Conversation.canDispatch(before: Conversation) = !archived && mode == before.mode &&
+        assistantId == before.assistantId && messages == before.messages && versions == before.versions &&
+        contextStart == before.contextStart && panelActionsDenied == before.panelActionsDenied
+
+    private fun appendPrepared(live: Conversation, send: PreparedChatSend): Conversation {
+        val before = send.before
+        if (live === before) return send.chat
+        val keepTitle = live.title != before.title || live.titleSourceId != before.titleSourceId
+        return live.copy(messages = live.messages + send.user + send.reply, updatedAt = maxOf(live.updatedAt, send.chat.updatedAt),
+            title = if (keepTitle) live.title else send.chat.title,
+            titleSourceId = if (keepTitle) live.titleSourceId else send.chat.titleSourceId)
+    }
+
+    private fun draftAt(id: String): Draft? = if (screen.current.id == id) screen.draft else drafts[id]
+
+    // An edit away and back has equal content but is still a new draft to keep.
+    private fun remainingDraft(send: PreparedChatSend): Draft {
+        val current = draftAt(send.before.id)
+        return if (current === send.draft) send.draftAfterSend else current ?: Draft()
+    }
+
+    private fun rememberSentThread(chat: Conversation) = screen.current.id == chat.id ||
+        (owner != chat.assistantId && lastThreads[chat.assistantId] == null && parked[chat.assistantId]?.id == chat.id)
+
+    /** Build the candidate from the current editor state without publishing the turn or touching the draft. */
+    fun projectSend(prepared: PreparedChatSend): SavedWorkspace? {
+        if (closed || !owns(prepared)) return null
+        val live = sendTarget(prepared.before) ?: return null
+        if (!live.canDispatch(prepared.before)) return null
+        val chat = appendPrepared(live, prepared)
+        val saved = snapshot()
+        val remaining = remainingDraft(prepared)
+        return saved.copy(history = saved.history.withThread(chat, activity = true),
+            drafts = if (remaining == Draft()) saved.drafts - chat.id else saved.drafts + (chat.id to remaining),
+            unsent = saved.unsent?.takeUnless { it.id == chat.id },
+            otherUnsent = saved.otherUnsent.filterNot { it.id == chat.id },
+            lastThreads = if (rememberSentThread(chat)) saved.lastThreads + (chat.assistantId to chat.id) else saved.lastThreads)
+    }
+
+    /** Publish after the host accepts the two rows. A stopped send never creates an exchange. */
+    fun acceptSend(prepared: PreparedChatSend, start: Boolean = true): Boolean {
+        if (!owns(prepared)) return false
+        // New Chat can leave the first, just-committed turn off screen before the acknowledgement.
+        // Explicit deletion or reimport invalidates the incarnation even when the texts match.
+        val live = sendTarget(prepared.before) ?: if (!prepared.wasInHistory) prepared.before else return false
+        val canDispatch = live.canDispatch(prepared.before)
+        val chat = appendPrepared(live, prepared)
+        val remaining = remainingDraft(prepared)
+        prepared.accepted = true
+        if (!chat.archived && rememberSentThread(chat)) lastThreads[chat.assistantId] = chat.id
+        if (parked[chat.assistantId]?.id == chat.id) parked.remove(chat.assistantId)
+        if (restoredUnsentId == chat.id) restoredUnsentId = null
+        if (start && !closed && canDispatch) {
+            if (prepared.restoreDraftOnError && draftAt(chat.id) === prepared.draft) dictatedDrafts[chat.id] = prepared.draft
+            else dictatedDrafts.remove(chat.id)
+            generate(chat, prepared.reply, draftAfterSend = remaining)
+        } else {
+            val stopped = prepared.reply.endUnanswered(Generation.Stopped)
+            update(chat.copy(messages = chat.messages.dropLast(1) + stopped), activity = true, draft = remaining)
+            save()
+        }
+        return true
     }
 
     private fun generate(chat: Conversation, response: Message, retry: Boolean = false, openBranch: Boolean = false,
@@ -534,7 +635,9 @@ abstract class ChatSession(
         exchange.scheduled()
         attempts[id] = GenerationAttempt(run, job, chat.messages, exchange)
         // Clearing an unsent draft and adding its first turn share one published workspace.
-        if (openBranch) choose(chat, listOf(chat) + screen.history) else touch(chat, draftAfterSend)
+        if (openBranch) choose(chat, listOf(chat) + screen.history)
+        else if (draftAfterSend != null) update(chat, activity = true, draft = draftAfterSend)
+        else touch(chat)
         save()
         job.start()
     }

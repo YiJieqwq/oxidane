@@ -232,14 +232,11 @@ class OverlayDrawerTest {
             vm.state.value.current.id
         }
         try {
+            screen.runOnIdle { vm.setMode(Mode.Chat) }
+            val replyId = screen.seedStoppedReply(vm, "Drawer return fixture")
             screen.runOnIdle {
-                vm.setMode(Mode.Chat)
-                vm.setDraft("Drawer return fixture")
-                vm.send("Hydrion")
-                vm.stop()
-                val reply = vm.state.value.current.messages.last()
                 val longReply = (1..65).joinToString("\n") { "History line $it" }
-                assertTrue(vm.editMessage(reply.id, longReply))
+                assertTrue(vm.editMessage(replyId, longReply))
                 vm.newConversation()
             }
             // Start the shell in the other chat before exercising the history return.
@@ -269,16 +266,15 @@ class OverlayDrawerTest {
     @Test fun dragRevealsTheSheetOverAStationaryChatAndATapOutsideDismissesIt() {
         val vm = screen.runOnIdle { ViewModelProvider(screen.activity)[HubViewModel::class.java] }
         val draft = "尚未发送的草稿"
-        val (conversation, reply) = screen.runOnIdle {
+        screen.runOnIdle {
             vm.newConversation()
             vm.setMode(Mode.Chat)
-            vm.setDraft("侧栏位置")
-            vm.send("Hydrion")
-            vm.stop()
-            val reply = vm.state.value.current.messages.last().id
+        }
+        val reply = screen.seedStoppedReply(vm, "侧栏位置")
+        val conversation = screen.runOnIdle {
             vm.editMessage(reply, (1..70).joinToString("\n") { "第 $it 行" })
             vm.setDraft(draft)
-            vm.state.value.current.id to reply
+            vm.state.value.current.id
         }
         try {
             val timeline = screen.onNodeWithTag("message-timeline", useUnmergedTree = true)

@@ -88,14 +88,9 @@ class ChatModelPickerAnchorTest {
         val vm = screen.runOnIdle { ViewModelProvider(screen.activity)[HubViewModel::class.java] }
         val title = "picker-" + UUID.randomUUID().toString().take(8)
         val draft = "first line\nsecond line\nthird line"
-        val id = screen.runOnIdle {
-            vm.newConversation()
-            vm.setDraft(title)
-            vm.send("Hydrion")
-            vm.stop()
-            vm.setDraft(draft)
-            vm.state.value.current.id
-        }
+        val id = screen.runOnIdle { vm.newConversation(); vm.state.value.current.id }
+        screen.seedStoppedReply(vm, title)
+        screen.runOnIdle { vm.setDraft(draft) }
         try {
             screen.runOnIdle { vm.newConversation() }
             screen.onNodeWithContentDescription("打开侧栏").performClick()

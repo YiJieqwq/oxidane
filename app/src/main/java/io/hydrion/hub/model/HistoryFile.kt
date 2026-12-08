@@ -34,8 +34,9 @@ internal class HistoryChanges {
     private val terminals = HistoryTerminals()
     fun recordTerminal(end: ChatTerminal) = terminals.record(end)
 
-    fun full(saved: SavedWorkspace): HistoryWrite =
-        HistoryWrite(nextHistoryOrder(), newId(), saved, terminals = terminals).also { latest = it }
+    // A proposed send is private to its transaction until SQLite accepts it.
+    fun proposal(saved: SavedWorkspace) = HistoryWrite(nextHistoryOrder(), newId(), saved, terminals = terminals)
+    fun full(saved: SavedWorkspace): HistoryWrite = proposal(saved).also { latest = it }
 
     fun checkpoint(chat: String, reply: Message): HistoryWrite? {
         val base = latest ?: return null

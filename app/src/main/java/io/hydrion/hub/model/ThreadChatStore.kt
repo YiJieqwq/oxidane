@@ -17,8 +17,14 @@ import org.json.JSONObject
 
 internal class ThreadCommitUncertain(cause: Throwable) : Exception("Cannot verify the thread commit", cause)
 
+internal class FreshSendRejected(val draftConflict: Boolean) : IllegalStateException(
+    if (draftConflict) "The draft to send changed in another editor" else "The prepared conversation is no longer current"
+)
+
+internal data class AcceptedChatSend(val threadId: String, val instance: String, val epoch: Long)
+
 internal sealed interface ChatWriteResult {
-    data class Committed(val conflictingDrafts: Set<String>) : ChatWriteResult
+    data class Committed(val conflictingDrafts: Set<String>, val acceptedSend: AcceptedChatSend? = null) : ChatWriteResult
     data object Superseded : ChatWriteResult
     data object Replaced : ChatWriteResult
 }
@@ -66,6 +72,9 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
     suspend fun awaitEditorReplacement() {
         publication.replacementEpoch.first { it > editorEpoch }
     }
+    fun isCurrent(receipt: AcceptedChatSend): Boolean =
+        publication.instances[receipt.threadId] == receipt.instance && publication.replacementEpoch.value == receipt.epoch
+
     internal fun editorInstance(id: String): String? =
         if (!editorIsReplaced) (bindings ?: publication.instances)[id] else null
 
@@ -130,16 +139,26 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
 
     fun writeChat(batch: HistoryWrite): ChatWriteResult = persist(batch, fromChat = true, allowDraftConflict = true)
 
-    private fun persist(batch: HistoryWrite, fromChat: Boolean, allowDraftConflict: Boolean): ChatWriteResult = synchronized(publication) {
+    /** A successful acceptance owns the prepared user input and its exact reply row in one transaction. */
+    fun acceptFreshSend(batch: HistoryWrite, prepared: PreparedChatSend): ChatWriteResult =
+        persist(batch, fromChat = true, allowDraftConflict = true, prepared = prepared)
+
+    private fun persist(batch: HistoryWrite, fromChat: Boolean, allowDraftConflict: Boolean,
+        prepared: PreparedChatSend? = null): ChatWriteResult = synchronized(publication) {
         recover()
         if (editorIsReplaced) return@synchronized ChatWriteResult.Replaced
         if (batch.order < newestOrder || batch.baseOrder < committedBaseOrder) return@synchronized ChatWriteResult.Superseded
+        if (prepared != null && (batch.order == committedOrder || batch.baseOrder == committedBaseOrder))
+            return@synchronized ChatWriteResult.Superseded
         if (!allowDraftConflict && batch.baseOrder == committedBaseOrder) check(draftConflicts.isEmpty()) { "Unresolved draft conflict" }
         if (batch.order == committedOrder) return@synchronized ChatWriteResult.Committed(draftConflicts.keys.toSet())
-        newestOrder = batch.order
+        // A rejected prepared send was never published by its actor. It cannot supersede
+        // that actor's already queued workspace saves.
+        if (prepared == null) newestOrder = batch.order
         val freshBase = batch.baseOrder != committedBaseOrder
         val previous = editorBase
         var updated: EditorRegistry? = null
+        var receipt: AcceptedChatSend? = null
         val unresolved = mutableMapOf<String, Set<DraftField>>()
         val ends = batch.terminals?.through(batch.baseOrder).orEmpty()
         shared.admin().use { db -> db.transaction {
@@ -147,8 +166,12 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                 shared.scope(db, end.thread)
                 end.write(db)
             }
-            if (freshBase) updated = applyEditorBase(db, previous, batch.base, fromChat, allowDraftConflict, unresolved)
+            if (freshBase) updated = applyEditorBase(db, previous, batch.base, fromChat, allowDraftConflict, unresolved, prepared)
             val nextBindings = updated?.bound ?: bindings.orEmpty()
+            if (prepared != null) {
+                val id = prepared.before.id
+                receipt = AcceptedChatSend(id, checkNotNull(nextBindings[id]), editorEpoch)
+            }
             // Conflation can attach several replies to one uncommitted base. A checkpoint
             // addresses existing revisions only and has no authority over the catalog.
             for ((id, reply) in batch.replies) {
@@ -176,20 +199,40 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
             committedBaseOrder = batch.baseOrder
             if (pendingForks.isNotEmpty()) batch.base.history.forEach { pendingForks.remove(it.id) }
         }
+        newestOrder = batch.order
         committedOrder = batch.order
         publication.revision.value++
-        ChatWriteResult.Committed(draftConflicts.keys.toSet())
+        ChatWriteResult.Committed(draftConflicts.keys.toSet(), receipt)
     }
 
     private data class EditorRegistry(val bound: Map<String, String>, val live: Map<String, String>, val observedOrder: List<String>?)
 
     private fun applyEditorBase(db: SQLiteDatabase, before: SavedWorkspace, after: SavedWorkspace, fromChat: Boolean,
-        allowDraftConflict: Boolean, unresolved: MutableMap<String, Set<DraftField>>): EditorRegistry {
+        allowDraftConflict: Boolean, unresolved: MutableMap<String, Set<DraftField>>, prepared: PreparedChatSend?): EditorRegistry {
         val bound = bindings.orEmpty().toMutableMap()
         val live = db.threadInstances().toMutableMap()
         val editable = mutableSetOf<String>()
         val old = before.threads().associateBy { it.id }
         val next = after.threads().associateBy { it.id }
+        val target = prepared?.before?.id
+        if (prepared != null) {
+            val id = prepared.before.id
+            val proposed = after.history.firstOrNull { it.id == id } ?: throw FreshSendRejected(false)
+            val expectedInstance = bound[id]
+            val liveInstance = live[id]
+            val hasOldThread = id in old
+            if ((hasOldThread && (expectedInstance == null || liveInstance != expectedInstance)) ||
+                (!hasOldThread && (expectedInstance != null || liveInstance != null))) throw FreshSendRejected(false)
+            val count = proposed.messages.size
+            if (count < 2 || proposed.messages[count - 2] != prepared.user || proposed.messages[count - 1] != prepared.reply ||
+                prepared.reply.promptSourceId != prepared.user.sourceId) throw FreshSendRejected(false)
+            if (hasOldThread) {
+                shared.scope(db, id)
+                // A second batch with the same preparation cannot authorize a second dispatch.
+                if (db.query("SELECT 1 FROM chat_revision WHERE source IN (?,?) LIMIT 1",
+                        prepared.user.sourceId, prepared.reply.sourceId).use { it.moveToFirst() }) throw FreshSendRejected(false)
+            }
+        }
         for ((id, prior) in old) {
             val instance = bound[id]
             if (instance == null || instance != live[id]) {
@@ -214,10 +257,11 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                 shared.removeThread(db, id)
                 bound.remove(id)
                 live.remove(id)
-            } else if (prior !== chat || before.drafts[id] != after.drafts[id] || id in draftConflicts) {
+            } else if (id == target || prior !== chat || before.drafts[id] != after.drafts[id] || id in draftConflicts) {
                 shared.scope(db, id)
                 val conflicts = db.applyEditorDelta(delta(prior, chat, after.drafts[id]), prior, chat,
-                    before.drafts[id], after.drafts[id], allowDraftConflict, draftConflicts[id].orEmpty()) { source ->
+                    before.drafts[id], after.drafts[id], allowDraftConflict, draftConflicts[id].orEmpty(),
+                    preparedDraft = if (id == target) prepared.draft else null) { source ->
                     hasOtherActiveReply(id, source)
                 }
                 if (conflicts.isNotEmpty()) unresolved[id] = conflicts

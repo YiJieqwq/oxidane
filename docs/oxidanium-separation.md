@@ -46,6 +46,7 @@ Run the two commands from the repository root. On Windows, use `gradlew.bat` wit
 ./gradlew :app:testReleaseUnitTest \
   --tests "*ChatSessionFlowTest.interleavedTurns" --tests "*ChatOwnerTest" --tests "*OwnerEndStorageTest" \
   --tests "*ChatProtocolRoutingTest" --tests "*MultiOwnerStoreTest" \
+  --tests "*FastDraftSendTest" --tests "*DurableSendTest" --tests "*DraftAdmissionFailureTest" \
   --tests "*ThreadEditorIndexTest" --tests "*ThreadStorePublicationTest" --tests "*StaleThreadImportTest"
 ```
 
@@ -58,6 +59,7 @@ For the first save after a thread import, also run `:app:testReleaseUnitTest` wi
 - Import T from Settings in a window whose sidebar still shows T after another window deleted it. Use the same thread and message IDs with different file bytes. Check the sidebar, T’s attachment, both threads’ drafts and their exported ZIPs after reopening. Deliver a late callback from the original T and verify that it cannot write to its replacement.
 - Hold that window’s first save after import. Finish a new turn in T from a second window, save a draft, and export T. Release the first window and export a different thread. Check that T still has the new text, draft, source IDs and one completed request. With a cold import, a window editing only a draft must also preserve a peer’s most recent thread order.
 - Run the ordinary Release checks `*ThreadDraftConflictTest`, `*PeerBackupDraftTest`, and `*ChatDraftWriteTest`. With two editors on T, keep one draft on disk and the conflicting text in its window, then autosave and export S. From Settings, merge a chat ZIP in the second window while the first has a pending draft. Verify the first window can copy the unsaved text, then reopen and check the committed draft and the imported thread.
+- Send a multiline draft with an image while another window saves a competing edit in the same thread. The original input and preview stay in the composer, SQLite gains no turn, and the transport opens zero connections. Save and export a second thread. With uncontested input, double-tap Send, then keep typing or switch threads while the writer is paused. At the first connection the submitted pair must already exist in SQLite, and reopening must preserve the later draft. The failure fixture also rejects a revision inside the SQLite transaction and retries after removing the injected failure.
 - The Android fixture captures the five synthetic Responses HTTP requests and reads both threads' SQLite records. A's second request alone contains the tool result for slot 0. B's three requests each belong to a distinct reply revision. Check the request bodies, written slot lists and final selection as well as the displayed reply.
 - `ChatRouteTest` covers valid, incomplete and changed historical routes. `ChatProtocolRoutingTest` exercises the Android adapter's protocol dispatch and credential checks, including selected and alternative replies restored from an archive. `ToolReplyRoundsTest` covers successive exchanges, result membership, display offsets, cancellation and the request limit.
 

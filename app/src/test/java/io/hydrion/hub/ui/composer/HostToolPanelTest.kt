@@ -183,19 +183,14 @@ class HostToolPanelTest {
         checkAgentConfiguration("智能体配置", "控制面板", listOf("基础", "提示词", "记忆", "自定义"))
 
     private fun checkAgentConfiguration(configurationTitle: String, panelTitle: String, tabs: List<String>) {
-        val defaultId = screen.runOnIdle {
-            val id = vm.state.value.current.assistantId
-            vm.setDraft("Archived fixture ".repeat(28))
-            vm.send("Offline fixture")
-            vm.stop()
+        val defaultId = screen.runOnIdle { vm.state.value.current.assistantId }
+        screen.seedStoppedReply(vm, "Archived fixture ".repeat(28), "Offline fixture")
+        screen.runOnIdle {
             assertTrue(vm.addAssistant("Garden agent"))
             vm.selectAssistant(vm.state.value.assistants.last().id)
-            vm.setDraft("Current fixture")
-            vm.send("Offline fixture")
-            vm.stop()
-            vm.setDraft("Panel draft")
-            id
         }
+        screen.seedStoppedReply(vm, "Current fixture", "Offline fixture")
+        screen.runOnIdle { vm.setDraft("Panel draft") }
         val initial = vm.state.value
         val chat = initial.current
         assertNotEquals(defaultId, chat.assistantId)
@@ -806,6 +801,10 @@ class HostToolPanelTest {
             }.also { assertTrue(it.ready) }.ticket
         }
         fun expectQuestion(prompt: String) { waitForText("Choose for $prompt"); form().assertExists(); submit().assertIsNotEnabled() }
+        fun expectError(prompt: String) = awaitUi {
+            val reply = vm.state.value.current.messages.lastOrNull()
+            reply?.prompt == prompt && reply.status == Generation.Error
+        }
         fun checkCurrentInput(prompt: String, reported: Long? = null, total: Long? = null) {
             val rounds = peer.sent.filter { it.prompt == prompt }
             val body = rounds.last().body
@@ -944,14 +943,14 @@ class HostToolPanelTest {
 
         send("Revoke"); expectQuestion("Revoke"); option("Blue").performClick()
         openFromComposer(); tap("Permissions"); dialogButton(R.string.panel_deny); back()
-        awaitUi { vm.state.value.current.messages.last().status == Generation.Error }
+        expectError("Revoke")
         assertEquals(label(R.string.ask_disabled), vm.state.value.current.messages.last().error)
         assertEquals(1, peer.sent.count { it.prompt == "Revoke" })
-        send("Denied"); awaitUi { vm.state.value.current.messages.last().status == Generation.Error }
+        send("Denied"); expectError("Denied")
         assertFalse(peer.sent.single { it.prompt == "Denied" }.body.has("tools"))
         openFromComposer(); tap("Permissions"); dialogButton(R.string.panel_ask); back()
         localPanel(); localSwitch().performScrollTo().assertIsOn().performClick(); back()
-        send("Off"); awaitUi { vm.state.value.current.messages.last().status == Generation.Error }
+        send("Off"); expectError("Off")
         assertFalse(peer.sent.single { it.prompt == "Off" }.body.has("tools"))
         assertTrue(vm.questions.pending.value.isEmpty())
         assertEquals(2, peer.sent.count { it.answer != null })
