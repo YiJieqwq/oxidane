@@ -2,6 +2,7 @@ package io.hydrion.hub.model
 
 import android.app.Application
 import java.io.File
+import io.hydrion.hub.R
 import io.hydrion.hub.timeline.PlainChatTimeline
 import io.hydrion.hub.ui.messages.MessageStyleStore
 import androidx.lifecycle.AndroidViewModel
@@ -537,8 +538,41 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     }
     fun editMessage(id: String, text: String) = session.editMessage(id, text)
     internal fun forkMessage(id: String) = session.forkMessage(id)
-    internal fun continueEditedReply(chatId: String, source: Message, text: String, model: String,
-        parameters: Map<String, String>, route: RemoteModel?) = session.continueEditedReply(chatId, source, text, model, parameters, route)
+    // Admit an action on the version the user saw. Flush any pending local anchor edit
+    // before comparing with SQLite. The transport checks the same scope again at handoff.
+    private suspend fun replyActionIssue(chat: Conversation): String? {
+        val store = threadStore ?: return null
+        val issue = try {
+            historyLock.withLock {
+                val pending = changes.latest
+                withContext(Dispatchers.IO) {
+                    when {
+                        pending != null && !writeHistory(pending, requiredThread = chat.id) -> R.string.chat_timeline_save_failed
+                        !store.contextIsCurrent(chat.id, chat.contextStart) -> R.string.chat_context_changed
+                        else -> null
+                    }
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            R.string.chat_timeline_save_failed
+        }
+        val app = getApplication<Application>()
+        if (issue != null) return app.getString(issue)
+        if (state.value.current != chat || state.value.isGenerating || awaitingSend(chat.id))
+            return app.getString(R.string.turn_branch_model_changed)
+        return null
+    }
+
+    internal suspend fun continueEditedReply(chat: Conversation, source: Message, text: String, model: String,
+        parameters: Map<String, String>, route: RemoteModel?): String? {
+        val selected = providers.catalog.value
+        replyActionIssue(chat)?.let { return it }
+        if (selected == providers.catalog.value && session.continueEditedReply(chat.id, source, text, model, parameters, route))
+            return null
+        return getApplication<Application>().getString(R.string.turn_branch_model_changed)
+    }
     internal fun forkEditedMessage(
         chatId: String, messageId: String, text: String, title: String,
         model: String, parameters: Map<String, String>, image: ImageInvocation?, remoteModel: RemoteModel?,
@@ -556,8 +590,23 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     fun deleteMessage(id: String) = session.deleteMessage(id)
     fun regenerate(id: String) {
         if (threadStore?.editorIsReplaced == true) return
-        clearError(state.value.current.id)
-        session.regenerate(id, ::validateImage, ::resolveRetryImage)
+        val chat = state.value.current
+        val target = chat.messages.find { it.id == id } ?: return
+        fun retry() {
+            clearError(chat.id)
+            session.regenerate(id, ::validateImage, ::resolveRetryImage)
+        }
+        val user = if (target.role == Role.User) target else chat.messages.find { it.id == target.replyTo }
+        val reply = if (target.role == Role.Assistant) target else chat.messages.find { it.replyTo == target.id }
+        val retriesImage = reply?.continuesAssistant != true && user?.retriesImage(chat.mode, reply) == true
+        if (threadStore == null || chat.mode != Mode.Chat || retriesImage) {
+            retry()
+            return
+        }
+        viewModelScope.launch {
+            val issue = replyActionIssue(chat)
+            if (issue == null) retry() else reportError(chat.id, issue)
+        }
     }
 
     private fun resolveRetryImage(prompt: String, parentImageLimit: Int?) =

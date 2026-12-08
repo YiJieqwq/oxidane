@@ -90,6 +90,14 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
     internal fun editorInstance(id: String): String? =
         if (!editorIsReplaced) (bindings ?: publication.instances)[id] else null
 
+    fun contextMatches(db: SQLiteDatabase, id: String, instance: String?, start: String?): Boolean =
+        !editorIsReplaced && instance != null && db.threadInstance(id) == instance && shared.threadMetadata(db, id).contextStart == start
+
+    fun contextIsCurrent(id: String, start: String?, instance: String? = editorInstance(id)): Boolean = synchronized(publication) {
+        recover()
+        shared.admin().use { db -> contextMatches(db, id, instance, start) }
+    }
+
     /** A scheduled send can already be visible to another editor before its first REQUEST. */
     internal fun registerActiveReply(thread: String, source: String): java.io.Closeable {
         val active = publication.activeReplies
@@ -188,7 +196,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                 val id = prepared.before.id
                 // The proposed and live context must agree after merging any of this
                 // window's own pending edits, in the same transaction as the new turn.
-                if (shared.threadMetadata(db, id).contextStart != prepared.before.contextStart) throw ChangedChatContext()
+                if (!contextMatches(db, id, nextBindings[id], prepared.before.contextStart)) throw ChangedChatContext()
                 receipt = AcceptedChatSend(id, checkNotNull(nextBindings[id]), editorEpoch)
             }
             // Conflation can attach several replies to one uncommitted base. A checkpoint

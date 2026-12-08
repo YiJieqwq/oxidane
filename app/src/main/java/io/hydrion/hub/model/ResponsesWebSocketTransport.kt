@@ -125,7 +125,9 @@ internal class ResponsesWebSocketTransport(
             currentCoroutineContext().ensureActive()
             withContext(Dispatchers.IO) {
                 // Queue acceptance alone is not evidence of network delivery.
-                currentCoroutineContext()[ChatDispatch]?.beforeWrite()
+                val dispatch = currentCoroutineContext()[ChatDispatch]
+                val requestId = dispatch?.beforeWrite()
+                dispatch?.verifyTransportContext(requestId)
                 val accepted = wire?.enqueue { socket.send(payload) } ?: socket.send(payload)
                 if (!accepted) throw IOException("未能发送 WebSocket 对话请求。")
             }

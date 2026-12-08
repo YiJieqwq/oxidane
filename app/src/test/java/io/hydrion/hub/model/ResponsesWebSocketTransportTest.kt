@@ -39,7 +39,7 @@ class ResponsesWebSocketTransportTest {
     private fun prepared(url: String = endpoint, fields: Map<String, String> = headers, body: JSONObject = history("one")) =
         LocalModelRequest(model = "Fixture", headers = fields, body = body, parameters = emptyMap(), url = url)
 
-    private class Socket(
+    internal class Socket(
         private val handshake: Request,
         private val listener: WebSocketListener,
         private val script: Socket.() -> Unit

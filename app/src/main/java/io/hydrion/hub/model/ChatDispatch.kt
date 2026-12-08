@@ -54,22 +54,16 @@ internal class ChatDispatch(private val store: ThreadChatStore, private val thre
 
     data class RequestContext(val start: String?)
 
-    // A fresh turn may spend time preparing attachments or waiting for a handshake.
+    // A chat request may spend time preparing attachments or waiting for a handshake.
     // Recheck before opening a transport and when arming each actual request.
     suspend fun verifyTransportContext(armedRequest: String? = null) {
         if (scope == null) return
-        withContext(Dispatchers.IO) {
-            store.database(thread).use { db -> checkContext(db, armedRequest) }
-        }
+        if (!withContext(Dispatchers.IO) { store.contextIsCurrent(thread, scope.start, instance) })
+            throw changedContext(armedRequest)
     }
 
-    private fun checkContext(db: SQLiteDatabase, armedRequest: String? = null) {
-        if (scope == null) return
-        if (db.threadInstance(thread) != instance || readConversation(db.readJson("thread")).contextStart != scope.start)
-            throw ChangedChatContext(synchronized(this) {
-                requests.isEmpty() || (armedRequest != null && requests.singleOrNull() == armedRequest)
-            })
-    }
+    @Synchronized private fun changedContext(armedRequest: String? = null) =
+        ChangedChatContext(requests.isEmpty() || (armedRequest != null && requests.singleOrNull() == armedRequest))
 
     fun observeTerminal(outcome: Outcome): ChatTerminal? = seal(outcome, forHistory = true)
 
@@ -106,7 +100,7 @@ internal class ChatDispatch(private val store: ThreadChatStore, private val thre
         val key = newId()
         withContext(Dispatchers.IO) {
             store.thread(thread) { db ->
-                checkContext(db)
+                if (scope != null && !store.contextMatches(db, thread, expected, scope.start)) throw changedContext()
                 check(db.threadInstance(thread) == expected) { "Conversation instance changed" }
                 check(!db.hasGenerationEnd("source:" + reply.sourceId)) { "Generation already ended" }
                 synchronized(this@ChatDispatch) {

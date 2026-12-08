@@ -51,7 +51,9 @@ internal class ConversationSession(
         val capture = if (request.freshSend && profile != null && profile.systemPrompt.isBlank())
             textTimeline?.turn(chat, reply, request.history) else null
         val flush: suspend () -> Boolean = { commitAnswers(chat.id) }
-        val context = if (request.freshSend && chat.mode == Mode.Chat && reply.imageInvocation == null)
+        // A fork starts a separate thread. Retries and edited continuations reuse this thread's history.
+        val existingHistory = request.freshSend || request.retry || reply.continuesAssistant
+        val context = if (existingHistory && chat.mode == Mode.Chat && reply.imageInvocation == null)
             ChatDispatch.RequestContext(chat.contextStart) else null
         val dispatch = threadStore?.let { ChatDispatch(it, chat.id, reply, context, flush) }
         return object : SessionExchange {

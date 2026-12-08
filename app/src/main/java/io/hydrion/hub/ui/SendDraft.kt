@@ -62,7 +62,7 @@ internal suspend fun continueEditedReply(vm: HubViewModel, before: HubState, cat
     return sendPreparedDraft(vm.providers, Mode.Chat, input, catalog, { false }, vm::validateImage,
         stillCurrent = { vm.state.value.current == before.current && !vm.state.value.isGenerating && vm.providers.catalog.value == catalog },
     ) { model, parameters, _, route ->
-        vm.continueEditedReply(before.current.id, source, text, model, parameters, route)
+        vm.continueEditedReply(before.current, source, text, model, parameters, route)
     }.let { vm.localizedSendIssue(catalog, it) }
 }
 
@@ -88,7 +88,7 @@ internal suspend fun sendDraft(
         stillCurrent = { state.value.canSendDraft(before, providers.catalog.value, catalog) },
     ) { model, parameters, image, remoteModel ->
         send(model, parameters, image, remoteModel)
-        true
+        null
     }.takeUnless { it == STALE_SUBMISSION }
 }
 
@@ -113,8 +113,9 @@ internal suspend fun sendEditedBranch(
             val live = state.value
             live.current == chat && live.canSendDraft(before, providers.catalog.value, catalog)
         },
-        send = send,
-    )
+    ) { model, parameters, image, route ->
+        if (send(model, parameters, image, route)) null else STALE_SUBMISSION
+    }
 }
 
 private suspend fun sendPreparedDraft(
@@ -122,11 +123,11 @@ private suspend fun sendPreparedDraft(
     localSearchEnabled: () -> Boolean,
     validateImage: (ImageInvocation, String, List<Attachment>) -> Unit,
     stillCurrent: () -> Boolean,
-    send: (String, Map<String, String>, ImageInvocation?, RemoteModel?) -> Boolean,
+    send: suspend (String, Map<String, String>, ImageInvocation?, RemoteModel?) -> String?,
 ): String? {
     suspend fun submit(model: String, parameters: Map<String, String>, image: ImageInvocation?, remote: RemoteModel?): String? {
         currentCoroutineContext().ensureActive()
-        return if (stillCurrent() && send(model, parameters, image, remote)) null else STALE_SUBMISSION
+        return if (stillCurrent()) send(model, parameters, image, remote) else STALE_SUBMISSION
     }
 
     if (!stillCurrent()) return STALE_SUBMISSION
