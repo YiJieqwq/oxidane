@@ -65,7 +65,8 @@ abstract class ChatSession(
     }
     private val drafts = mutableMapOf<String, Draft>()
     // Present only while a dictated send is active and its cleared draft is still untouched.
-    private val dictatedDrafts = mutableMapOf<String, Draft>()
+    private data class SubmittedDraft(val input: Draft, val restoreOnError: Boolean)
+    private val submittedDrafts = mutableMapOf<String, SubmittedDraft>()
     private class GenerationAttempt(val run: ReplyGeneration, val job: Job, val startingMessages: List<Message>,
         val exchange: SessionExchange) {
         var checkpointTimer: Job? = null
@@ -452,7 +453,7 @@ abstract class ChatSession(
     private fun discardThreadWork(id: String) {
         forgetReading(id)
         attempts.remove(id)?.discard()
-        dictatedDrafts.remove(id)
+        submittedDrafts.remove(id)
     }
 
     private fun rememberDraft(id: String, draft: Draft) {
@@ -461,7 +462,7 @@ abstract class ChatSession(
 
     private fun changeDraft(draft: Draft) {
         if (draft == screen.draft) return
-        dictatedDrafts.remove(screen.current.id)
+        submittedDrafts.remove(screen.current.id)
         rememberDraft(screen.current.id, draft)
         mutable.value = screen.copy(draft = draft)
         if (durableThreads || hasSeveral || screen.modeLocked || screen.current.id == restoredUnsentId) save()
@@ -581,8 +582,8 @@ abstract class ChatSession(
         if (parked[chat.assistantId]?.id == chat.id) parked.remove(chat.assistantId)
         if (restoredUnsentId == chat.id) restoredUnsentId = null
         if (start && !closed && canDispatch) {
-            if (prepared.restoreDraftOnError && draftAt(chat.id) === prepared.draft) dictatedDrafts[chat.id] = prepared.draft
-            else dictatedDrafts.remove(chat.id)
+            if (draftAt(chat.id) === prepared.draft) submittedDrafts[chat.id] = SubmittedDraft(prepared.draft, prepared.restoreDraftOnError)
+            else submittedDrafts.remove(chat.id)
             generate(chat, prepared.reply, draftAfterSend = remaining)
         } else {
             val stopped = prepared.reply.endUnanswered(Generation.Stopped)
@@ -621,7 +622,7 @@ abstract class ChatSession(
                 val terminal = if (reason.reported) {
                     run.receive(partial.endUnanswered(Generation.Error).copy(error = reason.detail))
                 } else run.interrupt(reason.detail, partial)
-                terminal?.let { publishReply(run, it) }
+                terminal?.let { publishReply(run, it, restoreUnsentInput = reason.restoreUnsentInput) }
             } finally {
                 val cancellation = when {
                     !cancelled -> null
@@ -642,7 +643,8 @@ abstract class ChatSession(
         job.start()
     }
 
-    private fun publishReply(run: ReplyGeneration, snapshot: Message, fromStream: Boolean = false, ownerClosed: Boolean = false) {
+    private fun publishReply(run: ReplyGeneration, snapshot: Message, fromStream: Boolean = false, ownerClosed: Boolean = false,
+        restoreUnsentInput: Boolean = false) {
         val conversationId = run.threadId
         val item = conversation(conversationId) ?: return
         val index = item.messages.indexOfFirst { it.id == snapshot.id && it.sourceId == snapshot.sourceId }
@@ -661,14 +663,16 @@ abstract class ChatSession(
             // Release this attempt before observers can start another one for the same reply.
             attempts.remove(conversationId)
             attempt?.checkpointTimer?.cancel()
-            val restoredDraft = dictatedDrafts.remove(conversationId)?.takeIf { reply.status == Generation.Error }
+            val restoredDraft = submittedDrafts.remove(conversationId)?.takeIf {
+                restoreUnsentInput || (it.restoreOnError && reply.status == Generation.Error)
+            }?.input
             val savedByOwner = if (ownerClosed) attempt?.exchange?.ownerClosed(reply) == true else {
                 attempt?.exchange?.terminal(reply, terminal)
                 false
             }
             touch(updated, restoredDraft)
             if (!savedByOwner) save()
-            if (reply.status == Generation.Error && conversation(conversationId)?.messages?.getOrNull(index) === reply)
+            if ((restoreUnsentInput || reply.status == Generation.Error) && conversation(conversationId)?.messages?.getOrNull(index) === reply)
                 onGenerationError(conversationId, reply.error ?: "消息生成失败。")
         }
     }
@@ -852,7 +856,7 @@ abstract class ChatSession(
         if (removed.isEmpty() || (item.mode == Mode.Chat && removed.any { it.id == item.contextStart })) return
         if (removed.any { it.status.isActive }) {
             attempts.remove(item.id)?.discard()
-            dictatedDrafts.remove(item.id)
+            submittedDrafts.remove(item.id)
         }
         touch(item.copy(messages = item.messages.filterNot { it.id == id || it.replyTo == id }, versions = item.versions - removed.map { it.id }.toSet()).removeDeletedReferences(item))
         save()

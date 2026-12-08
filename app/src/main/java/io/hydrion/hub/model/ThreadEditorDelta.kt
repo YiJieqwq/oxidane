@@ -24,7 +24,7 @@ internal enum class DraftField { Entry, Text, Attachments, Search, ImageTool }
  * aborts the transaction. Only an independent draft may be skipped, returning its unresolved fields. */
 internal fun SQLiteDatabase.applyEditorDelta(delta: JSONObject, before: Conversation, after: Conversation,
     beforeDraft: Draft?, afterDraft: Draft?, allowDraftConflict: Boolean, previousConflicts: Set<DraftField>,
-    preparedDraft: Draft? = null, peerIsGenerating: (String) -> Boolean): Set<DraftField> {
+    preparedDraft: Draft? = null, promptChanged: () -> Unit, peerIsGenerating: (String) -> Boolean): Set<DraftField> {
     val changes = delta.getJSONArray("changes")
     val removed = delta.getJSONArray("removed")
     var layoutChanged = removed.length() != 0
@@ -107,6 +107,7 @@ internal fun SQLiteDatabase.applyEditorDelta(delta: JSONObject, before: Conversa
     // must not leave the peer's new attachment behind while clearing the text it belonged to.
     if (preparedDraft != null) {
         val accepted = acceptedSendDraft(beforeDraft, preparedDraft, afterDraft, current, previousConflicts)
+        if (!samePrompt(current, accepted)) promptChanged()
         if (current != accepted) replaceDraft(after.id, accepted)
         return emptySet()
     }
@@ -144,11 +145,12 @@ internal fun SQLiteDatabase.applyEditorDelta(delta: JSONObject, before: Conversa
         // its contested fields must not acknowledge that field ahead of the full write.
         return previousConflicts + conflicts
     }
+    if (!samePrompt(current, merged)) promptChanged()
     if (current != merged) replaceDraft(after.id, merged)
     return emptySet()
 }
 
-private fun samePrompt(a: Draft?, b: Draft?) =
+internal fun samePrompt(a: Draft?, b: Draft?) =
     a?.text.orEmpty() == b?.text.orEmpty() && a?.attachments.orEmpty() == b?.attachments.orEmpty()
 
 private fun SQLiteDatabase.replaceDraft(id: String, draft: Draft?) {

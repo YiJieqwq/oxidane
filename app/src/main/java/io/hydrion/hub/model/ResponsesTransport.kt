@@ -34,6 +34,7 @@ internal class ResponsesTransport(
     ): Flow<Message> = callbackFlow {
         val timeline = if (protocol == "Responses") coroutineContext[PlainChatTurn] else null
         timeline?.connecting(prepared.questions != null, prepared.headers)
+        coroutineContext[ChatDispatch]?.verifyTransportContext()
         val connection = try {
             openConnection(URL(prepared.url))
         } catch (cancelled: CancellationException) {
@@ -59,6 +60,8 @@ internal class ResponsesTransport(
                 val requestId = dispatch?.beforeWrite()
                 wire?.start()
                 connection.outputStream.use {
+                    // Acquiring the stream may block on a connection or handshake after arming.
+                    dispatch?.verifyTransportContext(requestId)
                     ensureActive()
                     it.write(bytes)
                 }
@@ -85,6 +88,8 @@ internal class ResponsesTransport(
                 close()
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (changed: ChangedChatContext) {
+                close(changed)
             } catch (failure: Exception) {
                 wire?.end()
                 // A platform read can return EOF or an IOException when cancellation closes the socket.

@@ -24,6 +24,7 @@ internal class ConversationSession(
     private val textTimeline: PlainChatTimeline? = null,
     private val threadStore: ThreadChatStore? = null,
     private val recordTerminal: (ChatTerminal) -> Unit = {},
+    private val contextChangedMessage: () -> String = { "Reload the conversation to use its current context." },
 ) : ChatSession(scope, persist, now, newRoutes, showRoutes, allowSearch, onGenerationError, checkpoint,
     durableThreads = threadStore != null, stageFork = { threadStore?.stageFork(it) }) {
     val questions = AskUserInbox({ state.value.current.id }) { turn -> permitsQuestions(turn.chatId, turn.replyId) }
@@ -35,6 +36,7 @@ internal class ConversationSession(
     override fun clearReadings() = inputMeters.clear()
     override fun errorMessage(failure: Exception) = failure.localizedMessage
     override fun describeFailure(failure: Exception): SessionFailure {
+        if (failure is ChangedChatContext) return SessionFailure(contextChangedMessage(), restoreUnsentInput = failure.beforeFirstRequest)
         val detail = if (failure is AskUserFailure) describeAskFailure(failure) else super.describeFailure(failure).detail
         return SessionFailure(detail, reported = failure is ReportedResponseFailure)
     }
@@ -49,7 +51,9 @@ internal class ConversationSession(
         val capture = if (request.freshSend && profile != null && profile.systemPrompt.isBlank())
             textTimeline?.turn(chat, reply, request.history) else null
         val flush: suspend () -> Boolean = { commitAnswers(chat.id) }
-        val dispatch = threadStore?.let { ChatDispatch(it, chat.id, reply, flush) }
+        val context = if (request.freshSend && chat.mode == Mode.Chat && reply.imageInvocation == null)
+            ChatDispatch.RequestContext(chat.contextStart) else null
+        val dispatch = threadStore?.let { ChatDispatch(it, chat.id, reply, context, flush) }
         return object : SessionExchange {
             private var observation: ReplyObservation? = null
             private var activeReply: Closeable? = null

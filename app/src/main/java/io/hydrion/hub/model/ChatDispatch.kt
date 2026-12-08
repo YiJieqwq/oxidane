@@ -43,7 +43,7 @@ internal fun SQLiteDatabase.hasGenerationEnd(gen: String) =
 /** The transport holds references to app-owned revisions. No HTTP body or credential is copied.
  * A crash between arming and recording write success leaves explicit uncertainty. */
 internal class ChatDispatch(private val store: ThreadChatStore, private val thread: String,
-    private val reply: Message, private val flush: suspend () -> Boolean) : AbstractCoroutineContextElement(Key) {
+    private val reply: Message, private val scope: RequestContext? = null, private val flush: suspend () -> Boolean) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<ChatDispatch>
     var inputs: List<Message> = emptyList()
     private val requests = mutableListOf<String>()
@@ -51,6 +51,25 @@ internal class ChatDispatch(private val store: ThreadChatStore, private val thre
     private var closed = false
     private var terminal: ChatTerminal? = null
     private var historyOwnsTerminal: Boolean? = null
+
+    data class RequestContext(val start: String?)
+
+    // A fresh turn may spend time preparing attachments or waiting for a handshake.
+    // Recheck before opening a transport and when arming each actual request.
+    suspend fun verifyTransportContext(armedRequest: String? = null) {
+        if (scope == null) return
+        withContext(Dispatchers.IO) {
+            store.database(thread).use { db -> checkContext(db, armedRequest) }
+        }
+    }
+
+    private fun checkContext(db: SQLiteDatabase, armedRequest: String? = null) {
+        if (scope == null) return
+        if (db.threadInstance(thread) != instance || readConversation(db.readJson("thread")).contextStart != scope.start)
+            throw ChangedChatContext(synchronized(this) {
+                requests.isEmpty() || (armedRequest != null && requests.singleOrNull() == armedRequest)
+            })
+    }
 
     fun observeTerminal(outcome: Outcome): ChatTerminal? = seal(outcome, forHistory = true)
 
@@ -87,6 +106,7 @@ internal class ChatDispatch(private val store: ThreadChatStore, private val thre
         val key = newId()
         withContext(Dispatchers.IO) {
             store.thread(thread) { db ->
+                checkContext(db)
                 check(db.threadInstance(thread) == expected) { "Conversation instance changed" }
                 check(!db.hasGenerationEnd("source:" + reply.sourceId)) { "Generation already ended" }
                 synchronized(this@ChatDispatch) {

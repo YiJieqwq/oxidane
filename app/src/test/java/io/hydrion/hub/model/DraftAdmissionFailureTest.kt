@@ -200,7 +200,12 @@ class DraftAdmissionFailureTest : PlainChatFixture() {
             assertEquals(0, connections.get())
             val children = lifetime.children.filterNot { it in before }.toList()
             assertTrue("The click must have queued a send on this owner", children.isNotEmpty())
-            screen.runOnIdle { if (closeOwner) owner.viewModelStore.clear() else vm.stop() }
+            if (closeOwner) screen.runOnIdle { owner.viewModelStore.clear() }
+            else {
+                screen.onNodeWithContentDescription(app.getString(R.string.stop_pending_chat_send)).assertIsEnabled().performClick()
+                screen.onNodeWithContentDescription("发送消息").assertIsEnabled()
+                assertOriginalDraft(vm)
+            }
             children
         } finally { writer.unlock() }
         until("The cancelled send releases its pending work") {

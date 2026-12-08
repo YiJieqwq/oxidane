@@ -4,4 +4,6 @@
     <string name="workspace_replaced_copy_draft">Copy draft</string>
     <string name="workspace_replaced_attachments">Attached files</string>
     <string name="chat_draft_conflict">Another window saved a different draft for this conversation. Your edit is only in this window. Copy any text you want to keep before closing it.</string>
+    <string name="chat_context_changed">The context for this conversation changed in another window. Reopen the chat window to reload it before sending.</string>
+    <string name="stop_pending_chat_send">Stop pending send</string>
 </resources>

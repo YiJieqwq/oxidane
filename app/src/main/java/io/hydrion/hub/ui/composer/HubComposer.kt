@@ -57,6 +57,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ripple
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -503,7 +504,9 @@ internal fun HubComposer(
         if (targetState) tween(AttachmentFadeMillis, delayMillis = AttachmentRevealDelayMillis) else snap()
     }, label = "First attachment reveal") { if (it) 1f else 0f }
     val draftRows = rememberDraftRowMotion(if (chat) draft.text.isNotEmpty() else hasContent).fraction
-    val rowGate = if (chat) maxOf(trayPresence, draftRows) else draftRows
+    val pending by vm.awaitingSends.collectAsState(initial = emptySet())
+    val waitingForSave = chat && state.current.id in pending && !state.isGenerating
+    val rowGate = if (waitingForSave) 1f else if (chat) maxOf(trayPresence, draftRows) else draftRows
     val movingTrayEdge = attachmentTransition.currentState != attachmentTransition.targetState
     val chatToolbar = maxOf(expansion, rowGate)
     var lastToolbar by remember { mutableFloatStateOf(chatToolbar) }
@@ -541,7 +544,7 @@ internal fun HubComposer(
         (draft.text.isNotBlank() || draft.attachments.isNotEmpty())
     val active = state.isGenerating
     val onAction: () -> Unit = {
-        if (acceptsDraftInput() && vm.state.value.isGenerating == active) {
+        if (acceptsDraftInput() && vm.state.value.isGenerating == active && (active || !vm.awaitingSend(state.current.id))) {
             if (active) vm.stop() else if (canSend) {
                 collapse()
                 onSend(false)
@@ -783,7 +786,7 @@ internal fun HubComposer(
                             )
                         } else ToolsToolbarMorph(
                             progress = 0f, toolsOpen = false, trackModel = chatPicker != null,
-                            hasClearableTools = false, generating = active, canSend = canSend, chat = chat,
+                            hasClearableTools = false, generating = active, canSend = canSend && !waitingForSave, chat = chat,
                             hasControlPanelButton = chat && toolbarInteractive,
                             onAttach = {
                                 if (acceptsDraftInput()) {
@@ -927,7 +930,15 @@ internal fun HubComposer(
                                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                         }
-                                        if (chat) {
+                                        if (waitingForSave) {
+                                            // Keep the second tap on Send separate from cancelling the local save.
+                                            ComposerIconButton(stringResource(R.string.stop_pending_chat_send), onClick = {
+                                                if (acceptsDraftInput() && vm.awaitingSend(state.current.id)) vm.stop()
+                                            }, enabled = toolbarInteractive, modifier = Modifier.padding(end = ToolbarTouchOutset),
+                                                slotWidth = 48.dp) {
+                                                Box(Modifier.size(13.dp).background(colors.onSurface, RoundedCornerShape(2.dp)))
+                                            }
+                                        } else if (chat) {
                                             ComposerIconButton(
                                                 label = stringResource(R.string.chat_dictate),
                                                 onClick = {

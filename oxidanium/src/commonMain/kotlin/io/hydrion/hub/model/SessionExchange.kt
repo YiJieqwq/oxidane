@@ -18,7 +18,7 @@ data class SessionRequest(
         profile?.manualPanelTools?.contains(ManualPanelTool.AskUser) == true
 }
 
-data class SessionFailure(val detail: String, val reported: Boolean = false)
+data class SessionFailure(val detail: String, val reported: Boolean = false, val restoreUnsentInput: Boolean = false)
 
 /** Per-attempt host services. Only stream starts work, after the session has published Sending. */
 interface SessionExchange {

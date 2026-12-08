@@ -117,6 +117,7 @@ internal class ResponsesWebSocketTransport(
         emit(turn.message)
         currentCoroutineContext().ensureActive()
         val wire = currentCoroutineContext()[RequestInputMeter]?.wire
+        currentCoroutineContext()[ChatDispatch]?.verifyTransportContext()
         val socket = open(handshake, listener)
         var completed = false
         try {

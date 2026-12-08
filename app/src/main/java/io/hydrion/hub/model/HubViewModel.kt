@@ -23,6 +23,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -75,11 +77,14 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     private val writes = Channel<Pair<Long, HistoryWrite>>(Channel.CONFLATED)
     private val historyLock = Mutex()
     // Main-thread reservations cover the interval between the click and SQLite's decision.
-    private class SendReservation {
+    private class SendReservation(val promptOrder: Long) {
+        var committing = false
         var stopped = false
         var newChatAfterCommit = false
     }
-    private val pendingSends = mutableMapOf<String, SendReservation>()
+    private val pendingSends = MutableStateFlow<Map<String, SendReservation>>(emptyMap())
+    internal val awaitingSends = pendingSends.map { it.keys }.distinctUntilChanged()
+    internal fun awaitingSend(id: String) = id in pendingSends.value
     private var importingThread = false
     internal var needsThreadReopen = false
         private set
@@ -111,7 +116,8 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
         checkpoint = { chat, reply ->
             if (!loaded) changedDuringLoad = true
             else changes.checkpoint(chat, reply)?.let { writes.trySend(storageEpoch to it) }
-        }, commitAnswers = ::commitAnswerHistory, textTimeline = timeline, threadStore = threadStore, recordTerminal = changes::recordTerminal)
+        }, commitAnswers = ::commitAnswerHistory, textTimeline = timeline, threadStore = threadStore, recordTerminal = changes::recordTerminal,
+        contextChangedMessage = { app.getString(io.hydrion.hub.R.string.chat_context_changed) })
     internal val translations = ReplyTranslations(viewModelScope, session, chatGeneration)
     internal val questions get() = session.questions
     val state = session.state
@@ -265,7 +271,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
                     }
                     translations.retain(chat.id, emptyList())
                     clearError(chat.id)
-                    pendingSends[chat.id]?.stopped = true
+                    pendingSends.value[chat.id]?.stopped = true
                     session.adoptImportedThread(chat, draft)
                     // Supersede queued pre-import snapshots, leaving the epoch of unrelated
                     // sessions intact so a pending tool receipt can retry the merged snapshot.
@@ -389,7 +395,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
             val id = state.value.current.id
             // New Chat discards an unsent editor. Keep this one recoverable until
             // the decision for its first turn, just as we do for its send button.
-            pendingSends[id]?.let { it.newChatAfterCommit = true; return }
+            pendingSends.value[id]?.let { it.newChatAfterCommit = true; return }
             clearError(id)
         }
         session.newConversation()
@@ -397,7 +403,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     fun openConversation(id: String) {
         val previous = state.value.current.id
         session.openConversation(id)
-        if (state.value.current.id != previous) pendingSends[previous]?.newChatAfterCommit = false
+        if (state.value.current.id != previous) pendingSends.value[previous]?.newChatAfterCommit = false
         if (state.value.current.id == id && id in conflictingDrafts) showDraftConflict()
     }
     fun setMode(mode: Mode) = session.setMode(mode)
@@ -447,29 +453,34 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
             session.send(model, parameters, search, imageTool, image, remoteModel, restoreDraftOnError)
             return
         }
-        if (!loaded || store.editorIsReplaced || id in pendingSends) return
+        if (!loaded || store.editorIsReplaced || awaitingSend(id)) return
         if (id in conflictingDrafts) {
             showDraftConflict()
             return
         }
         val prepared = session.prepareSend(model, parameters, search, imageTool, image, remoteModel, restoreDraftOnError) ?: return
-        val reservation = SendReservation()
-        pendingSends[id] = reservation
+        val reservation = SendReservation(store.observedPromptOrder(id))
+        pendingSends.value += id to reservation
         val epoch = storageEpoch
         viewModelScope.launch {
             try {
                 historyLock.withLock {
-                    if (!reservation.stopped && epoch == storageEpoch && loaded)
+                    if (!reservation.stopped && epoch == storageEpoch && loaded) {
+                        reservation.committing = true
                         commitPreparedSend(store, prepared, reservation, epoch)
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: ChangedChatContext) {
+                val message = getApplication<Application>().getString(io.hydrion.hub.R.string.chat_context_changed)
+                if (state.value.current.id == id) mutableNotice.value = message else reportError(id, message)
             } catch (rejected: FreshSendRejected) {
                 reportSendFailure(id, rejected.draftConflict)
             } catch (_: Exception) {
                 reportSendFailure(id)
             } finally {
-                pendingSends.remove(id)
+                if (pendingSends.value[id] === reservation) pendingSends.value -= id
             }
         }
     }
@@ -483,7 +494,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
         val proposal = changes.proposal(snapshot)
         store.registerActiveReply(id, prepared.reply.sourceId).use {
             withContext(NonCancellable) {
-                when (val result = withContext(Dispatchers.IO) { store.acceptFreshSend(proposal, prepared) }) {
+                when (val result = withContext(Dispatchers.IO) { store.acceptFreshSend(proposal, prepared, reservation.promptOrder) }) {
                     ChatWriteResult.Replaced -> replaced.value = true
                     ChatWriteResult.Superseded -> reportSendFailure(id)
                     is ChatWriteResult.Committed -> {
@@ -517,7 +528,11 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     }
 
     fun stop() {
-        pendingSends[state.value.current.id]?.stopped = true
+        val id = state.value.current.id
+        pendingSends.value[id]?.let {
+            it.stopped = true
+            if (!it.committing) pendingSends.value -= id
+        }
         session.stop()
     }
     fun editMessage(id: String, text: String) = session.editMessage(id, text)
@@ -561,7 +576,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     fun preparePrompt(id: String) = session.preparePrompt(id)
 
     override fun onCleared() {
-        pendingSends.values.forEach { it.stopped = true }
+        pendingSends.value.values.forEach { it.stopped = true }
         session.close()
         writes.close()
         super.onCleared()

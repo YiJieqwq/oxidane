@@ -4,4 +4,6 @@
     <string name="workspace_replaced_copy_draft">复制草稿</string>
     <string name="workspace_replaced_attachments">附件</string>
     <string name="chat_draft_conflict">另一窗口已保存本会话的不同草稿。你编辑的草稿仅保留在当前窗口，请在关闭前复制需要的文字。</string>
+    <string name="chat_context_changed">此会话的上下文已在另一窗口更改。请重新打开聊天窗口，载入最新上下文后再发送。</string>
+    <string name="stop_pending_chat_send">停止待发送消息</string>
 </resources>
