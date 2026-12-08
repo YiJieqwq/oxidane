@@ -1,9 +1,9 @@
 # Oxidane thread reader
 
-From a checkout with JDK 17, launch the Compose Desktop window:
+From a checkout with JDK 17, enable the optional viewer for this invocation and launch its window:
 
 ~~~powershell
-.\gradlew.bat --configure-on-demand :tools:history-desktop:run
+.\gradlew.bat -PenableDesktopViewer=true --configure-on-demand :tools:history-desktop:run
 ~~~
 
 On Linux, use `./gradlew` in the same command. Choose **Open…** and select an Android format 1 thread ZIP. The default page contains up to 16 turns. The size menu also offers one turn per page. **Next** and **Previous** use the last and first cursor on the displayed page. Each turn shows the selected Assistant reply as plain text, with its stored zero-based version number.
