@@ -114,7 +114,7 @@ internal class SharedThreadDatabase(val file: File) {
             db.execSQL("DROP VIEW temp.thread_scope")
         }
         db.execSQL("CREATE TEMP VIEW thread_meta AS SELECT thread_id AS thread,initial_settings FROM hub.thread_registry WHERE $session")
-        db.execSQL("CREATE TEMP VIEW thread_scope AS SELECT has_fork FROM hub.thread_registry WHERE $session")
+        db.execSQL("CREATE TEMP VIEW thread_scope AS SELECT thread_id,instance,has_fork FROM hub.thread_registry WHERE $session")
         if (!readOnly) db.execSQL("""CREATE TEMP TRIGGER enable_fork INSTEAD OF UPDATE OF has_fork ON thread_scope
             BEGIN UPDATE thread_registry SET has_fork=1 WHERE $session; END""")
         tables.forEach { it.mount(db, thread, readOnly) }

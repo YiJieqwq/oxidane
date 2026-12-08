@@ -7,6 +7,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 internal suspend fun ThreadChatStore.openAndroidTimelineView(thread: String, at: Long?): RecordedTimelineView? = withContext(Dispatchers.IO) {
+    preparePublishedCardStore()
     val (snapshot, selection) = cardSnapshot(thread, at, null) ?: return@withContext null
     snapshot.use { AndroidTimelineView(this@openAndroidTimelineView, thread, it.at, selection) }
 }
@@ -71,12 +72,15 @@ private class AndroidTimelineView(val store: ThreadChatStore, override val threa
     private fun SQLiteDatabase.displayGeneration(turn: String): DisplayGeneration {
         val ids = linkedSetOf<String>()
         var hasCopies = false
-        if (hasForkIndex()) query("""SELECT r.source,r.slot FROM chat_revision r
-            JOIN chat_fork_source c USING(source) WHERE r.turn_id=? ORDER BY r.position,r.version""", turn).use { rows ->
+        if (hasForkIndex()) query("""SELECT r.source,k.role FROM chat_revision r
+            JOIN chat_fork_source c USING(source) CROSS JOIN thread_scope t
+            LEFT JOIN hub.fork_role k ON k.thread_id=t.thread_id AND k.instance=t.instance AND k.source=r.source
+            WHERE r.turn_id=? ORDER BY r.position,r.version""", turn).use { rows ->
             while (rows.moveToNext()) {
                 hasCopies = true
                 val source = rows.getString(0)
-                if (copiedReply(source, rows.getString(1))) ids.add("source:$source")
+                check(!rows.isNull(1)) { "Missing indexed copy role" }
+                if (rows.getString(1) == Role.Assistant.name) ids.add("source:$source")
             }
         }
         val selected = selection.byTurn[turn].orEmpty().mapTo(mutableSetOf()) { it.sourceId }
@@ -95,22 +99,6 @@ private class AndroidTimelineView(val store: ThreadChatStore, override val threa
                 ORDER BY seq DESC LIMIT 1""", it, watermark).use { rows -> if (rows.moveToFirst()) rows.head() else null }
         }
         return DisplayGeneration(ids.toList(), id, terminal)
-    }
-
-    // An unpublished copy may have no event. The persisted message starts with its ID and
-    // role; select only this header, even when its text spans many saved_part chunks.
-    private fun SQLiteDatabase.copiedReply(source: String, slot: String): Boolean {
-        fun prefix(role: Role) = messageHeader(slot, role).toString().dropLast(1)
-        val assistant = prefix(Role.Assistant)
-        val user = prefix(Role.User)
-        return query("""SELECT CASE
-            WHEN substr(bytes,1,?)=CAST(? AS BLOB) THEN 1
-            WHEN substr(bytes,1,?)=CAST(? AS BLOB) THEN 0 END
-            FROM saved_part WHERE owner=? AND part=0""",
-            assistant.toByteArray().size, assistant, user.toByteArray().size, user, "body:$source").use { row ->
-            check(row.moveToFirst() && !row.isNull(0)) { "Missing role header for a copied revision" }
-            row.getInt(0) == 1
-        }
     }
 }
 

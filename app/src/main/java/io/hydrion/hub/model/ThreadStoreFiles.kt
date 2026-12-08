@@ -97,6 +97,7 @@ internal class ThreadStoreFiles(val folder: File) {
     private val owners get() = File(folder, "files")
     fun install() {
         shared.initialize()
+        shared.ensureForkRoles()
         check(owners.mkdir())
         shared.admin().use { db -> db.transaction {
             db.execSQL("CREATE TABLE hub.replacement_decision(id TEXT PRIMARY KEY NOT NULL)")
@@ -229,7 +230,10 @@ private fun JSONObject.legacyWrites(previous: JSONObject?, target: Set<String>):
 /** Publish only after reopening the staged database and checking its complete thread catalog. */
 internal fun openSharedGeneration(root: File, empty: JSONObject): ThreadStoreFiles {
     val active = File(root, sharedStoreFolder)
-    if (active.exists()) return ThreadStoreFiles(active).also { it.shared.admin().use { db -> db.workspaceIndex() } }
+    if (active.exists()) return ThreadStoreFiles(active).also { files ->
+        files.shared.admin().use { db -> db.workspaceIndex() }
+        files.shared.ensureForkRoles()
+    }
     check(root.isDirectory || root.mkdirs())
     val stage = Files.createTempDirectory(root.toPath(), ".single-").toFile()
     try {
@@ -270,7 +274,7 @@ internal fun openSharedGeneration(root: File, empty: JSONObject): ThreadStoreFil
                         } else check(applied) { "Missing prepared thread transaction" }
                     }
                 }
-                db.readChat(id)
+                db.indexScopedForkRoles(db.readChat(id).first)
                 db.verifyLocalFileReferences(files)
             }
             db.setWorkspaceIndex(index)

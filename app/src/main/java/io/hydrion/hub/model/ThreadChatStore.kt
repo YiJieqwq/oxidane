@@ -492,6 +492,12 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         return files.shared.takeIf { files.folder.exists() }
     }
 
+    // On cold direct open, prepare the published generation on a separate writer before
+    // handing out a read view. Never initialize an absent store or drain pending terminals.
+    internal fun preparePublishedCardStore() = synchronized(publication) {
+        if (publication.storage == null) publishedDatabase()?.takeIf { it.file.isFile }?.ensureForkRoles()
+    }
+
     private fun SQLiteDatabase.historyIds() = workspaceIndex().getJSONArray("threads").rows()
         .filter { it.getString("collection") == "history" }.map { it.getString("id") }
 
@@ -644,6 +650,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                 }
                 val state = db.readChat(id)
                 validate(state.first)
+                db.indexScopedForkRoles(state.first)
                 val index = db.workspaceIndex()
                 index.getJSONArray("threads").put(JSONObject().put("id",id).put("collection","history"))
                 db.setWorkspaceIndex(index)
@@ -754,6 +761,8 @@ internal fun SQLiteDatabase.applyDelta(data: JSONObject) = transaction {
 internal fun SQLiteDatabase.applyRevisionChanges(data: JSONObject, changes: JSONArray) {
     for (id in data.getJSONArray("removed").strings()) {
         retireSource(id, data.getLong("observed"))
+        if (hasSharedForkIndex() == true) execSQL("""DELETE FROM hub.fork_role WHERE source=?
+            AND (thread_id,instance) IN (SELECT thread_id,instance FROM thread_scope)""", arrayOf(id))
         execSQL("DELETE FROM chat_revision WHERE source=?", arrayOf(id))
         replaceRecord("body:" + id, null)
     }
@@ -774,6 +783,7 @@ internal fun SQLiteDatabase.applyRevisionChanges(data: JSONObject, changes: JSON
             for (source in turn.getJSONArray("sources").strings()) execSQL(
                 "INSERT OR IGNORE INTO chat_fork_source SELECT source FROM chat_revision WHERE source=?", arrayOf(source))
         }
+        if (hasSharedForkIndex() == true) indexScopedForkRoles()
     }
 }
 
