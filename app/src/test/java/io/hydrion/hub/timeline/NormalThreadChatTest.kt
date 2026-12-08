@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import io.hydrion.hub.R
 import io.hydrion.hub.model.*
+import io.oxidane.reader.HistoryClient
 import io.hydrion.hub.provider.ChatProtocol
 import io.hydrion.hub.provider.Provider
 import io.hydrion.hub.provider.ProviderModel
@@ -402,19 +403,64 @@ class NormalThreadChatTest : PlainChatFixture() {
             }
         }
         val first = vm.state.value.current.messages[0]
+        val firstReply = vm.state.value.current.messages[1]
         val second = vm.state.value.current.messages[2]
         assertNotEquals(first.sourceId, second.sourceId)
+        screen.runOnIdle { check(vm.forkMessage(vm.state.value.current.messages.last().id)) }
+        val branch = vm.state.value.current
+        screen.waitUntil(15_000) { store.load().history.any { it.id == branch.id } }
+        screen.runOnIdle { vm.openConversation(thread) }
         val window = TurnWindow.Before(Long.MAX_VALUE)
         val before = runBlocking { store.timelinePage(thread, null, window, app.resources, ZoneOffset.UTC) }
-        screen.runOnIdle { vm.deleteChatMessage(first.id) }
-        screen.waitUntil(15_000) {
-            shadowOf(Looper.getMainLooper()).idle()
-            store.load().history.singleOrNull()?.messages?.size == 2
+        val client = HistoryClient(ThreadChatStore(store.root))
+        runBlocking {
+            client.open(thread)!!.use { frozen ->
+                assertEquals(first.chatTurnId(), frozen.next(1).turns.single().turn.id)
+                screen.runOnIdle { vm.deleteChatMessage(first.id) }
+                screen.waitUntil(15_000) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    store.load().history.single { it.id == thread }.messages.size == 2
+                }
+                val after = store.timelinePage(thread, before, window, app.resources, ZoneOffset.UTC)
+                assertEquals(before.cards.map { it.turn }, after.cards.map { it.turn })
+                assertEquals("Deleted", after.cards[0].labels.heading)
+                assertEquals(text, after.cards[1].labels.heading)
+
+                frozen.rewind()
+                val retired = frozen.next(1).turns.single()
+                assertEquals(setOf(first.sourceId, firstReply.sourceId), retired.deletedSources.map { it.sourceId }.toSet())
+                val marker = retired.deletedSources.single { it.sourceId == first.sourceId }
+                assertEquals("source:" + first.sourceId, marker.creation.id)
+                assertEquals(first.sourceCreatedAt, marker.creation.observedAtMs)
+                assertNull(marker.deletion)
+                assertTrue(after.cards.first().labels.lines.any { it.id == marker.creation.id })
+                val live = frozen.next(1).turns.single()
+                assertEquals(second.chatTurnId(), live.turn.id)
+                assertTrue(live.deletedSources.isEmpty())
+                assertTrue(live.selected.any { it.sourceId == second.sourceId })
+                val saved = client.selectedMessages(thread)!!
+                assertTrue(second.sourceId to text in saved)
+                assertFalse(saved.any { it.first == first.sourceId })
+
+                // Both same-text turns were copied. Even the counterpart of the deleted turn
+                // remains readable under its own IDs, in its original ordinal position.
+                val copies = store.timelinePage(branch.id, null, window, app.resources, ZoneOffset.UTC)
+                client.open(branch.id)!!.use { local ->
+                    for ((index, pair) in branch.messages.chunked(2).withIndex()) {
+                        val page = local.next(1)
+                        val turn = page.turns.single()
+                        assertEquals((index + 1).toLong(), page.nextAfter)
+                        assertEquals(copies.cards[index].turn.id, turn.turn.id)
+                        assertEquals(text, copies.cards[index].labels.heading)
+                        assertEquals(pair.map { it.sourceId }, turn.copiedSourceIds)
+                        assertTrue(turn.copiedSourceIds.none { it == first.sourceId || it == second.sourceId })
+                        assertTrue(turn.deletedSources.isEmpty())
+                    }
+                    assertNull(local.next(1).nextAfter)
+                }
+                assertEquals(branch.messages.map { it.sourceId to it.text }, client.selectedMessages(branch.id))
+            }
         }
-        val after = runBlocking { store.timelinePage(thread, before, window, app.resources, ZoneOffset.UTC) }
-        assertEquals(listOf(before.cards[0].turn, before.cards[1].turn),after.cards.map { it.turn })
-        assertEquals("Deleted", after.cards[0].labels.heading)
-        assertEquals(text, after.cards[1].labels.heading)
         store.database(thread).use { db ->
             val facts = db.query("SELECT eid,observed,data FROM evt WHERE eid IN (?,?) ORDER BY seq",
                 "source:" + first.sourceId,"delete:" + first.sourceId).use { rows ->
@@ -470,6 +516,7 @@ class NormalThreadChatTest : PlainChatFixture() {
             vm = attach(app, null, transport)
         }
 
+        var oldSource: HistoryClient.Timeline? = null
         try {
             val route = ProviderModel("fixture-model", "Fixture text")
             screen.runOnIdle {
@@ -481,7 +528,16 @@ class NormalThreadChatTest : PlainChatFixture() {
             await { vm.state.value.current.messages.lastOrNull()?.text == "recorded response" && !vm.state.value.isGenerating }
             val (source, reply) = vm.state.value.current.messages
             val store = requireNotNull(vm.threadStore)
-            val frozen = runBlocking { store.page(original, null, Long.MAX_VALUE, app.resources, ZoneOffset.UTC) }
+            val window = TurnWindow.Before(Long.MAX_VALUE)
+            val frozen = runBlocking { store.timelinePage(original, null, window, app.resources, ZoneOffset.UTC) }
+            val sourceClient = HistoryClient(ThreadChatStore(store.root))
+            val old = runBlocking { requireNotNull(sourceClient.open(original)) }
+            oldSource = old
+            val published = runBlocking { old.next(1).turns.single() }
+            assertEquals(frozen.cards.single().turn, published.turn.event)
+            assertTrue(published.deletedSources.isEmpty())
+            assertTrue(published.copiedSourceIds.isEmpty())
+            assertEquals(listOf(source.sourceId, reply.sourceId), published.selected.map { it.sourceId })
             assertEquals(text, frozen.cards.single().labels.heading)
             bubble(reply.id, R.string.turn_more_reply)
             activate(R.string.turn_fork)
@@ -504,9 +560,30 @@ class NormalThreadChatTest : PlainChatFixture() {
                 screen.onNodeWithTag("preview-toggle:turn:" + copy.id, true).performClick()
                 screen.onNode(card and hasText("recorded response"), true).assertIsDisplayed()
                 val branchStore = requireNotNull(vm.threadStore)
-                val projected = runBlocking { branchStore.page(fork.id, null, Long.MAX_VALUE, app.resources, ZoneOffset.UTC) }
+                val projected = runBlocking { branchStore.timelinePage(fork.id, null, window, app.resources, ZoneOffset.UTC) }
                 assertEquals(stage, 0L, projected.at)
                 val only = projected.cards.single()
+                val client = HistoryClient(ThreadChatStore(branchStore.root))
+                runBlocking {
+                    client.open(fork.id)!!.use { snapshot ->
+                        val page = snapshot.next(1)
+                        val local = page.turns.single()
+                        assertEquals(stage, only.turn.id, local.turn.id)
+                        assertEquals(stage, projected.nextAfter, page.nextAfter)
+                        assertNull(stage, snapshot.next(1).nextAfter)
+                        assertNull(stage, local.turn.event)
+                        assertNull(stage, local.selectedGeneration)
+                        assertTrue(stage, local.requests.isEmpty() && local.deletedSources.isEmpty())
+                        val ids = listOf(copy.sourceId, copiedReply.sourceId)
+                        assertEquals(stage, ids, local.copiedSourceIds)
+                        assertEquals(stage, ids, local.selected.map { it.sourceId })
+                        assertEquals(stage, "source:" + local.selected.last().sourceId, only.recordedGeneration)
+                        val saved = requireNotNull(client.chat(fork.id))
+                        assertEquals(stage, fork.id, saved.id)
+                        assertEquals(stage, listOf(copy, copiedReply), saved.messages)
+                        assertEquals(stage, saved.messages.first().sourceId, saved.messages.last().promptSourceId)
+                    }
+                }
                 assertNull(stage, only.start)
                 assertNull(stage, only.end)
                 assertNull(stage, only.outcome)
@@ -532,7 +609,34 @@ class NormalThreadChatTest : PlainChatFixture() {
                 vm.state.value.current.versions[source.id] == null }
             reopen()
             val disk = requireNotNull(vm.threadStore)
-            val after = runBlocking { disk.page(original, frozen.at, Long.MAX_VALUE, app.resources, ZoneOffset.UTC) }
+            val after = runBlocking { disk.timelinePage(original, frozen, window, app.resources, ZoneOffset.UTC) }
+            runBlocking {
+                old.rewind()
+                val retired = old.next(1).turns.single()
+                assertEquals(published.selected, retired.selected)
+                val marker = retired.deletedSources.single()
+                assertEquals(source.sourceId, marker.sourceId)
+                assertEquals("source:" + source.sourceId, marker.creation.id)
+                assertEquals(source.sourceCreatedAt, marker.creation.observedAtMs)
+                assertNull(marker.deletion)
+                assertTrue(after.cards.single().labels.lines.any { it.id == marker.creation.id })
+                assertFalse(after.cards.single().labels.lines.any { it.id == "delete:" + source.sourceId })
+                val freshAndroid = disk.timelinePage(original, null, window, app.resources, ZoneOffset.UTC)
+                sourceClient.open(original)!!.use { fresh ->
+                    val current = fresh.next(1).turns.single()
+                    val tombstone = current.deletedSources.single()
+                    assertEquals(marker.creation, tombstone.creation)
+                    val deleted = requireNotNull(tombstone.deletion)
+                    assertEquals(FactKind.VERSION_DELETED, deleted.kind)
+                    assertEquals(tombstone.creation.id, deleted.parent)
+                    assertEquals(source.sourceId, deleted.subject)
+                    assertTrue(deleted.seq > old.watermark && deleted.seq <= fresh.watermark)
+                    assertTrue(freshAndroid.cards.single().labels.lines.any { it.id == deleted.id })
+                }
+                val live = requireNotNull(sourceClient.chat(original))
+                assertEquals(replacement, live.messages.first().text)
+                assertFalse(live.allStoredMessages().any { it.sourceId == source.sourceId || it.text == text || it.prompt == text })
+            }
             assertFalse(after.toString().contains(text))
             assertTrue(after.cards.single().labels.lines.any { "source:" + source.sourceId + " (deleted)" in it.body })
             assertFalse(writeConversation(disk.load().history.single { it.id == original }).toString().contains(text))
@@ -566,8 +670,14 @@ class NormalThreadChatTest : PlainChatFixture() {
             reopen()
             assertForkDisplayed()
             inspectForkTimeline("reopened after source thread deletion")
+            runBlocking {
+                assertNull(sourceClient.chat(original))
+                old.rewind()
+                assertTrue(old.next(1).turns.isEmpty())
+            }
             assertEquals(1, requests.get())
         } finally {
+            oldSource?.close()
             screen.runOnIdle { owner.viewModelStore.clear() }
         }
     }
@@ -614,6 +724,22 @@ class NormalThreadChatTest : PlainChatFixture() {
             assertEquals(listOf(first.turn.id, second.turn.id), live.cards.take(2).map { it.turn.id })
             assertEquals("branch input", live.cards.last().labels.heading)
             assertEquals(Outcome.COMPLETED, live.cards.last().outcome)
+            val client = HistoryClient(ThreadChatStore(store.root))
+            runBlocking {
+                client.open(fork.id)!!.use { snapshot ->
+                    for ((index, card) in live.cards.withIndex()) {
+                        val page = snapshot.next(1)
+                        val row = page.turns.single()
+                        assertEquals(card.turn.id, row.turn.id)
+                        assertEquals(card.turn.takeIf { it.seq > 0 }, row.turn.event)
+                        assertEquals(card.turn.number, page.nextAfter)
+                        val copies = fork.messages.drop(2 * index).take(2).map { it.sourceId }
+                        assertEquals(copies, row.copiedSourceIds)
+                        assertEquals(if (index == 2) 1 else 0, row.requests.size)
+                    }
+                    assertNull(snapshot.next(1).nextAfter)
+                }
+            }
             for ((i, card) in live.cards.take(2).withIndex()) {
                 assertEquals(listOf("fixture reply " + (i + 1)), card.labels.lines.map { it.body })
                 assertNull(card.start)

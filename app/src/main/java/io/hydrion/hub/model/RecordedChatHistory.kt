@@ -21,14 +21,20 @@ private fun SQLiteDatabase.requestEvidence(event: Stored, writes: RequestWriteSn
 }
 
 internal fun SQLiteDatabase.projectRecordedTurn(
-    turn: EventHead, events: List<Stored>, writes: RequestWriteSnapshot, selected: List<SelectedChatRevision>,
+    turn: TimelineTurn, events: List<Stored>, writes: RequestWriteSnapshot, selected: List<SelectedChatRevision>,
+    copiedSourceIds: List<String>,
 ): RecordedChatTurn {
     val sources = selected.mapTo(mutableSetOf()) { it.sourceId }
     val generation = events.lastOrNull { it.head.kind == FactKind.GENERATION && it.subject in sources }
     val requests = events.filter { it.head.kind == FactKind.REQUEST }.map {
         TimelineRequest(it.head.id, it.head.generation, requestEvidence(it, writes))
     }
-    return RecordedChatTurn(turn, selected, generation?.head?.id, requests)
+    val deletions = events.filter { it.head.kind == FactKind.VERSION_DELETED }.associateBy { it.head.parent }
+    val deletedSources = events.filter { it.data.optBoolean("deleted") &&
+        (it.head.kind == FactKind.INPUT || it.head.kind == FactKind.GENERATION) }.map {
+        DeletedChatSource(requireNotNull(it.subject), it.head, deletions[it.head.id]?.head)
+    }
+    return RecordedChatTurn(turn, selected, generation?.head?.id, requests, copiedSourceIds, deletedSources)
 }
 
 // Selection in format 1 is mutable and has no event sequence. Capture only layout IDs for
@@ -58,15 +64,18 @@ internal class RecordedChatHistory(
     override val watermark get() = reader.at
     private val selected = reader.readConnection.selectedRevisionsByTurn()
 
+    private val fork = if (reader.readConnection.hasForkIndex()) ForkTurnIndex(reader.readConnection, watermark) else null
+
     override suspend fun page(window: TurnWindow, limit: Int): RecordedTurnPage = withContext(Dispatchers.IO) {
         val db = reader.readConnection
-        RecordedTurnPage(reader.turnPage(window, limit).map { turn ->
+        val turns = fork?.turnPage(window, limit) ?: reader.turnPage(window, limit).map { TimelineTurn(it.id, it.seq, it) }
+        RecordedTurnPage(turns.map { turn ->
             val facts = db.query("""SELECT * FROM evt WHERE turn=? AND seq<=?
-                AND kind IN ('GENERATION','REQUEST','REQUEST_WRITTEN','TOOL_RESULTS_WRITTEN') ORDER BY seq""", turn.id, watermark).use { rows ->
+                AND kind IN ('INPUT','GENERATION','REQUEST','REQUEST_WRITTEN','TOOL_RESULTS_WRITTEN','VERSION_DELETED') ORDER BY seq""", turn.id, watermark).use { rows ->
                 buildList { while (rows.moveToNext()) add(rows.stored()) }
             }
             val writes = RequestWriteSnapshot.at(watermark, facts, Stored::head) { it.data.writtenToolSlots(it.head.kind) }
-            db.projectRecordedTurn(turn, facts, writes, selected[turn.id].orEmpty())
+            db.projectRecordedTurn(turn, facts, writes, selected[turn.id].orEmpty(), fork?.copiedSourceIds(turn.id).orEmpty())
         })
     }
 

@@ -9,8 +9,10 @@ import io.hydrion.hub.timeline.TurnWindow
 class HistoryClient(private val history: ChatHistoryReader) {
     suspend fun threads(): List<String> = history.threadIds()
 
+    suspend fun chat(threadId: String) = history.readChat(threadId)
+
     suspend fun selectedMessages(threadId: String): List<Pair<String, String>>? =
-        history.readChat(threadId)?.messages?.map { it.sourceId to it.text }
+        chat(threadId)?.messages?.map { it.sourceId to it.text }
 
     suspend fun open(threadId: String): Timeline? = history.openRecordedThread(threadId)?.let(::Timeline)
 

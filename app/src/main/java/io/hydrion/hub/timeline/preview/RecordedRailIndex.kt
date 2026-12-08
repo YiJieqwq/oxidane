@@ -1,5 +1,6 @@
 package io.hydrion.hub.timeline.preview
 
+import io.hydrion.hub.model.FORK_VISIBLE
 import io.hydrion.hub.model.ThreadChatStore
 import io.hydrion.hub.model.hasForkIndex
 import io.hydrion.hub.timeline.Outcome
@@ -9,9 +10,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-
-internal const val FORK_VISIBLE = """(EXISTS(SELECT 1 FROM evt WHERE eid=f.turn AND seq<=?) OR EXISTS(
-    SELECT 1 FROM chat_revision r JOIN chat_fork_source c USING(source) WHERE r.turn_id=f.turn))"""
 
 internal data class RailPoint(val number: Long, val id: String, val time: Long?)
 
@@ -53,7 +51,7 @@ internal suspend fun ThreadTurnSnapshot.readRailPoints(numbers: List<Long>): Lis
         ensureActive()
         val rows = if (fork) db.query("""SELECT f.number,f.turn,e.observed FROM chat_fork_turn f
             LEFT JOIN evt e ON e.eid=f.turn AND e.seq<=? WHERE f.number>=? AND $FORK_VISIBLE
-            ORDER BY f.number LIMIT 1""", at, n, at)
+            ORDER BY f.number LIMIT 1""", at, n)
         else db.query(NUMBERED_RAIL_POINT, n, requireNotNull(lastId), at)
         rows.use {
             if (it.moveToFirst()) RailPoint(it.getLong(0), it.getString(1),

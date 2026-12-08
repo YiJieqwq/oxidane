@@ -45,7 +45,7 @@ private suspend fun ThreadChatStore.readChatPage(thread: String, at: Long?, prev
         if (reader.readConnection.hasForkIndex()) return@use reader.forkPage(limit, resources, zone, move, selection)
         val heads = reader.turnPage(move, limit)
         val cards = heads.map { turn ->
-            reader.readConnection.projectChatTurn(turn, reader.at, resources, zone, selection.byTurn[turn.id].orEmpty())
+            reader.readConnection.projectChatTurn(TimelineTurn(turn.id, turn.seq, turn), reader.at, resources, zone, selection.byTurn[turn.id].orEmpty())
         }
         fun number(id: String?) = id?.let {
             reader.readConnection.query("SELECT ordinal FROM evt WHERE eid=?", it).use { row ->
@@ -61,48 +61,18 @@ private suspend fun ThreadChatStore.readChatPage(thread: String, at: Long?, prev
 
 private suspend fun ThreadTurnSnapshot.forkPage(limit: Int, resources: Resources, zone: ZoneId, move: TurnWindow,
     selection: TimelinePageSelection): RecordedPage {
-    // Ordinals belong to the branch, including copies that have never been dispatched.
-    fun turns(bound: Long, count: Int, ascending: Boolean = false, inclusive: Boolean = false): List<Pair<Long, String>> {
-        val order = if (ascending) "ASC" else "DESC"
-        val comparison = if (ascending) ">" else if (inclusive) "<=" else "<"
-        return readConnection.query("""SELECT f.number,f.turn FROM chat_fork_turn f WHERE f.number $comparison ? AND
-            $FORK_VISIBLE
-            ORDER BY f.number $order LIMIT ?""", bound, at, count).use { rows ->
-            buildList { while (rows.moveToNext()) add(rows.getLong(0) to rows.getString(1)) }
+    val index = ForkTurnIndex(readConnection, at)
+    val window = index.turnPage(move, limit)
+    val cards = window.map { turn ->
+        val copies = index.copiedSourceIds(turn.id).mapNotNull { source ->
+            readConnection.readOptionalJson("body:$source")?.let(::readMessage)
         }
+        readConnection.projectChatTurn(turn, at, resources, zone, selection.byTurn[turn.id].orEmpty(), copies)
     }
-    val fork = object : TurnPageReader<Pair<Long, String>> {
-        override fun cursorOf(turn: Pair<Long, String>) = turn.first
-        override suspend fun older(beforeCursor: Long, limit: Int) = turns(beforeCursor, limit).asReversed()
-        override suspend fun newer(afterCursor: Long, limit: Int) = turns(afterCursor, limit, ascending = true)
-
-        override suspend fun windowAt(turnId: String, limit: Int): List<Pair<Long, String>> {
-            val number = readConnection.query("SELECT number FROM chat_fork_turn WHERE turn=?", turnId)
-                .use { if (it.moveToFirst()) it.getLong(0) else null } ?: return emptyList()
-            val preceding = turns(number, limit, inclusive = true).asReversed()
-            // A turn may have an ordinal but no visible fact or surviving branch-owned copy at this watermark.
-            return preceding.takeIf { it.lastOrNull()?.second == turnId }.orEmpty()
-        }
-    }
-    val window = fork.turnPage(move, limit)
-    val cards = window.map { (number, id) ->
-        val observed = readConnection.query("SELECT * FROM evt WHERE eid=? AND seq<=?", id, at)
-            .use { if (it.moveToFirst()) it.stored().head else null }
-        val copies = readConnection.query("""SELECT r.source FROM chat_revision r JOIN chat_fork_source c USING(source)
-            WHERE r.turn_id=? ORDER BY r.position,r.version""", id).use { rows ->
-            buildList {
-                while (rows.moveToNext()) readConnection.readOptionalJson("body:" + rows.getString(0))?.let { add(readMessage(it)) }
-            }
-        }
-        val header = observed ?: EventHead(seq = 0, id = id, kind = FactKind.TURN, turn = id, generation = null,
-            parent = null, number = number, observedAtMs = -1, origin = Origin.CLIENT, clockRun = null,
-            elapsedMs = null, subject = null, outcome = null, endedAtMs = null)
-        readConnection.projectChatTurn(header, at, resources, zone, selection.byTurn[id].orEmpty(), copies)
-    }
-    val first = turns(0, 1, ascending = true).firstOrNull()
-    val last = turns(Long.MAX_VALUE, 1, inclusive = true).firstOrNull()
-    return RecordedPage(at, first?.second, last?.second, cards, nextBefore = window.firstOrNull()?.first,
-        nextAfter = window.lastOrNull()?.first, railRange = if (first != null && last != null) first.first..last.first else null,
+    val first = index.first()
+    val last = index.last()
+    return RecordedPage(at, first?.id, last?.id, cards, nextBefore = window.firstOrNull()?.cursor,
+        nextAfter = window.lastOrNull()?.cursor, railRange = if (first != null && last != null) first.cursor..last.cursor else null,
         selection = selection)
 }
 
@@ -114,8 +84,12 @@ internal fun stepSummary(text: String): String {
     return sample.take(72).trimEnd().trimEnd { it.isHighSurrogate() } + "…"
 }
 
-private fun SQLiteDatabase.projectChatTurn(turn: EventHead, at: Long, resources: Resources, zone: ZoneId,
+private fun SQLiteDatabase.projectChatTurn(position: TimelineTurn, at: Long, resources: Resources, zone: ZoneId,
     selection: List<SelectedChatRevision>, copies: List<Message> = emptyList()): StoredTurnCard {
+    // The card renderer uses an undated heading for local copies that have no observed event.
+    val turn = position.event ?: EventHead(seq = 0, id = position.id, kind = FactKind.TURN, turn = position.id, generation = null,
+        parent = null, number = position.cursor, observedAtMs = -1, origin = Origin.CLIENT, clockRun = null,
+        elapsedMs = null, subject = null, outcome = null, endedAtMs = null)
     val events = query("SELECT * FROM evt WHERE turn=? AND seq<=? ORDER BY seq", turn.id, at).use { rows ->
         buildList { while (rows.moveToNext()) add(rows.stored()) }
     }
@@ -125,7 +99,7 @@ private fun SQLiteDatabase.projectChatTurn(turn: EventHead, at: Long, resources:
     val writes = RequestWriteSnapshot.at(at, events, Stored::head) {
         it.data.writtenToolSlots(it.head.kind)
     }
-    val recorded = projectRecordedTurn(turn, events, writes, selection)
+    val recorded = projectRecordedTurn(position, events, writes, selection, copies.map { it.sourceId })
     val requests = recorded.requests.associateBy { it.id }
     val selected = recorded.selected.mapTo(mutableSetOf()) { it.sourceId }
     val selectedVersion = recorded.selectedGeneration.takeIf { copies.isEmpty() }
