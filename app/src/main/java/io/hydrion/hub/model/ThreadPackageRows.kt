@@ -1,5 +1,14 @@
 package io.hydrion.hub.model
 
+import io.hydrion.hub.model.ThreadPackageWire.fork
+import io.hydrion.hub.model.ThreadPackageWire.capture
+import io.hydrion.hub.model.ThreadPackageWire.specs
+import io.hydrion.hub.model.ThreadPackageWire.integers
+import io.hydrion.hub.model.ThreadPackageWire.nullable
+import io.hydrion.hub.model.ThreadPackageWire.binary
+import io.hydrion.hub.model.ThreadPackageWire.MAX_FIELD
+import io.hydrion.hub.model.ThreadPackageWire.MAX_ROWS
+import io.hydrion.hub.model.ThreadPackageWire.MAX_OWNER
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import io.hydrion.hub.timeline.checkId
@@ -9,24 +18,7 @@ import org.json.JSONObject
 import java.io.*
 
 internal object ThreadPackageRows {
-    private val fork = setOf("chat_fork_turn", "chat_fork_source")
-    private val capture = setOf("capture_owner", "capture_piece")
-    private val specs = threadRowColumns.filterKeys { it !in capture && it != "thread_meta" }.map { ThreadPackageTable(it.key, it.value) }
-    private val integers = setOf("seq","part","pos","ordinal","observed","elapsed","position","version","selected","deleted","number")
-    private val binary = setOf("bytes","body")
-    private val nullable = mapOf(
-        "evt" to setOf("gen","parent","subject","ordinal","clock_run","elapsed","source_event"),
-        "sent_ref" to setOf("text_hash","opaque_hash","asset_hash")
-    )
-    private const val MAX_ROWS = 2_000_000
-    private const val MAX_FIELD = 2 * 1024 * 1024
-    private const val MAX_OWNER = 16 * 1024 * 1024
-
-    fun packageTables(paths: Set<String>): List<ThreadPackageTable> {
-        val expected = specs.filter { it.name !in fork || paths.contains("rows/chat_fork_turn") }
-        require(paths == expected.map { it.path }.toSet()) { "Unsupported thread row layout" }
-        return expected
-    }
+    fun packageTables(paths: Set<String>) = ThreadPackageWire.packageTables(paths)
 
     fun validateSchema(db: SQLiteDatabase): List<ThreadPackageTable> {
         val names = db.query("SELECT name FROM sqlite_master WHERE type='table'").use { rows ->
@@ -53,14 +45,6 @@ internal object ThreadPackageRows {
         writeInt(value.size)
         write(value)
     }
-
-    private fun DataInputStream.bytes(limit: Int = MAX_FIELD): ByteArray {
-        val size = readInt()
-        require(size in 0..limit)
-        return ByteArray(size).also(::readFully)
-    }
-
-    private fun DataInputStream.text() = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes())).toString()
 
     fun write(db: SQLiteDatabase, table: ThreadPackageTable, thread: String, sink: OutputStream) {
         val out = DataOutputStream(sink.buffered())
@@ -115,18 +99,13 @@ internal object ThreadPackageRows {
     }
 
     fun read(db: SQLiteDatabase, table: ThreadPackageTable, thread: String, source: InputStream) {
-        val input = DataInputStream(source.buffered())
-        var count = 0
         val columns = table.columns.joinToString(",")
         val marks = table.columns.joinToString(",") { "?" }
         db.compileStatement("INSERT INTO ${table.name}($columns) VALUES($marks)").use { insert ->
-            while (true) {
-                val marker = input.readUnsignedByte()
-                if (marker == 0) break
-                require(marker == 1 && ++count <= MAX_ROWS)
+            ThreadPackageWire.read(table, source) { fields ->
                 if (table.name == "saved_part") {
-                    val key = input.text()
-                    val body = portableRecord(key, thread, input.bytes(MAX_OWNER), exporting = false)
+                    val key = fields[0] as String
+                    val body = portableRecord(key, thread, fields[1] as ByteArray, exporting = false)
                     for (i in body.indices step 65536) {
                         insert.bindString(1, key)
                         insert.bindLong(2, (i / 65536).toLong())
@@ -134,22 +113,19 @@ internal object ThreadPackageRows {
                         insert.execute()
                     }
                 } else {
-                    table.columns.forEachIndexed { index, name ->
-                        when (input.readUnsignedByte()) {
-                            0 -> { require(name in nullable[table.name].orEmpty()); insert.bindNull(index + 1) }
-                            1 -> when (name) {
-                                in integers -> insert.bindLong(index + 1, input.readLong())
-                                in binary -> insert.bindBlob(index + 1, input.bytes())
-                                else -> insert.bindString(index + 1, input.text())
-                            }
-                            else -> error("Invalid row field marker")
+                    fields.forEachIndexed { index, value ->
+                        when (value) {
+                            null -> insert.bindNull(index + 1)
+                            is Long -> insert.bindLong(index + 1, value)
+                            is ByteArray -> insert.bindBlob(index + 1, value)
+                            is String -> insert.bindString(index + 1, value)
+                            else -> error("Unexpected field type")
                         }
                     }
                     insert.execute()
                 }
             }
         }
-        require(input.read() == -1)
     }
 
     private fun portableRecord(owner: String, thread: String, bytes: ByteArray, exporting: Boolean): ByteArray {

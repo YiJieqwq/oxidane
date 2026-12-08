@@ -53,3 +53,10 @@ data class RecordedTurnPage(val turns: List<RecordedChatTurn>) {
     val nextBefore: Long? get() = turns.firstOrNull()?.turn?.cursor
     val nextAfter: Long? get() = turns.lastOrNull()?.turn?.cursor
 }
+
+/** Independent copies precede observed generations in display order. An undispatched edit
+ * falls back to the last available candidate, just as in the Android card and rail. */
+fun selectDisplayGeneration(candidates: Collection<String>, hasCopies: Boolean, selected: Set<String>, recorded: String?): String? {
+    val choice = if (hasCopies) candidates.lastOrNull { it.removePrefix("source:") in selected } else recorded
+    return choice ?: candidates.lastOrNull()
+}

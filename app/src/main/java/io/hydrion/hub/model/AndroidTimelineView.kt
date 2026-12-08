@@ -92,8 +92,7 @@ private class AndroidTimelineView(val store: ThreadChatStore, override val threa
                 if (rows.getString(1) in selected) selectedRecorded = id
             }
         }
-        val selectedId = if (hasCopies) ids.lastOrNull { it.removePrefix("source:") in selected } else selectedRecorded
-        val id = selectedId ?: ids.lastOrNull()
+        val id = selectDisplayGeneration(ids, hasCopies, selected, selectedRecorded)
         val terminal = id?.let {
             query("""SELECT * FROM evt WHERE kind='ENTITY_END' AND parent=? AND seq<=?
                 ORDER BY seq DESC LIMIT 1""", it, watermark).use { rows -> if (rows.moveToFirst()) rows.head() else null }
