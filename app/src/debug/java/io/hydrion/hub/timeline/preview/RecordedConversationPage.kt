@@ -48,7 +48,7 @@ private suspend fun StoredTurnPreview.readPage(before: Long, limit: Int, resourc
 
 @Composable
 internal fun RecordedConversationPage(source: PlainChatTimeline, thread: String) = key(source, thread, LocalConfiguration.current) {
-    TurnPageList(thread, read = { at, before, resources, zone -> source.readPage(thread, at, before, resources, zone) },
+    TurnPageList(thread, read = { previous, before, resources, zone -> source.readPage(thread, previous?.at, before, resources, zone) },
         live = { card, expanded, zone -> liveOutputCard(source, thread, card, expanded, zone) })
 }
 

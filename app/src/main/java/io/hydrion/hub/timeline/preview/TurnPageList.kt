@@ -25,6 +25,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import io.hydrion.hub.R
+import io.hydrion.hub.model.TimelinePageSelection
 import io.hydrion.hub.timeline.TurnWindow
 import io.hydrion.hub.ui.LocalFollowPageSearch
 import io.hydrion.hub.ui.LocalSearchHitReveal
@@ -41,7 +42,7 @@ import kotlinx.coroutines.CancellationException
 
 internal data class RecordedPage(val at: Long, val first: String?, val last: String?, val cards: List<StoredTurnCard>,
     val nextBefore: Long? = cards.firstOrNull()?.turn?.seq, val nextAfter: Long? = cards.lastOrNull()?.turn?.seq,
-    val railRange: LongRange? = null)
+    val railRange: LongRange? = null, val selection: TimelinePageSelection? = null)
 
 private data class RailSearch(val needle: String, val visit: Int, val items: List<PageSearchItem>)
 private data class RailBookmark(val page: RecordedPage, val index: Int, val offset: Int, val pin: String?,
@@ -51,8 +52,8 @@ private val topReadingGap = 8.dp
 private val bottomReadingGap = 20.dp
 
 @Composable
-internal fun TurnPageList(thread: String, read: suspend (Long?, Long, Resources, ZoneId) -> RecordedPage,
-    refresh: Long = 0, navigate: (suspend (Long?, TurnWindow, Resources, ZoneId) -> RecordedPage)? = null,
+internal fun TurnPageList(thread: String, read: suspend (RecordedPage?, Long, Resources, ZoneId) -> RecordedPage,
+    refresh: Long = 0, navigate: (suspend (RecordedPage?, TurnWindow, Resources, ZoneId) -> RecordedPage)? = null,
     rail: RecordedRailIndex? = null,
     live: @Composable (StoredTurnCard, Boolean, ZoneId) -> StoredTurnCard = { card, _, _ -> card },
 ) = key(thread, LocalConfiguration.current) {
@@ -97,8 +98,8 @@ internal fun TurnPageList(thread: String, read: suspend (Long?, Long, Resources,
         try {
             val page = when (move) {
                 null -> read(null, Long.MAX_VALUE, resources, zone)
-                is TurnWindow.Before -> read(previous?.at, move.cursor, resources, zone)
-                else -> requireNotNull(navigate)(previous?.at, move, resources, zone)
+                is TurnWindow.Before -> read(previous, move.cursor, resources, zone)
+                else -> requireNotNull(navigate)(previous, move, resources, zone)
             }
             window = when {
                 previous == null || move is TurnWindow.Around -> page
@@ -245,7 +246,9 @@ internal fun TurnPageList(thread: String, read: suspend (Long?, Long, Resources,
                     items(cards, key = { it.turn.id }) { card ->
                         val id = card.turn.id
                         var expanded by rememberSaveable(id) { mutableStateOf(false) }
-                        var version by rememberSaveable(id) { mutableStateOf(card.recordedGeneration) }
+                        var version by key(card.recordedGeneration) {
+                            rememberSaveable(id) { mutableStateOf(card.recordedGeneration) }
+                        }
                         val hit = match?.takeIf { it.turn == id && it.id != id }
                         if (hit != null && !queryUnchanged && followMatch) LaunchedEffect(hit.id, search?.visit) {
                             version = card.generationForMatch(hit.id, version)

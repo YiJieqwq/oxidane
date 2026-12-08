@@ -10,6 +10,7 @@ import io.hydrion.hub.provider.Provider
 import io.hydrion.hub.provider.ProviderModel
 import io.hydrion.hub.timeline.preview.PhaseInk
 import io.hydrion.hub.timeline.preview.page
+import io.hydrion.hub.timeline.preview.timelinePage
 import io.hydrion.hub.ui.openConversationTimeline
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -403,13 +404,14 @@ class NormalThreadChatTest : PlainChatFixture() {
         val first = vm.state.value.current.messages[0]
         val second = vm.state.value.current.messages[2]
         assertNotEquals(first.sourceId, second.sourceId)
-        val before = runBlocking { store.page(thread, null, Long.MAX_VALUE, app.resources, ZoneOffset.UTC) }
+        val window = TurnWindow.Before(Long.MAX_VALUE)
+        val before = runBlocking { store.timelinePage(thread, null, window, app.resources, ZoneOffset.UTC) }
         screen.runOnIdle { vm.deleteChatMessage(first.id) }
         screen.waitUntil(15_000) {
             shadowOf(Looper.getMainLooper()).idle()
             store.load().history.singleOrNull()?.messages?.size == 2
         }
-        val after = runBlocking { store.page(thread, before.at, Long.MAX_VALUE, app.resources, ZoneOffset.UTC) }
+        val after = runBlocking { store.timelinePage(thread, before, window, app.resources, ZoneOffset.UTC) }
         assertEquals(listOf(before.cards[0].turn, before.cards[1].turn),after.cards.map { it.turn })
         assertEquals("Deleted", after.cards[0].labels.heading)
         assertEquals(text, after.cards[1].labels.heading)

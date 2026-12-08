@@ -31,24 +31,32 @@ internal fun SQLiteDatabase.projectRecordedTurn(
     return RecordedChatTurn(turn, selected, generation?.head?.id, requests)
 }
 
+// Selection in format 1 is mutable and has no event sequence. Capture only layout IDs for
+// this thread, never message bodies or attachments. Turn and request history stays paged.
+internal fun SQLiteDatabase.selectedRevisionsByTurn(): Map<String, List<SelectedChatRevision>> = query(
+    "SELECT turn_id,slot,source,version FROM chat_revision WHERE selected=1 ORDER BY position"
+).use { rows ->
+    buildMap<String, MutableList<SelectedChatRevision>> {
+        while (rows.moveToNext()) {
+            val revisions = getOrPut(rows.getString(0)) { mutableListOf() }
+            revisions.add(SelectedChatRevision(rows.getString(1), rows.getString(2), rows.getInt(3)))
+        }
+    }
+}
+
+internal class TimelinePageSelection(
+    val thread: String,
+    val instance: String,
+    val byTurn: Map<String, List<SelectedChatRevision>>,
+)
+
 internal class RecordedChatHistory(
     override val threadId: String,
     override val threadOrder: List<String>,
     private val reader: ThreadTurnSnapshot,
 ) : RecordedThreadReader {
     override val watermark get() = reader.at
-    // Selection in format 1 is mutable and has no event sequence. Capture only layout IDs for
-    // this thread, never message bodies or attachments. Turn and request history stays paged.
-    private val selected = reader.readConnection.query(
-        "SELECT turn_id,slot,source,version FROM chat_revision WHERE selected=1 ORDER BY position"
-    ).use { rows ->
-        buildMap<String, MutableList<SelectedChatRevision>> {
-            while (rows.moveToNext()) {
-                val revisions = getOrPut(rows.getString(0)) { mutableListOf() }
-                revisions.add(SelectedChatRevision(rows.getString(1), rows.getString(2), rows.getInt(3)))
-            }
-        }
-    }
+    private val selected = reader.readConnection.selectedRevisionsByTurn()
 
     override suspend fun page(window: TurnWindow, limit: Int): RecordedTurnPage = withContext(Dispatchers.IO) {
         val db = reader.readConnection

@@ -5,6 +5,8 @@ import androidx.compose.ui.test.*
 import io.hydrion.hub.R
 import io.hydrion.hub.model.*
 import io.hydrion.hub.provider.*
+import io.hydrion.hub.timeline.preview.RecordedPage
+import io.hydrion.hub.timeline.preview.timelinePage
 import io.hydrion.hub.timeline.preview.page
 import io.hydrion.hub.ui.openConversationTimeline
 import io.oxidane.reader.HistoryClient
@@ -175,6 +177,77 @@ class RecordedHistoryClientTest : PlainChatFixture() {
         until { screen.onAllNodes(timelineHeading).fetchSemanticsNodes().isNotEmpty() }
         screen.onNode(timelineHeading).assertIsDisplayed()
         assertEquals(6, sends.get())
+    }
+
+    @Test fun anUnreadTurnKeepsItsSelectedSourceUntilTimelineRefresh() {
+        val app = isolatedApp()
+        val store = ThreadChatStore(AppRestoreStore.current(app).threads(app.filesDir))
+        val prompts = listOf("First", "Second").map { Message(role = Role.User, text = it) }
+        val replies = prompts.map { Message(role = Role.Assistant, replyTo = it.id, text = "Reply to " + it.text) }
+        val original = replies.last()
+        val chat = Conversation(messages = prompts.zip(replies).flatMap { listOf(it.first, it.second) })
+            .appendEdit(original, "Another reply", original.sourceCreatedAt + 1)
+            .withVersion(original.id, 0)
+        val alternate = chat.versions.getValue(original.id).others.single()
+        assertTrue(store.write(HistoryChanges().full(SavedWorkspace(history = listOf(chat)))))
+        for ((prompt, reply) in prompts.zip(replies) + (prompts.last() to alternate)) {
+            val dispatch = ChatDispatch(store, chat.id, reply) { true }
+            dispatch.inputs = listOf(prompt)
+            runBlocking { dispatch.beforeWrite(local = true); dispatch.finish(Outcome.COMPLETED) }
+        }
+        val vm = attach(app, null, ResponsesTransport { error("Version selection opened a transport") })
+        screen.runOnIdle { vm.openConversation(chat.id) }
+        val client = HistoryClient(ThreadChatStore(store.root))
+        suspend fun next(previous: RecordedPage?) = store.timelinePage(chat.id, previous,
+            TurnWindow.After(previous?.nextAfter ?: 0L), app.resources, ZoneOffset.UTC, limit = 1)
+        runBlocking {
+            client.open(chat.id)!!.use { old ->
+                val first = next(null)
+                val coreFirst = old.next(1)
+                assertEquals(prompts.first().chatTurnId(), first.cards.single().turn.id)
+                assertEquals(coreFirst.turns.single().turn.id, first.cards.single().turn.id)
+                assertEquals(coreFirst.nextAfter, first.nextAfter)
+                screen.onNodeWithTag("message-timeline").performScrollToKey(original.id)
+                screen.onNode(hasContentDescription(app.getString(R.string.turn_next)) and
+                    hasAnyAncestor(hasTestTag("message-turn-${original.id}"))).performScrollTo().performClick()
+                screen.waitUntil(15_000) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    runBlocking { store.readChat(chat.id) }?.messages?.last()?.sourceId == alternate.sourceId
+                }
+                client.open(chat.id)!!.use { fresh ->
+                    val refreshedFirst = next(null)
+                    assertEquals(old.watermark, fresh.watermark)
+                    assertEquals(old.watermark, first.at)
+                    assertEquals(first.at, refreshedFirst.at)
+                    assertEquals(first.nextAfter, refreshedFirst.nextAfter)
+                    assertEquals(coreFirst, fresh.next(1))
+                    suspend fun assertSecond(firstPage: RecordedPage, jvm: HistoryClient.Timeline, reply: Message, version: Int): Long {
+                        val page = next(firstPage)
+                        val core = jvm.next(1)
+                        val card = page.cards.single()
+                        val row = core.turns.single()
+                        assertEquals(prompts.last().chatTurnId(), card.turn.id)
+                        assertEquals(card.turn.id, row.turn.id)
+                        assertEquals(SelectedChatRevision(reply.id, reply.sourceId, version), row.selected.last())
+                        assertEquals("source:" + reply.sourceId, row.selectedGeneration)
+                        assertEquals(row.selectedGeneration, card.recordedGeneration)
+                        assertEquals(reply.text, card.labels.lines.single {
+                            it.generation == card.recordedGeneration && it.id.endsWith(":text:0")
+                        }.body)
+                        val cursor = requireNotNull(core.nextAfter)
+                        assertEquals(cursor, page.nextAfter)
+                        assertTrue(cursor > requireNotNull(firstPage.nextAfter))
+                        val end = next(page)
+                        assertTrue(end.cards.isEmpty())
+                        assertNull(end.nextAfter)
+                        assertNull(jvm.next(1).nextAfter)
+                        return cursor
+                    }
+                    // Open the refreshed pair first to catch shared caches keyed only by event sequence.
+                    assertEquals(assertSecond(refreshedFirst, fresh, alternate, 1), assertSecond(first, old, original, 0))
+                }
+            }
+        }
     }
 
     private fun ThreadChatStore.pageNow(thread: String) = runBlocking {

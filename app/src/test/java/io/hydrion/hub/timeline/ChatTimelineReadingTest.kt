@@ -11,7 +11,7 @@ import androidx.core.view.drawToBitmap
 import io.hydrion.hub.R
 import io.hydrion.hub.model.*
 import io.hydrion.hub.timeline.preview.StepMeasure
-import io.hydrion.hub.timeline.preview.page
+import io.hydrion.hub.timeline.preview.timelinePage
 import io.hydrion.hub.ui.openConversationTimeline
 import io.hydrion.hub.ui.messages.MessageStyleStore
 import io.hydrion.hub.ui.messages.MessageTone
@@ -121,16 +121,16 @@ class ChatTimelineReadingTest : PlainChatFixture() {
         }
         for (thread in listOf(chat, fork)) runBlocking {
             val anchor = thread.messages[8].chatTurnId()
-            val page = store.page(thread.id, null, Long.MAX_VALUE, app.resources, ZoneOffset.UTC, 6, TurnWindow.Around(anchor))
+            val page = store.timelinePage(thread.id, null, TurnWindow.Around(anchor), app.resources, ZoneOffset.UTC, 6)
             assertEquals((4..9).map { thread.messages[it * 2].chatTurnId() }, page.cards.map { it.turn.id })
             if (thread.id == chat.id) {
                 val steps = page.cards.first().labels.lines
                 assertEquals(StepMeasure(200, .6, 1.0), steps.single { it.id.endsWith(":text:1") }.measure)
                 assertEquals(StepMeasure(120, 0.0, .24), steps.single { it.id.endsWith(":reasoning:0") }.measure)
             }
-            val after = store.page(thread.id, page.at, Long.MAX_VALUE, app.resources, ZoneOffset.UTC, 6, TurnWindow.After(page.nextAfter!!))
+            val after = store.timelinePage(thread.id, page, TurnWindow.After(page.nextAfter!!), app.resources, ZoneOffset.UTC, 6)
             assertEquals(thread.messages[20].chatTurnId(), after.cards.first().turn.id)
-            assertEquals(thread.messages[6].chatTurnId(), store.page(thread.id, page.at, page.nextBefore!!,
+            assertEquals(thread.messages[6].chatTurnId(), store.timelinePage(thread.id, page, TurnWindow.Before(page.nextBefore!!),
                 app.resources, ZoneOffset.UTC, 6).cards.last().turn.id)
         }
         val vm = attach(app, null, ResponsesTransport { error("Reading opened a transport") })

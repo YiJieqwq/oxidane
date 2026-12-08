@@ -20,21 +20,33 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun ChatTimelinePage(store: ThreadChatStore, thread: String) {
     val revision by store.revision.collectAsState()
-    TurnPageList(thread, refresh = revision, read = { at, before, resources, zone ->
-        store.page(thread, at, before, resources, zone)
-    }, rail = remember(store, thread) { RecordedRailIndex(store, thread) }, navigate = { at, move, resources, zone ->
-        store.page(thread, at, Long.MAX_VALUE, resources, zone, move = move)
+    TurnPageList(thread, refresh = revision, read = { previous, before, resources, zone ->
+        store.timelinePage(thread, previous, TurnWindow.Before(before), resources, zone)
+    }, rail = remember(store, thread) { RecordedRailIndex(store, thread) }, navigate = { previous, move, resources, zone ->
+        store.timelinePage(thread, previous, move, resources, zone)
     })
 }
 
+internal suspend fun ThreadChatStore.timelinePage(thread: String, previous: RecordedPage?, move: TurnWindow,
+    resources: Resources, zone: ZoneId, limit: Int = 24): RecordedPage =
+    readChatPage(thread, previous?.at, previous?.selection, move, resources, zone, limit)
+
+// An explicit event watermark starts a new read with the selection current at open.
 internal suspend fun ThreadChatStore.page(thread: String, at: Long?, before: Long, resources: Resources,
-    zone: ZoneId, limit: Int = 24, move: TurnWindow = TurnWindow.Before(before)): RecordedPage = withContext(Dispatchers.IO) {
+    zone: ZoneId, limit: Int = 24, move: TurnWindow = TurnWindow.Before(before)): RecordedPage =
+    readChatPage(thread, at, null, move, resources, zone, limit)
+
+private suspend fun ThreadChatStore.readChatPage(thread: String, at: Long?, previous: TimelinePageSelection?,
+    move: TurnWindow, resources: Resources, zone: ZoneId, limit: Int): RecordedPage = withContext(Dispatchers.IO) {
     require(limit in 1..128)
-    val snapshot = snapshot(thread, at) ?: return@withContext RecordedPage(0, null, null, emptyList())
+    val (snapshot, selection) = cardSnapshot(thread, at, previous)
+        ?: return@withContext RecordedPage(0, null, null, emptyList())
     snapshot.use { reader ->
-        if (reader.readConnection.hasForkIndex()) return@use reader.forkPage(limit, resources, zone, move)
+        if (reader.readConnection.hasForkIndex()) return@use reader.forkPage(limit, resources, zone, move, selection)
         val heads = reader.turnPage(move, limit)
-        val cards = heads.map { reader.readConnection.projectChatTurn(it, reader.at, resources, zone) }
+        val cards = heads.map { turn ->
+            reader.readConnection.projectChatTurn(turn, reader.at, resources, zone, selection.byTurn[turn.id].orEmpty())
+        }
         fun number(id: String?) = id?.let {
             reader.readConnection.query("SELECT ordinal FROM evt WHERE eid=?", it).use { row ->
                 if (row.moveToFirst()) row.getLong(0) else null
@@ -43,11 +55,12 @@ internal suspend fun ThreadChatStore.page(thread: String, at: Long?, before: Lon
         val first = number(reader.firstId)
         val last = number(reader.lastId)
         RecordedPage(reader.at, reader.firstId, reader.lastId, cards,
-            railRange = if (first != null && last != null) first..last else null)
+            railRange = if (first != null && last != null) first..last else null, selection = selection)
     }
 }
 
-private suspend fun ThreadTurnSnapshot.forkPage(limit: Int, resources: Resources, zone: ZoneId, move: TurnWindow): RecordedPage {
+private suspend fun ThreadTurnSnapshot.forkPage(limit: Int, resources: Resources, zone: ZoneId, move: TurnWindow,
+    selection: TimelinePageSelection): RecordedPage {
     // Ordinals belong to the branch, including copies that have never been dispatched.
     fun turns(bound: Long, count: Int, ascending: Boolean = false, inclusive: Boolean = false): List<Pair<Long, String>> {
         val order = if (ascending) "ASC" else "DESC"
@@ -84,12 +97,13 @@ private suspend fun ThreadTurnSnapshot.forkPage(limit: Int, resources: Resources
         val header = observed ?: EventHead(seq = 0, id = id, kind = FactKind.TURN, turn = id, generation = null,
             parent = null, number = number, observedAtMs = -1, origin = Origin.CLIENT, clockRun = null,
             elapsedMs = null, subject = null, outcome = null, endedAtMs = null)
-        readConnection.projectChatTurn(header, at, resources, zone, copies)
+        readConnection.projectChatTurn(header, at, resources, zone, selection.byTurn[id].orEmpty(), copies)
     }
     val first = turns(0, 1, ascending = true).firstOrNull()
     val last = turns(Long.MAX_VALUE, 1, inclusive = true).firstOrNull()
     return RecordedPage(at, first?.second, last?.second, cards, nextBefore = window.firstOrNull()?.first,
-        nextAfter = window.lastOrNull()?.first, railRange = if (first != null && last != null) first.first..last.first else null)
+        nextAfter = window.lastOrNull()?.first, railRange = if (first != null && last != null) first.first..last.first else null,
+        selection = selection)
 }
 
 private val spacing = Regex("""\s+""")
@@ -101,12 +115,9 @@ internal fun stepSummary(text: String): String {
 }
 
 private fun SQLiteDatabase.projectChatTurn(turn: EventHead, at: Long, resources: Resources, zone: ZoneId,
-    copies: List<Message> = emptyList()): StoredTurnCard {
+    selection: List<SelectedChatRevision>, copies: List<Message> = emptyList()): StoredTurnCard {
     val events = query("SELECT * FROM evt WHERE turn=? AND seq<=? ORDER BY seq", turn.id, at).use { rows ->
         buildList { while (rows.moveToNext()) add(rows.stored()) }
-    }
-    val selection = query("SELECT slot,source,version FROM chat_revision WHERE turn_id=? AND selected=1 ORDER BY position", turn.id).use {
-        buildList { while (it.moveToNext()) add(SelectedChatRevision(it.getString(0), it.getString(1), it.getInt(2))) }
     }
     val inputs = events.filter { it.head.kind == FactKind.INPUT }
     val copiedReplies = copies.filter { it.role == Role.Assistant }.associateBy { "source:" + it.sourceId }

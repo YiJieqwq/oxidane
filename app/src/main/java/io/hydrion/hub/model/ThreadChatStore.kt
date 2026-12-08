@@ -531,6 +531,23 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         catch (failure: Throwable) { db.close(); throw failure }
     }
 
+    // The watermark and mutable selection must describe the same publication. Only capture
+    // selection IDs on open; each page owns its short-lived connection for reading card bodies.
+    internal fun cardSnapshot(id: String, at: Long?, previous: TimelinePageSelection?):
+        Pair<ThreadTurnSnapshot, TimelinePageSelection>? = synchronized(publication) {
+        val reader = snapshot(id, at) ?: return@synchronized null
+        try {
+            val db = reader.readConnection
+            val instance = checkNotNull(db.threadInstance(id))
+            val selection = previous ?: TimelinePageSelection(id, instance, db.selectedRevisionsByTurn())
+            check(selection.thread == id && selection.instance == instance) { "Timeline thread changed" }
+            reader to selection
+        } catch (failure: Throwable) {
+            reader.close()
+            throw failure
+        }
+    }
+
     fun <T> thread(id: String, block: (SQLiteDatabase) -> T): T = synchronized(publication) {
         recover()
         shared.database(id).use { db -> db.transaction { block(db) } }.also { publication.revision.value++ }
