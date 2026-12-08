@@ -2,6 +2,9 @@ package io.hydrion.hub.model
 
 import android.database.sqlite.SQLiteDatabase
 import android.os.Looper
+import io.hydrion.hub.timeline.FactKind
+import io.hydrion.hub.timeline.RecordedTimelineView
+import io.hydrion.hub.timeline.TurnWindow
 import io.hydrion.hub.timeline.Outcome
 import io.hydrion.hub.timeline.query
 import java.io.File
@@ -105,6 +108,31 @@ class MultiOwnerStoreTest {
         }
 
         fun verifyFacts(store: ThreadChatStore) = assertEquals(expectedFacts, facts(store))
+    }
+
+    @Test fun readingPublishedTimelineLeavesPendingInterruptForItsOwner() = runBlocking {
+        val f = Fixture(temp.newFolder())
+        f.prepare()
+        val before = requireNotNull(f.manager.openCardView(thread.id))
+        val revision = f.manager.revision.value
+        val finalReply = answer.copy(text = "Last observed prefix").endUnanswered(Generation.Stopped)
+        f.dispatch.ownerClosed(finalReply)
+        val old = requireNotNull(f.manager.openCardView(thread.id))
+        assertEquals(before.watermark, old.watermark)
+        suspend fun terminals(view: RecordedTimelineView) =
+            view.cards(TurnWindow.After(0), 1).cards.single().events
+                .filter { it.kind == FactKind.ENTITY_END }
+        assertFalse(old.landmarks(listOf(1L)).single().complete)
+        assertTrue(terminals(old).isEmpty())
+        assertEquals(answer.text, f.manager.readChat(thread.id)!!.messages.last().text)
+        assertEquals(revision, f.manager.revision.value)
+        f.original.flushOwnerEnds()
+        f.original.flushOwnerEnds()
+        assertTrue(terminals(old).isEmpty())
+        val fresh = requireNotNull(f.manager.openCardView(thread.id))
+        assertTrue(fresh.watermark > old.watermark)
+        assertEquals(Outcome.INTERRUPTED.name, terminals(fresh).single().outcome)
+        assertEquals(finalReply, f.manager.readChat(thread.id)!!.messages.last())
     }
 
     @Test fun importPeerFirst() = runBlocking { firstSaveAfterImport(reusedId = false, importerFirst = false) }

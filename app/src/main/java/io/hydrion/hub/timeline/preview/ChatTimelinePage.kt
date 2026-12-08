@@ -59,11 +59,9 @@ private fun TimelineCardFacts.projectChatTurn(resources: Resources, zone: ZoneId
         elapsedMs = null, subject = null, outcome = null, endedAtMs = null)
     val inputs = events.filter { it.kind == FactKind.INPUT }
     val copiedReplies = copies.filter { it.role == Role.Assistant }.associateBy { "source:" + it.sourceId }
-    val generations = (copiedReplies.keys + events.filter { it.kind == FactKind.GENERATION }.map { it.id }).toList()
     val requests = recorded.requests.associateBy { it.id }
     val selected = recorded.selected.mapTo(mutableSetOf()) { it.sourceId }
-    val selectedVersion = recorded.selectedGeneration.takeIf { copies.isEmpty() }
-        ?: generations.lastOrNull { it.removePrefix("source:") in selected } ?: generations.lastOrNull()
+    val selectedVersion = display.id
     val heading = inputs.firstOrNull { it.subject in selected } ?: inputs.firstOrNull()
     fun body(source: EventHead?) = bodies[source?.subject]
     val copiedInput = copies.firstOrNull { it.role == Role.User }
@@ -72,7 +70,7 @@ private fun TimelineCardFacts.projectChatTurn(resources: Resources, zone: ZoneId
     val title = headingBody?.text?.takeIf(String::isNotBlank) ?: headingBody?.attachments?.firstOrNull()?.name
         ?: resources.getString(if (heading?.id in deleted) R.string.chat_revision_deleted else R.string.timeline_preview_untitled)
     val terminals = events.filter { it.kind == FactKind.ENTITY_END }.associateBy { it.parent }
-    val terminal = terminals[selectedVersion]
+    val terminal = display.terminal
     val outcome = terminal?.outcome?.let(Outcome::valueOf)
     val lines = buildList {
         for ((id, copy) in copiedReplies) {
@@ -151,5 +149,5 @@ private fun TimelineCardFacts.projectChatTurn(resources: Resources, zone: ZoneId
     fun time(h: EventHead?) = h?.elapsedMs?.let { ms -> h.clockRun?.let { RailTime(it,ms) } }
     val stamp = if (turn.observedAtMs < 0 && copies.isNotEmpty()) resources.getString(R.string.chat_fork_local_copy) else turn.startStamp(zone)
     return StoredTurnCard(turn, TurnLabels(title, stamp, lines), time(generationStart), time(terminal),
-        outcome, terminal?.origin, generations, selectedVersion)
+        outcome, terminal?.origin, display.candidates, selectedVersion)
 }

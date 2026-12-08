@@ -259,7 +259,9 @@ private fun RemoteModel.toJson() = JSONObject().put("providerId", providerId).pu
 private fun JSONObject.readRoute(key: String): RemoteModel? =
     if (isNull(key)) null else getJSONObject(key).let { RemoteModel(it.getString("providerId"), it.getString("modelId")) }
 
-internal fun writeMessage(m: Message): JSONObject = JSONObject().put("id", m.id).put("role", m.role.name)
+internal fun messageHeader(id: String, role: Role): JSONObject = JSONObject().put("id", id).put("role", role.name)
+
+internal fun writeMessage(m: Message): JSONObject = messageHeader(m.id, m.role)
     .put("source", m.sourceId).put("sourceAt", m.sourceCreatedAt).put("promptSource", m.promptSourceId)
     .put("text", m.text).put("status", m.status.name).put("createdAt", m.createdAt).put("model", m.model)
     .put("parameters", JSONObject(m.parameters)).put("attachments", writeAttachments(m.attachments)).put("prompt", m.prompt)

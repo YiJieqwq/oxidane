@@ -254,6 +254,50 @@ class RecordedHistoryClientTest : PlainChatFixture() {
         }
     }
 
+    @Test fun savedEditUsesTheSameFallbackTerminalBeforeAndAfterLoadingItsCard() {
+        val app = isolatedApp()
+        val store = ThreadChatStore(AppRestoreStore.current(app).threads(app.filesDir))
+        val prompt = Message(role = Role.User, text = "Question")
+        val answer = Message(role = Role.Assistant, replyTo = prompt.id, text = "First answer")
+        val chat = Conversation(messages = listOf(prompt, answer)).appendEdit(answer, "Completed answer", answer.sourceCreatedAt + 1)
+        val completed = chat.messages.last()
+        check(store.write(HistoryChanges().full(SavedWorkspace(history = listOf(chat)))))
+        for (revision in listOf(answer, completed)) {
+            val dispatch = ChatDispatch(store, chat.id, revision) { true }
+            dispatch.inputs = listOf(prompt)
+            runBlocking {
+                dispatch.beforeWrite(local = true)
+                dispatch.finish(if (revision == answer) Outcome.INTERRUPTED else Outcome.COMPLETED)
+            }
+        }
+        val vm = attach(app, null, ResponsesTransport { error("Save opened a transport") })
+        screen.runOnIdle { vm.openConversation(chat.id) }
+        screen.onNodeWithContentDescription("Reply actions").performClick()
+        screen.onNode(hasText("Edit message") and hasClickAction()).performScrollTo()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        screen.onNode(hasSetTextAction() and hasText(completed.text)).performTextReplacement("Local edit")
+        screen.onNode(hasText(app.getString(R.string.settings_save)) and hasClickAction())
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        screen.waitUntil(15_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            runBlocking { store.readChat(chat.id) }?.messages?.last()?.text == "Local edit"
+        }
+        screen.openConversationTimeline()
+        runBlocking {
+            val view = requireNotNull(store.openCardView(chat.id))
+            val before = view.landmarks(listOf(1)).single()
+            assertTrue(before.complete)
+            val card = view.cards(TurnWindow.Around(before.point.id), 1).cards.single()
+            assertNull(card.recorded.selectedGeneration)
+            assertEquals("source:" + completed.sourceId, card.display.id)
+            assertEquals(Outcome.COMPLETED.name, card.display.terminal?.outcome)
+            assertEquals(before, view.landmarks(listOf(1)).single())
+        }
+        val cardTag = hasTestTag("preview-card:" + prompt.chatTurnId())
+        screen.onNode(hasText(app.getString(R.string.recorded_completed)) and hasAnyAncestor(cardTag),
+            useUnmergedTree = true).assertIsDisplayed()
+    }
+
     private fun ThreadChatStore.pageNow(thread: String) = runBlocking {
         page(thread, null, Long.MAX_VALUE, screen.activity.resources, ZoneOffset.UTC, limit = 1)
     }

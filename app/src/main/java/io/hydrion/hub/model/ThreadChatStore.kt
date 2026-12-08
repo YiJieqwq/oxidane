@@ -537,15 +537,17 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
     // selection IDs on open; each page owns its short-lived connection for reading card bodies.
     internal fun cardSnapshot(id: String, at: Long?, previous: TimelinePageSelection?):
         Pair<ThreadTurnSnapshot, TimelinePageSelection>? = synchronized(publication) {
-        val reader = snapshot(id, at) ?: return@synchronized null
+        val published = publishedDatabase() ?: return@synchronized null
+        if (!published.contains(id)) return@synchronized null
+        val db = published.database(id, readOnly = true)
         try {
-            val db = reader.readConnection
+            val reader = ThreadTurnSnapshot.fromConnection(db, at)
             val instance = checkNotNull(db.threadInstance(id))
             val selection = previous ?: TimelinePageSelection(id, instance, db.selectedRevisionsByTurn())
             check(selection.thread == id && selection.instance == instance) { "Timeline thread changed" }
             reader to selection
         } catch (failure: Throwable) {
-            reader.close()
+            db.close()
             throw failure
         }
     }

@@ -56,21 +56,60 @@ private class AndroidTimelineView(val store: ThreadChatStore, override val threa
                 buildList { while (rows.moveToNext()) add(InputReference(rows.getString(0), rows.getInt(1) == 1)) }
             }
         }
-        return TimelineCardFacts(recorded, events.map { it.head }, deleted, bodies, copies, writes, references)
+        return TimelineCardFacts(displayGeneration(turn.id), recorded, events.map { it.head }, deleted, bodies, copies, writes, references)
     }
 
     override suspend fun landmarks(numbers: List<Long>) = read { reader ->
         reader.readRailPoints(numbers).map { point ->
-            val sources = selection.byTurn[point.id].orEmpty()
-            val db = reader.readConnection
-            val terminal = sources.mapNotNull { selected ->
-                db.query("""SELECT g.seq,t.data FROM evt g LEFT JOIN evt t ON t.parent=g.eid AND t.kind='ENTITY_END' AND t.seq<=?
-                    WHERE g.eid=? AND g.kind='GENERATION' AND g.turn=? AND g.seq<=? ORDER BY t.seq DESC LIMIT 1""",
-                    watermark, "source:" + selected.sourceId, point.id, watermark).use { row ->
-                    if (row.moveToFirst()) row.getLong(0) to row.getString(1) else null
-                }
-            }.maxByOrNull { it.first }?.second
-            RailLandmark(point, terminal?.let { org.json.JSONObject(it).optString("outcome") } == Outcome.COMPLETED.name)
+            val terminal = reader.readConnection.displayGeneration(point.id).terminal
+            RailLandmark(point, terminal?.outcome == Outcome.COMPLETED.name)
+        }
+    }
+
+    // Keep the card's ordering: independent copied replies precede recorded generations.
+    // An edit saved without dispatch has no GENERATION; display the last available candidate.
+    private fun SQLiteDatabase.displayGeneration(turn: String): DisplayGeneration {
+        val ids = linkedSetOf<String>()
+        var hasCopies = false
+        if (hasForkIndex()) query("""SELECT r.source,r.slot FROM chat_revision r
+            JOIN chat_fork_source c USING(source) WHERE r.turn_id=? ORDER BY r.position,r.version""", turn).use { rows ->
+            while (rows.moveToNext()) {
+                hasCopies = true
+                val source = rows.getString(0)
+                if (copiedReply(source, rows.getString(1))) ids.add("source:$source")
+            }
+        }
+        val selected = selection.byTurn[turn].orEmpty().mapTo(mutableSetOf()) { it.sourceId }
+        var selectedRecorded: String? = null
+        query("SELECT eid,subject FROM evt WHERE turn=? AND kind='GENERATION' AND seq<=? ORDER BY seq", turn, watermark).use { rows ->
+            while (rows.moveToNext()) {
+                val id = rows.getString(0)
+                ids.add(id)
+                if (rows.getString(1) in selected) selectedRecorded = id
+            }
+        }
+        val selectedId = if (hasCopies) ids.lastOrNull { it.removePrefix("source:") in selected } else selectedRecorded
+        val id = selectedId ?: ids.lastOrNull()
+        val terminal = id?.let {
+            query("""SELECT * FROM evt WHERE kind='ENTITY_END' AND parent=? AND seq<=?
+                ORDER BY seq DESC LIMIT 1""", it, watermark).use { rows -> if (rows.moveToFirst()) rows.head() else null }
+        }
+        return DisplayGeneration(ids.toList(), id, terminal)
+    }
+
+    // An unpublished copy may have no event. The persisted message starts with its ID and
+    // role; select only this header, even when its text spans many saved_part chunks.
+    private fun SQLiteDatabase.copiedReply(source: String, slot: String): Boolean {
+        fun prefix(role: Role) = messageHeader(slot, role).toString().dropLast(1)
+        val assistant = prefix(Role.Assistant)
+        val user = prefix(Role.User)
+        return query("""SELECT CASE
+            WHEN substr(bytes,1,?)=CAST(? AS BLOB) THEN 1
+            WHEN substr(bytes,1,?)=CAST(? AS BLOB) THEN 0 END
+            FROM saved_part WHERE owner=? AND part=0""",
+            assistant.toByteArray().size, assistant, user.toByteArray().size, user, "body:$source").use { row ->
+            check(row.moveToFirst() && !row.isNull(0)) { "Missing role header for a copied revision" }
+            row.getInt(0) == 1
         }
     }
 }
