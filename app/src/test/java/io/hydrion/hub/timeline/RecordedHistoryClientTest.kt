@@ -193,7 +193,7 @@ class RecordedHistoryClientTest : PlainChatFixture() {
         for ((prompt, reply) in prompts.zip(replies) + (prompts.last() to alternate)) {
             val dispatch = ChatDispatch(store, chat.id, reply) { true }
             dispatch.inputs = listOf(prompt)
-            runBlocking { dispatch.beforeWrite(local = true); dispatch.finish(Outcome.COMPLETED) }
+            runBlocking { dispatch.beforeWrite(local = true); dispatch.finish(if (reply == alternate) Outcome.INTERRUPTED else Outcome.COMPLETED) }
         }
         val vm = attach(app, null, ResponsesTransport { error("Version selection opened a transport") })
         screen.runOnIdle { vm.openConversation(chat.id) }
@@ -225,6 +225,10 @@ class RecordedHistoryClientTest : PlainChatFixture() {
                         val page = next(firstPage)
                         val core = jvm.next(1)
                         val card = page.cards.single()
+                        val mark = requireNotNull(page.reader).landmarks(listOf(2L)).single()
+                        assertEquals(card.turn.id, mark.point.id)
+                        assertEquals(version == 0, mark.complete)
+                        assertEquals(mark.complete, card.outcome == Outcome.COMPLETED)
                         val row = core.turns.single()
                         assertEquals(prompts.last().chatTurnId(), card.turn.id)
                         assertEquals(card.turn.id, row.turn.id)

@@ -7,7 +7,6 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.hydrion.hub.R
-import io.hydrion.hub.timeline.preview.RecordedRailIndex
 import io.hydrion.hub.timeline.preview.page
 import io.hydrion.hub.model.*
 import io.hydrion.hub.ui.openConversationTimeline
@@ -47,7 +46,7 @@ class ChatTimelineRailTest : PlainChatFixture() {
         }
         for (source in listOf(chat, fork)) runBlocking {
             val at = requireNotNull(store.snapshot(source.id)).use { it.at }
-            val boundaries = RecordedRailIndex(store, source.id).landmarks(at, listOf(1L, count.toLong()))
+            val boundaries = requireNotNull(store.openCardView(source.id, at)).landmarks(listOf(1L, count.toLong()))
             assertEquals(listOf(source.messages.first().chatTurnId(), source.messages[source.messages.size - 2].chatTurnId()),
                 boundaries.map { it.point.id })
             assertEquals(listOf(source.id == chat.id, false), boundaries.map { it.complete })

@@ -15,7 +15,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import io.hydrion.hub.R
-import io.hydrion.hub.timeline.Outcome
+import io.hydrion.hub.timeline.*
 import io.hydrion.hub.ui.chrome.RailHints
 import io.hydrion.hub.ui.chrome.RailLabel
 import io.hydrion.hub.ui.chrome.railDateMarks
@@ -37,7 +37,7 @@ private fun LongRange.position(number: Long) = (number - first) / (last - first 
 /** Navigation reads a few headings, then asks the list for a bounded window only when needed. */
 @Composable
 internal fun RecordedRailNavigator(thread: String, page: RecordedPage, zone: ZoneId, current: String?,
-    index: RecordedRailIndex, begin: () -> Unit, seek: (String) -> Unit,
+    index: RecordedTimelineView, begin: () -> Unit, seek: (String) -> Unit,
     finish: (Boolean) -> Unit, unavailable: () -> Unit) {
     val range = page.railRange ?: return
     val locale = LocalConfiguration.current.locales[0]
@@ -59,7 +59,7 @@ internal fun RecordedRailNavigator(thread: String, page: RecordedPage, zone: Zon
         val n = number ?: return@LaunchedEffect
         val mode = aim?.mode ?: return@LaunchedEffect
         try {
-            val result = hit ?: index.point(page.at, n)
+            val result = hit ?: index.landmarks(listOf(n)).singleOrNull()?.point
             if (result != null) {
                 lookup = n to result
                 if (mode != SeekMode.Preview) latestSeek(result.id)
@@ -92,7 +92,7 @@ internal fun RecordedRailNavigator(thread: String, page: RecordedPage, zone: Zon
                 val targets = if (dense) (0 until limit).map { range.numberAt(it.toFloat() / (limit - 1)) }.distinct()
                     else range.toList()
                 try {
-                    landmarks = index.landmarks(page.at, targets)
+                    landmarks = index.landmarks(targets)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

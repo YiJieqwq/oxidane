@@ -1,7 +1,7 @@
 package io.hydrion.hub.timeline
 
-import io.hydrion.hub.timeline.preview.readRailPoints
-import io.hydrion.hub.timeline.preview.NUMBERED_RAIL_POINT
+import io.hydrion.hub.model.readRailPoints
+import io.hydrion.hub.model.NUMBERED_RAIL_POINT
 import android.database.sqlite.SQLiteDatabase
 import io.hydrion.hub.timeline.TimelineFact as F
 import kotlinx.coroutines.runBlocking

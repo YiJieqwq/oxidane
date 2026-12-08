@@ -41,7 +41,9 @@ internal fun Message.chatTurnId(): String = "turn:" + id
 /** The catalog and thread facts share one commit. A private filesystem generation is made
  * reachable only by its committed catalog row. Legacy directories are never modified. */
 internal class ThreadChatStore(val root: File, internal val processId: String = chatProcessClock,
-    private val beforeThreadImportCommit: (() -> Unit)? = null) : ChatHistoryReader {
+    private val beforeThreadImportCommit: (() -> Unit)? = null) : ChatHistoryReader, io.hydrion.hub.timeline.RecordedTimelineSource {
+    override suspend fun openCardView(thread: String, at: Long?) = openAndroidTimelineView(thread, at)
+
     private val pendingForks = java.util.Collections.synchronizedMap(java.util.WeakHashMap<String, Map<String, List<String>>>())
     fun stageFork(fork: Conversation) {
         pendingForks[fork.id] = fork.slots().values.groupBy({ it.turn }, { it.message.sourceId })

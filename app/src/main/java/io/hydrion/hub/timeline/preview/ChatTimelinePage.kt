@@ -1,11 +1,9 @@
 package io.hydrion.hub.timeline.preview
 
 import android.content.res.Resources
-import android.database.sqlite.SQLiteDatabase
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import io.hydrion.hub.R
 import io.hydrion.hub.model.*
 import io.hydrion.hub.timeline.*
@@ -18,62 +16,31 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun ChatTimelinePage(store: ThreadChatStore, thread: String) {
-    val revision by store.revision.collectAsState()
+internal fun ChatTimelinePage(store: RecordedTimelineSource, thread: String, revisions: kotlinx.coroutines.flow.StateFlow<Long>) {
+    val revision by revisions.collectAsState()
     TurnPageList(thread, refresh = revision, read = { previous, before, resources, zone ->
         store.timelinePage(thread, previous, TurnWindow.Before(before), resources, zone)
-    }, rail = remember(store, thread) { RecordedRailIndex(store, thread) }, navigate = { previous, move, resources, zone ->
+    }, navigate = { previous, move, resources, zone ->
         store.timelinePage(thread, previous, move, resources, zone)
     })
 }
 
-internal suspend fun ThreadChatStore.timelinePage(thread: String, previous: RecordedPage?, move: TurnWindow,
+internal suspend fun RecordedTimelineSource.timelinePage(thread: String, previous: RecordedPage?, move: TurnWindow,
     resources: Resources, zone: ZoneId, limit: Int = 24): RecordedPage =
-    readChatPage(thread, previous?.at, previous?.selection, move, resources, zone, limit)
+    (previous?.reader?.also { require(it.threadId == thread) } ?: openCardView(thread, previous?.at)).render(move, resources, zone, limit)
 
-// An explicit event watermark starts a new read with the selection current at open.
-internal suspend fun ThreadChatStore.page(thread: String, at: Long?, before: Long, resources: Resources,
+internal suspend fun RecordedTimelineSource.page(thread: String, at: Long?, before: Long, resources: Resources,
     zone: ZoneId, limit: Int = 24, move: TurnWindow = TurnWindow.Before(before)): RecordedPage =
-    readChatPage(thread, at, null, move, resources, zone, limit)
+    openCardView(thread, at).render(move, resources, zone, limit)
 
-private suspend fun ThreadChatStore.readChatPage(thread: String, at: Long?, previous: TimelinePageSelection?,
-    move: TurnWindow, resources: Resources, zone: ZoneId, limit: Int): RecordedPage = withContext(Dispatchers.IO) {
-    require(limit in 1..128)
-    val (snapshot, selection) = cardSnapshot(thread, at, previous)
-        ?: return@withContext RecordedPage(0, null, null, emptyList())
-    snapshot.use { reader ->
-        if (reader.readConnection.hasForkIndex()) return@use reader.forkPage(limit, resources, zone, move, selection)
-        val heads = reader.turnPage(move, limit)
-        val cards = heads.map { turn ->
-            reader.readConnection.projectChatTurn(TimelineTurn(turn.id, turn.seq, turn), reader.at, resources, zone, selection.byTurn[turn.id].orEmpty())
-        }
-        fun number(id: String?) = id?.let {
-            reader.readConnection.query("SELECT ordinal FROM evt WHERE eid=?", it).use { row ->
-                if (row.moveToFirst()) row.getLong(0) else null
-            }
-        }
-        val first = number(reader.firstId)
-        val last = number(reader.lastId)
-        RecordedPage(reader.at, reader.firstId, reader.lastId, cards,
-            railRange = if (first != null && last != null) first..last else null, selection = selection)
+private suspend fun RecordedTimelineView?.render(move: TurnWindow, resources: Resources, zone: ZoneId, limit: Int): RecordedPage {
+    val view = this ?: return RecordedPage(0, null, null, emptyList())
+    val window = view.cards(move, limit)
+    return withContext(Dispatchers.Default) {
+        RecordedPage(view.watermark, window.first, window.last, window.cards.map { it.projectChatTurn(resources, zone) },
+            window.cards.firstOrNull()?.recorded?.turn?.cursor, window.cards.lastOrNull()?.recorded?.turn?.cursor,
+            window.range, view)
     }
-}
-
-private suspend fun ThreadTurnSnapshot.forkPage(limit: Int, resources: Resources, zone: ZoneId, move: TurnWindow,
-    selection: TimelinePageSelection): RecordedPage {
-    val index = ForkTurnIndex(readConnection, at)
-    val window = index.turnPage(move, limit)
-    val cards = window.map { turn ->
-        val copies = index.copiedSourceIds(turn.id).mapNotNull { source ->
-            readConnection.readOptionalJson("body:$source")?.let(::readMessage)
-        }
-        readConnection.projectChatTurn(turn, at, resources, zone, selection.byTurn[turn.id].orEmpty(), copies)
-    }
-    val first = index.first()
-    val last = index.last()
-    return RecordedPage(at, first?.id, last?.id, cards, nextBefore = window.firstOrNull()?.cursor,
-        nextAfter = window.lastOrNull()?.cursor, railRange = if (first != null && last != null) first.cursor..last.cursor else null,
-        selection = selection)
 }
 
 private val spacing = Regex("""\s+""")
@@ -84,61 +51,48 @@ internal fun stepSummary(text: String): String {
     return sample.take(72).trimEnd().trimEnd { it.isHighSurrogate() } + "…"
 }
 
-private fun SQLiteDatabase.projectChatTurn(position: TimelineTurn, at: Long, resources: Resources, zone: ZoneId,
-    selection: List<SelectedChatRevision>, copies: List<Message> = emptyList()): StoredTurnCard {
+private fun TimelineCardFacts.projectChatTurn(resources: Resources, zone: ZoneId): StoredTurnCard {
+    val position = recorded.turn
     // The card renderer uses an undated heading for local copies that have no observed event.
     val turn = position.event ?: EventHead(seq = 0, id = position.id, kind = FactKind.TURN, turn = position.id, generation = null,
         parent = null, number = position.cursor, observedAtMs = -1, origin = Origin.CLIENT, clockRun = null,
         elapsedMs = null, subject = null, outcome = null, endedAtMs = null)
-    val events = query("SELECT * FROM evt WHERE turn=? AND seq<=? ORDER BY seq", turn.id, at).use { rows ->
-        buildList { while (rows.moveToNext()) add(rows.stored()) }
-    }
-    val inputs = events.filter { it.head.kind == FactKind.INPUT }
+    val inputs = events.filter { it.kind == FactKind.INPUT }
     val copiedReplies = copies.filter { it.role == Role.Assistant }.associateBy { "source:" + it.sourceId }
-    val generations = (copiedReplies.keys + events.filter { it.head.kind == FactKind.GENERATION }.map { it.head.id }).toList()
-    val writes = RequestWriteSnapshot.at(at, events, Stored::head) {
-        it.data.writtenToolSlots(it.head.kind)
-    }
-    val recorded = projectRecordedTurn(position, events, writes, selection, copies.map { it.sourceId })
+    val generations = (copiedReplies.keys + events.filter { it.kind == FactKind.GENERATION }.map { it.id }).toList()
     val requests = recorded.requests.associateBy { it.id }
     val selected = recorded.selected.mapTo(mutableSetOf()) { it.sourceId }
     val selectedVersion = recorded.selectedGeneration.takeIf { copies.isEmpty() }
         ?: generations.lastOrNull { it.removePrefix("source:") in selected } ?: generations.lastOrNull()
     val heading = inputs.firstOrNull { it.subject in selected } ?: inputs.firstOrNull()
-    // Always consult current source ownership, even when paging at an older event waterline.
-    // No request owns another copy of the input.
-    fun body(source: Stored?): Message? {
-        if (source == null || source.data.optBoolean("deleted")) return null
-        return readOptionalJson("body:" + source.subject)?.let(::readMessage)
-    }
+    fun body(source: EventHead?) = bodies[source?.subject]
     val copiedInput = copies.firstOrNull { it.role == Role.User }
     val headingBody = if (copiedInput != null && (heading == null || copiedInput.sourceId in selected && heading.subject !in selected))
         copiedInput else body(heading)
     val title = headingBody?.text?.takeIf(String::isNotBlank) ?: headingBody?.attachments?.firstOrNull()?.name
-        ?: resources.getString(if (heading?.data?.optBoolean("deleted") == true) R.string.chat_revision_deleted else R.string.timeline_preview_untitled)
-    val terminals = events.filter { it.head.kind == FactKind.ENTITY_END }.associateBy { it.head.parent }
-    val terminal = terminals[selectedVersion]?.head
+        ?: resources.getString(if (heading?.id in deleted) R.string.chat_revision_deleted else R.string.timeline_preview_untitled)
+    val terminals = events.filter { it.kind == FactKind.ENTITY_END }.associateBy { it.parent }
+    val terminal = terminals[selectedVersion]
     val outcome = terminal?.outcome?.let(Outcome::valueOf)
     val lines = buildList {
         for ((id, copy) in copiedReplies) {
             if (copy.text.isNotBlank()) add(CardLine("$id:copy", id, resources.getString(R.string.chat_fork_reply), copy.text, PhaseInk.TEXT, summary = stepSummary(copy.text)))
         }
-        for (event in events) {
-            val head = event.head
-            if (head.kind == FactKind.VERSION_DELETED || event.data.optBoolean("deleted")) {
+        for (head in events) {
+            if (head.kind == FactKind.VERSION_DELETED || head.id in deleted) {
                 add(CardLine(head.id, head.generation, resources.getString(if (head.kind == FactKind.VERSION_DELETED)
                     R.string.chat_revision_deletion else R.string.chat_revision_deleted), head.id + " · " + head.startStamp(zone), summary = head.startStamp(zone)))
                 continue
             }
             when (head.kind) {
-                FactKind.INPUT -> if (event != heading) {
-                    val text = body(event)?.text.orEmpty()
+                FactKind.INPUT -> if (head != heading) {
+                    val text = body(head)?.text.orEmpty()
                     add(CardLine(head.id, null, resources.getString(R.string.timeline_preview_input), text, summary = stepSummary(text)))
                 }
                 FactKind.GENERATION -> {
                     if (head.id in copiedReplies) continue
-                    val row = body(event) ?: continue
-                    val end = terminals[head.id]?.head
+                    val row = body(head) ?: continue
+                    val end = terminals[head.id]
                     val final = end?.outcome?.let(Outcome::valueOf)
                     val calls = row.toolSlots()
                     val blocks = row.replyBlocks(calls)
@@ -175,18 +129,10 @@ private fun SQLiteDatabase.projectChatTurn(position: TimelineTurn, at: Long, res
                     }
                 }
                 FactKind.REQUEST -> {
-                    var deletedInputs = 0
-                    val refs = query("""SELECT s.event,s.deleted FROM chat_input_ref r JOIN chat_source s ON s.source=r.source
-                        WHERE r.request=? ORDER BY r.position""", head.id).use { rows ->
-                        buildList {
-                            while (rows.moveToNext()) {
-                                val id = rows.getString(0)
-                                if (rows.getInt(1) == 1) {
-                                    deletedInputs++
-                                    add(resources.getString(R.string.chat_deleted_reference, id))
-                                } else add(id)
-                            }
-                        }
+                    val inputsForRequest = references[head.id].orEmpty()
+                    val deletedInputs = inputsForRequest.count { it.deleted }
+                    val refs = inputsForRequest.map {
+                        if (it.deleted) resources.getString(R.string.chat_deleted_reference, it.event) else it.event
                     }
                     val label = when (requests.getValue(head.id).evidence) {
                         RequestEvidence.WRITTEN -> R.string.chat_request_written
@@ -201,7 +147,7 @@ private fun SQLiteDatabase.projectChatTurn(position: TimelineTurn, at: Long, res
             }
         }
     }
-    val generationStart = events.firstOrNull { it.head.id == selectedVersion && it.head.id !in copiedReplies }?.head
+    val generationStart = events.firstOrNull { it.id == selectedVersion && it.id !in copiedReplies }
     fun time(h: EventHead?) = h?.elapsedMs?.let { ms -> h.clockRun?.let { RailTime(it,ms) } }
     val stamp = if (turn.observedAtMs < 0 && copies.isNotEmpty()) resources.getString(R.string.chat_fork_local_copy) else turn.startStamp(zone)
     return StoredTurnCard(turn, TurnLabels(title, stamp, lines), time(generationStart), time(terminal),

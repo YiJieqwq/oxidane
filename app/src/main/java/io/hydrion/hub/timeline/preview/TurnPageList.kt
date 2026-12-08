@@ -25,7 +25,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import io.hydrion.hub.R
-import io.hydrion.hub.model.TimelinePageSelection
+import io.hydrion.hub.timeline.RecordedTimelineView
 import io.hydrion.hub.timeline.TurnWindow
 import io.hydrion.hub.ui.LocalFollowPageSearch
 import io.hydrion.hub.ui.LocalSearchHitReveal
@@ -42,7 +42,7 @@ import kotlinx.coroutines.CancellationException
 
 internal data class RecordedPage(val at: Long, val first: String?, val last: String?, val cards: List<StoredTurnCard>,
     val nextBefore: Long? = cards.firstOrNull()?.turn?.seq, val nextAfter: Long? = cards.lastOrNull()?.turn?.seq,
-    val railRange: LongRange? = null, val selection: TimelinePageSelection? = null)
+    val railRange: LongRange? = null, val reader: RecordedTimelineView? = null)
 
 private data class RailSearch(val needle: String, val visit: Int, val items: List<PageSearchItem>)
 private data class RailBookmark(val page: RecordedPage, val index: Int, val offset: Int, val pin: String?,
@@ -54,7 +54,6 @@ private val bottomReadingGap = 20.dp
 @Composable
 internal fun TurnPageList(thread: String, read: suspend (RecordedPage?, Long, Resources, ZoneId) -> RecordedPage,
     refresh: Long = 0, navigate: (suspend (RecordedPage?, TurnWindow, Resources, ZoneId) -> RecordedPage)? = null,
-    rail: RecordedRailIndex? = null,
     live: @Composable (StoredTurnCard, Boolean, ZoneId) -> StoredTurnCard = { card, _, _ -> card },
 ) = key(thread, LocalConfiguration.current) {
     val resources = LocalContext.current.resources
@@ -266,9 +265,9 @@ internal fun TurnPageList(thread: String, read: suspend (RecordedPage?, Long, Re
                 }
             }
             val page = window
-            if (rail != null && loadedRevision == refresh && page?.railRange != null && !failed) key(thread, refresh, page.at) {
+            if (page?.reader != null && loadedRevision == refresh && page?.railRange != null && !failed) key(thread, refresh, page.reader) {
                 Box(Modifier.fillMaxSize().padding(top = readingTop, bottom = bottom)) {
-                    RecordedRailNavigator(thread, page, zone, pin ?: lastVisible, rail, begin = {
+                    RecordedRailNavigator(thread, page, zone, pin ?: lastVisible, requireNotNull(page.reader), begin = {
                         bookmark = RailBookmark(page, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset,
                             pin, reading?.timelineTurn, railSearch)
                         if (search != null && search.needle.isNotEmpty())

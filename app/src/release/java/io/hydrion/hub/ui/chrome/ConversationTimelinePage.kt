@@ -8,5 +8,7 @@ import io.hydrion.hub.model.LocalAssistant
 
 @Composable
 internal fun ConversationTimelinePage(chat: Conversation, assistant: LocalAssistant?, vm: HubViewModel) {
-    ChatTimelinePage(requireNotNull(vm.threadStore), chat.id)
+    requireNotNull(vm.threadStore).let { store ->
+        ChatTimelinePage(store, chat.id, store.revision)
+    }
 }
