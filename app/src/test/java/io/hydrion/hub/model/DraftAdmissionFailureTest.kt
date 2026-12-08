@@ -14,7 +14,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
-import androidx.core.content.FileProvider
 import androidx.lifecycle.viewModelScope
 import io.hydrion.hub.R
 import io.hydrion.hub.provider.ChatProtocol
@@ -82,13 +81,11 @@ class DraftAdmissionFailureTest : PlainChatFixture() {
     private fun open() {
         app = isolatedApp()
         val png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQrjoAAAHxAU4a9qNiAAAAAElFTkSuQmCC"
-        val authority = "${app.packageName}.images"
-        requireNotNull(app.contentResolver.acquireContentProviderClient(authority)).close()
         val dir = File(app.cacheDir, "copies").apply { mkdirs() }
         val file = File.createTempFile("admission-", ".png", dir)
         imageFile = file
         file.writeBytes(Base64.getDecoder().decode(png))
-        photo = Attachment("pixel", "pixel.png", FileProvider.getUriForFile(app, authority, file).toString(),
+        photo = Attachment("pixel", "pixel.png", app.draftPhotoUri(file).toString(),
             mimeType = "image/png", width = 1, height = 1)
         store = ThreadChatStore(AppRestoreStore.current(app).threads(app.filesDir))
         val initial = SavedWorkspace(history = listOf(other), unsent = target, drafts = mapOf(target.id to draft))

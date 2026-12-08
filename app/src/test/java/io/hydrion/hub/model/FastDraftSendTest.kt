@@ -8,7 +8,6 @@ import android.database.DatabaseUtils
 import android.graphics.Bitmap
 import android.os.Looper
 import androidx.compose.ui.test.*
-import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewModelScope
@@ -67,8 +66,6 @@ class FastDraftSendTest : PlainChatFixture() {
     }
 
     private fun photo(app: Application): Attachment {
-        val authority = "${app.packageName}.images"
-        requireNotNull(app.contentResolver.acquireContentProviderClient(authority)).close()
         val dir = File(app.cacheDir, "copies").apply { mkdirs() }
         val file = File.createTempFile("draft-conflict-", ".png", dir)
         imageFile = file
@@ -77,7 +74,7 @@ class FastDraftSendTest : PlainChatFixture() {
             bitmap.eraseColor(android.graphics.Color.BLUE)
             file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         } finally { bitmap.recycle() }
-        val uri = FileProvider.getUriForFile(app, authority, file)
+        val uri = app.draftPhotoUri(file)
         return Attachment("photo-a", "Draft photo.png", uri.toString(), mimeType = "image/png")
     }
 
