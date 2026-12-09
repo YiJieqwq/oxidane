@@ -6,7 +6,6 @@ import io.hydrion.hub.provider.chatProtocol
 import io.hydrion.hub.provider.chatProtocolIssue
 import io.hydrion.hub.provider.chatTemplate
 import io.hydrion.hub.provider.replayableAssistantOutput
-import io.hydrion.hub.provider.responsesHistory
 import io.hydrion.hub.provider.usesServerConversation
 import org.json.JSONException
 
@@ -58,7 +57,7 @@ internal fun nextContextPreview(
     val next = Message(role = Role.User, createdAt = 0L)
     val candidates = (messages + next).withinChatContext(anchor, limit)
     if (candidates.lastOrNull() !== next) return ContextPreview(PreviewScope.InvalidHistory)
-    val selectedHistory = candidates.responsesHistory().dropLast(1)
+    val selectedHistory = candidates.chatRequestHistory().dropLast(1)
     if (selectedHistory.any { row ->
             when (row.role) {
                 Role.Assistant -> !row.replayableAssistantOutput

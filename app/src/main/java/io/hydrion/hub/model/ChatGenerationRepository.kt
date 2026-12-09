@@ -9,7 +9,6 @@ import io.hydrion.hub.provider.externalModelId
 import io.hydrion.hub.provider.chatCompletionsRequest
 import io.hydrion.hub.provider.chatProtocolIssue
 import io.hydrion.hub.provider.chatProtocol
-import io.hydrion.hub.provider.responsesHistory
 import io.hydrion.hub.provider.responsesRequest
 import io.hydrion.hub.provider.route
 import io.hydrion.hub.provider.usesDeepSeekDialect
@@ -48,7 +47,7 @@ internal class ChatGenerationRepository(
                 CHAT_PROTOCOL_PARAMETER to protocol.name, "model" to model.externalModelId))
             val key = sessionKey(provider)
             provider.chatKeyIssue(model, key)?.let { error(it) }
-            val transcript = history.responsesHistory(request.continuesAssistant)
+            val transcript = history.chatRequestHistory(request.continuesAssistant)
             kotlinx.coroutines.currentCoroutineContext()[ChatDispatch]?.inputs = transcript
             val prepared = withContext(Dispatchers.IO) {
                 val attachments = transcript.filter { it.role == Role.User }.flatMap { it.attachments }

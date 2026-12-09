@@ -57,3 +57,24 @@ fun List<Message>.withinChatContext(anchor: String?, limit: Int?): List<Message>
     val context = if (anchor == null) this else dropWhile { it.id != anchor }
     return limit?.let(context::takeLast) ?: context
 }
+
+/** Select the replayable exchanges from an already context-bounded chat history. */
+fun List<Message>.chatRequestHistory(allowAssistantTail: Boolean = false): List<Message> {
+    val current = lastOrNull()
+    if (allowAssistantTail) {
+        require(current != null && (current.role == Role.User || (current.text.isNotBlank() &&
+            (current.status == Generation.Completed || current.status == Generation.Stopped)))) { "缺少可发送的对话上下文。" }
+    } else require(current?.role == Role.User) { "缺少本轮用户消息。" }
+    val excluded = mutableSetOf<String>()
+    forEachIndexed { index, message ->
+        if (message.role == Role.Assistant) {
+            val empty = message.text.isBlank() && message.imageKeys.isEmpty() && message.tool.isNullOrBlank()
+            if (message.status == Generation.Error || empty) {
+                excluded.add(message.id)
+                val promptId = message.replyTo ?: getOrNull(index - 1)?.takeIf { it.role == Role.User }?.id
+                if (!message.continuesAssistant) promptId?.let(excluded::add)
+            }
+        }
+    }
+    return filter { it.id !in excluded || it == current }
+}

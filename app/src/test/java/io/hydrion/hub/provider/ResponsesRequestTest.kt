@@ -1,5 +1,6 @@
 package io.hydrion.hub.provider
 
+import io.hydrion.hub.model.chatRequestHistory
 import io.hydrion.hub.model.Attachment
 import io.hydrion.hub.model.Generation
 import io.hydrion.hub.model.Message
@@ -72,9 +73,9 @@ class ResponsesRequestTest {
         val failed = answer.copy(id = "continuation", text = "Partial failed output", status = Generation.Error, continuesAssistant = true)
         val next = user.copy(id = "follow-up", text = "Continue")
         val turns = listOf(user, answer, failed, next)
-        assertEquals(listOf(user, answer, next), turns.responsesHistory())
-        assertTrue(runCatching { listOf(user, answer).responsesHistory() }.isFailure)
-        assertTrue(runCatching { turns.dropLast(1).responsesHistory(allowAssistantTail = true) }.isFailure)
+        assertEquals(listOf(user, answer, next), turns.chatRequestHistory())
+        assertTrue(runCatching { listOf(user, answer).chatRequestHistory() }.isFailure)
+        assertTrue(runCatching { turns.dropLast(1).chatRequestHistory(allowAssistantTail = true) }.isFailure)
     }
 
     @Test fun openAiReplaysVisibleTurnsAndOnlyUsersImagesAcrossProviderChanges() {

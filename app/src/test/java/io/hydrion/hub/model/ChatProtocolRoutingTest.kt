@@ -53,6 +53,29 @@ class ChatProtocolRoutingTest {
         }
     }
 
+    @Test fun previewAndDispatchedBodyFollowTheCoreHistorySelection() = runBlocking {
+        val first = question.copy(id = "original", text = "Original question")
+        val answer = Message(role = Role.Assistant, replyTo = first.id, text = "Valid answer")
+        val failed = answer.copy(id = "continuation", status = Generation.Error, text = "Failed continuation",
+            continuesAssistant = true)
+        val prior = listOf(first, answer, failed)
+        val expected = listOf(first, answer, question)
+        assertEquals(expected.map { it.id }, (prior + question).chatRequestHistory().map { it.id })
+        for (protocol in ChatProtocol.entries) {
+            val provider = provider(protocol)
+            val preview = nextContextPreview(prior, emptyMap(), null, null, model to provider, false)
+            assertEquals(expected.dropLast(1).map { it.id },
+                preview.rows.filter { it.disposition == PreviewDisposition.Included }.map { it.id })
+
+            val dispatch = Dispatch(ModelCatalog(listOf(provider)))
+            dispatch.repository.generate(Mode.Chat, reply(provider, protocol), false, prior + question).single()
+            val (used, request) = dispatch.prepared.single()
+            assertEquals(protocol, used)
+            val rows = request.body.getJSONArray(if (used == ChatProtocol.ChatCompletionsHttp) "messages" else "input")
+            assertEquals(expected.map { it.text }, (0 until rows.length()).map { rows.getJSONObject(it).getString("content") })
+        }
+    }
+
     @Test fun eachProtocolDispatchesItsOwnRequestAndRetainsItsRouteAcrossHistoryRestore() = runBlocking {
         val providers = ChatProtocol.entries.map(::provider)
         val dispatch = Dispatch(ModelCatalog(providers))

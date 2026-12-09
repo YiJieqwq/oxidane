@@ -1,5 +1,6 @@
 package io.hydrion.hub.provider
 
+import io.hydrion.hub.model.chatRequestHistory
 import io.hydrion.hub.model.Attachment
 import io.hydrion.hub.model.Message
 import io.hydrion.hub.model.Mode
@@ -46,6 +47,6 @@ internal fun ModelCatalog.chatCompletionsRequest(
     body.put("model", model.externalModelId).put("stream", true)
     val streamOptions = body.optJSONObject("stream_options") ?: JSONObject()
     body.put("stream_options", streamOptions.put("include_usage", true))
-    body.put("messages", chatTranscript(history.responsesHistory(allowAssistantTail), model, provider, protocol, attachmentData, systemPrompt))
+    body.put("messages", chatTranscript(history.chatRequestHistory(allowAssistantTail), model, provider, protocol, attachmentData, systemPrompt))
     return LocalModelRequest(model.name, headers, body, options, url)
 }

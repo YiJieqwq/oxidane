@@ -1,7 +1,7 @@
 package io.hydrion.hub.provider
 
 import io.hydrion.hub.model.Attachment
-import io.hydrion.hub.model.Generation
+import io.hydrion.hub.model.chatRequestHistory
 import io.hydrion.hub.model.Message
 import io.hydrion.hub.model.Mode
 import io.hydrion.hub.model.Role
@@ -35,31 +35,11 @@ internal fun ModelCatalog.responsesRequest(
         body.remove("stream")
         body.remove("background")
     } else body.put("stream", true)
-    body.put("input", chatTranscript(history.responsesHistory(allowAssistantTail), model, provider, protocol, attachmentData, systemPrompt))
+    body.put("input", chatTranscript(history.chatRequestHistory(allowAssistantTail), model, provider, protocol, attachmentData, systemPrompt))
     return LocalModelRequest(model.name, headers, body, options, url)
 }
 
 /** Drop failed exchanges and empty placeholders. A stopped reply's visible text stays in the transcript. */
-internal fun List<Message>.responsesHistory(allowAssistantTail: Boolean = false): List<Message> {
-    val current = lastOrNull()
-    if (allowAssistantTail) {
-        require(current != null && (current.role == Role.User || (current.text.isNotBlank() &&
-            (current.status == Generation.Completed || current.status == Generation.Stopped)))) { "缺少可发送的对话上下文。" }
-    } else require(current?.role == Role.User) { "缺少本轮用户消息。" }
-    val excluded = mutableSetOf<String>()
-    forEachIndexed { index, message ->
-        if (message.role == Role.Assistant) {
-            val empty = message.text.isBlank() && message.imageKeys.isEmpty() && message.tool.isNullOrBlank()
-            if (message.status == Generation.Error || empty) {
-                excluded.add(message.id)
-                val promptId = message.replyTo ?: getOrNull(index - 1)?.takeIf { it.role == Role.User }?.id
-                if (!message.continuesAssistant) promptId?.let(excluded::add)
-            }
-        }
-    }
-    return filter { it.id !in excluded || it == current }
-}
-
 internal fun chatTranscript(
     history: List<Message>, model: ProviderModel, provider: Provider, protocol: ChatProtocol,
     attachmentData: (Attachment) -> String, systemPrompt: String = ""

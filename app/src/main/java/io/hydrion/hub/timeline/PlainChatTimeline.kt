@@ -12,7 +12,7 @@ import io.hydrion.hub.model.Message
 import io.hydrion.hub.model.Mode
 import io.hydrion.hub.model.Role
 import io.hydrion.hub.provider.ChatProtocol
-import io.hydrion.hub.provider.responsesHistory
+import io.hydrion.hub.model.chatRequestHistory
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -216,7 +216,7 @@ internal class PlainChatTurn(
             sent = true
             return@record
         }
-        val transcript = history.responsesHistory()
+        val transcript = history.chatRequestHistory()
         val slices = mutableListOf<InputSlice>()
         if (input.length() != transcript.size) return@record
         for ((index, row) in transcript.withIndex()) {
