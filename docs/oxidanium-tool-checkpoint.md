@@ -9,6 +9,8 @@
 
 Ordinary chat creates a request before writing. On a confirmed local write the Android host appends a single `REQUEST_WRITTEN` child event. Its sequence is the first Timeline position that shows the write. The payload is empty for plain requests and lists only revision-local slots for confirmed tool results in that write. Call IDs and wire answers used for matching stay in memory. Provider acknowledgement remains a separate observation.
 
+A locally accepted WebSocket frame has a separate `REQUEST_ENQUEUED` child. Its parent identifies the request and its optional slots refer to confirmed results in the exact frame for this reply version. A failed enqueue or a missing receipt after interruption leaves the request unconfirmed. The regular WebSocket model still uses one connection per generation and the app offers its interactive question tool on HTTP. Format 1 readers predating this event reject archives containing it.
+
 Existing packages keep their original events. For older requests with a `TOOL_RESULTS_WRITTEN` child, its sequence supplies the write position. Older requests that only recorded the final written flag display an unknown write position. Packages containing `REQUEST_WRITTEN` need a reader that supports it. No SQLite schema migration is required.
 
 ## Inspector handoff

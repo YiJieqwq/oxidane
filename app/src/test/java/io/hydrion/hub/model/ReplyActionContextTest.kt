@@ -216,6 +216,7 @@ class ReplyActionContextTest : PlainChatFixture() {
             assertEquals(if (rejectedInEditor) 0 else 1, opens.get())
             assertEquals(if (at == At.Armed || at == At.AwaitEnqueue) 1L else 0L, count("REQUEST"))
             assertEquals(0L, count("REQUEST_WRITTEN"))
+            assertEquals(0L, count("REQUEST_ENQUEUED"))
             if (rejectedInEditor) {
                 assertEquals(chat.messages, saved().first.messages)
                 assertEquals(chat.versions, saved().first.versions)
@@ -264,6 +265,7 @@ class ReplyActionContextTest : PlainChatFixture() {
             }
             assertEquals(1, opens.get())
             assertEquals(if (protocol == ChatProtocol.ResponsesWebSocket) 0L else 1L, count("REQUEST_WRITTEN"))
+            assertEquals(if (protocol == ChatProtocol.ResponsesWebSocket) 1L else 0L, count("REQUEST_ENQUEUED"))
             assertEquals(Generation.Completed, saved().first.messages.last().status)
             assertEquals(route, saved().first.messages.last().remoteModel)
         }

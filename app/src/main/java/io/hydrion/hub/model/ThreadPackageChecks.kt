@@ -19,7 +19,8 @@ private fun SQLiteDatabase.none(sql: String) {
 
 private val packageKeys = mapOf(
     GENERATION to setOf("localCopy","deleted"), INPUT to setOf("localCopy","deleted","text","steer"),
-    REQUEST to setOf("delivery"), REQUEST_WRITTEN to setOf(TOOL_RESULT_SLOTS), TOOL_RESULTS_WRITTEN to setOf(TOOL_RESULT_SLOTS),
+    REQUEST to setOf("delivery"), REQUEST_ENQUEUED to setOf(TOOL_RESULT_SLOTS),
+    REQUEST_WRITTEN to setOf(TOOL_RESULT_SLOTS), TOOL_RESULTS_WRITTEN to setOf(TOOL_RESULT_SLOTS),
     ASSET to setOf("hash","size"), REQUEST_CONTEXT to setOf("text"),
     DISPATCH to setOf("attempt","settings","inputDigest","inputCount","observedResults","context"),
     ITEM_BEGIN to setOf("boundary","type","firstObservedResponse"),
@@ -102,7 +103,7 @@ internal fun packageReferences(db: SQLiteDatabase, dir: ThreadDirectory): Packag
     db.none("""SELECT 1 FROM chat_input_ref r JOIN evt e ON e.eid=r.request
         WHERE e.kind<>'REQUEST' OR r.position<0 LIMIT 1""")
     db.none("""SELECT 1 FROM evt w LEFT JOIN evt r ON r.eid=w.parent LEFT JOIN chat_source s ON s.event=w.gen
-        WHERE w.kind IN ('REQUEST_WRITTEN','TOOL_RESULTS_WRITTEN') AND
+        WHERE w.kind IN ('REQUEST_WRITTEN','TOOL_RESULTS_WRITTEN','REQUEST_ENQUEUED') AND
         (w.origin<>'CLIENT' OR w.subject IS NOT NULL OR w.source_event IS NOT NULL OR w.ordinal IS NOT NULL OR
          r.kind IS NOT 'REQUEST' OR r.origin<>'CLIENT' OR s.source IS NULL OR
          w.gen IS NOT r.gen OR r.parent IS NOT w.gen OR r.clock_run IS NULL OR r.clock_run IS NOT w.clock_run)
@@ -134,10 +135,10 @@ internal fun packageReferences(db: SQLiteDatabase, dir: ThreadDirectory): Packag
     }
     // Slot numbers name receipts on this exact source. A tombstone retains the reference, never the answer.
     val confirmedSlots = mutableMapOf<String, Set<Int>>()
-    val receiptKinds = db.query("SELECT parent,kind FROM evt WHERE kind IN ('REQUEST_WRITTEN','TOOL_RESULTS_WRITTEN')").use { rows ->
+    val receiptKinds = db.query("SELECT parent,kind FROM evt WHERE kind IN ('REQUEST_WRITTEN','TOOL_RESULTS_WRITTEN','REQUEST_ENQUEUED')").use { rows ->
         buildMap {
             while (rows.moveToNext()) require(put(rows.getString(0), FactKind.valueOf(rows.getString(1))) == null) {
-                "A request may have only one write receipt"
+                "A request may have only one transport receipt"
             }
         }
     }
@@ -189,12 +190,12 @@ internal fun packageReferences(db: SQLiteDatabase, dir: ThreadDirectory): Packag
                     val delivery = data.opt("delivery")
                     if (data.has("delivery")) require(delivery in setOf("written","unconfirmed","local"))
                     when (receiptKinds[id]) {
-                        REQUEST_WRITTEN -> require(delivery == "unconfirmed")
+                        REQUEST_WRITTEN, REQUEST_ENQUEUED -> require(delivery == "unconfirmed")
                         TOOL_RESULTS_WRITTEN -> require(delivery == "written")
                         else -> Unit
                     }
                 }
-                REQUEST_WRITTEN, TOOL_RESULTS_WRITTEN -> {
+                REQUEST_WRITTEN, TOOL_RESULTS_WRITTEN, REQUEST_ENQUEUED -> {
                     val slots = data.writtenToolSlots(kind)
                     val generation = requireNotNull(rows.getString(4))
                     if (slots.isNotEmpty() && generation !in deleted) {

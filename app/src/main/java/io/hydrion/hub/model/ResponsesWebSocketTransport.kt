@@ -128,6 +128,8 @@ internal class ResponsesWebSocketTransport(
                 val context = currentCoroutineContext()
                 val dispatch = context[ChatDispatch]
                 val requestId = dispatch?.beforeWrite()
+                val resultSlots = prepared.questions?.takeIf { requestId != null && it.hasSubmittedAnswers }
+                    ?.matchingResultSlots(JSONObject(payload), completions = false).orEmpty()
                 fun send(): Boolean {
                     context.ensureActive()
                     return socket.send(payload)
@@ -136,6 +138,7 @@ internal class ResponsesWebSocketTransport(
                     else dispatch.enqueueWebSocket(checkNotNull(requestId), ::send)
                 val accepted = wire?.enqueue(::enqueue) ?: enqueue()
                 if (!accepted) throw IOException("未能发送 WebSocket 对话请求。")
+                if (requestId != null) dispatch.enqueued(requestId, resultSlots)
             }
             while (true) {
                 val frame = withTimeoutOrNull(idleTimeoutMs) { incoming.receive() }

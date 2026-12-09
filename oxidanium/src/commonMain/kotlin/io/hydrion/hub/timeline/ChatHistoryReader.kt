@@ -26,9 +26,10 @@ interface RecordedThreadReader : AutoCloseable {
 
 data class SelectedChatRevision(val messageId: String, val sourceId: String, val version: Int)
 
-enum class RequestEvidence { UNCONFIRMED, LOCAL, WRITTEN, WRITE_SEQUENCE_UNKNOWN }
+enum class RequestEvidence { UNCONFIRMED, LOCAL, WRITTEN, WRITE_SEQUENCE_UNKNOWN, ENQUEUED }
 
-data class TimelineRequest(val id: String, val generation: String?, val evidence: RequestEvidence)
+data class TimelineRequest(val id: String, val generation: String?, val evidence: RequestEvidence,
+    val enqueuedToolSlots: Set<Int> = emptySet())
 
 /** Cursor is an event sequence for ordinary threads and a local ordinal in branches.
  * A surviving copy can have a stable turn ID before there is any local TURN event. */

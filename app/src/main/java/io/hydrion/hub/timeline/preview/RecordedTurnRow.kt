@@ -239,7 +239,11 @@ private fun StepLine(card: StoredTurnCard, line: CardLine, showRecordedStatus: B
                 if (call.pending) Text(stringResource(R.string.recorded_output_pending),
                     style = style.labelSmall, color = colors.onSurfaceVariant)
                 call.displayJson?.takeIf { line.summary == null }?.let { Text(it, style = style.bodySmall, fontFamily = FontFamily.Monospace) }
-                Text(stringResource(if (call.delivered) R.string.recorded_tool_written else R.string.recorded_tool_no_delivery),
+                Text(when {
+                    call.delivered -> stringResource(R.string.recorded_tool_written)
+                    call.queuedSlot != null -> stringResource(R.string.recorded_tool_enqueued, call.queuedSlot.toLong() + 1)
+                    else -> stringResource(R.string.recorded_tool_no_delivery)
+                },
                     style = style.labelSmall, color = colors.onSurfaceVariant)
             }
             if (showRecordedStatus && ink == PhaseInk.TEXT) {

@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 
 /** The Android card and the public reader use the same definition of evidence of a local write. */
 private fun SQLiteDatabase.requestEvidence(event: Stored, writes: RequestWriteSnapshot): RequestEvidence {
+    if (writes.enqueuedSlots(event.head.id) != null) return RequestEvidence.ENQUEUED
     if (writes.wasRequestWritten(event.head.id)) return RequestEvidence.WRITTEN
     return when (event.data.optString("delivery")) {
         "local" -> RequestEvidence.LOCAL
@@ -27,7 +28,7 @@ internal fun SQLiteDatabase.projectRecordedTurn(
     val sources = selected.mapTo(mutableSetOf()) { it.sourceId }
     val generation = events.lastOrNull { it.head.kind == FactKind.GENERATION && it.subject in sources }
     val requests = events.filter { it.head.kind == FactKind.REQUEST }.map {
-        TimelineRequest(it.head.id, it.head.generation, requestEvidence(it, writes))
+        TimelineRequest(it.head.id, it.head.generation, requestEvidence(it, writes), writes.enqueuedSlots(it.head.id).orEmpty())
     }
     val deletions = events.filter { it.head.kind == FactKind.VERSION_DELETED }.associateBy { it.head.parent }
     val deletedSources = events.filter { it.data.optBoolean("deleted") &&
@@ -71,7 +72,7 @@ internal class RecordedChatHistory(
         val turns = fork?.turnPage(window, limit) ?: reader.turnPage(window, limit).map { TimelineTurn(it.id, it.seq, it) }
         RecordedTurnPage(turns.map { turn ->
             val facts = db.query("""SELECT * FROM evt WHERE turn=? AND seq<=?
-                AND kind IN ('INPUT','GENERATION','REQUEST','REQUEST_WRITTEN','TOOL_RESULTS_WRITTEN','VERSION_DELETED') ORDER BY seq""", turn.id, watermark).use { rows ->
+                AND kind IN ('INPUT','GENERATION','REQUEST','REQUEST_WRITTEN','TOOL_RESULTS_WRITTEN','REQUEST_ENQUEUED','VERSION_DELETED') ORDER BY seq""", turn.id, watermark).use { rows ->
                 buildList { while (rows.moveToNext()) add(rows.stored()) }
             }
             val writes = RequestWriteSnapshot.at(watermark, facts, Stored::head) { it.data.writtenToolSlots(it.head.kind) }

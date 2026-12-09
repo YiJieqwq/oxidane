@@ -40,6 +40,9 @@
     <string name="recorded_output_pending">Latest output awaiting save</string>
     <string name="chat_revision_deleted">Deleted</string>
     <string name="chat_revision_deletion">Version deleted</string>
+    <string name="chat_request_enqueued">Request queued locally (WebSocket)</string>
+    <string name="chat_request_queued_results">Tool results %1$s</string>
+    <string name="recorded_tool_enqueued">Result #%1$d queued locally for follow-up</string>
     <string name="chat_request_written">Request written</string>
     <string name="chat_request_write_position_unknown">Request write recorded · position unknown</string>
     <string name="chat_request_local">Local generation</string>

@@ -2,6 +2,8 @@ package io.hydrion.hub.timeline
 
 import io.hydrion.hub.model.ToolResultDelivery
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -54,6 +56,25 @@ class RequestWriteSnapshotTest {
         assertTrue(at(20).wasRequestWritten("follow-up"))
         assertTrue(at(20).wasToolResultWritten("reply", 0, null))
         assertFalse(at(25).wasToolResultWritten("reply", 1, acknowledged))
+    }
+
+    @Test fun queuedResultsBelongToTheirExactRequestsWithoutBecomingWrites() {
+        val queued = first.copy(kind = FactKind.REQUEST_ENQUEUED)
+        val later = queued.copy(seq = 20, parent = "request-b")
+        val end = first.copy(seq = 30, kind = FactKind.ENTITY_END, parent = "reply")
+        fun at(seq: Long) = RequestWriteSnapshot.at(seq, listOf(queued, later, end), { it }) {
+            if (it == queued) emptySet() else setOf(0)
+        }
+        assertNull(at(9).enqueuedSlots("request-a"))
+        assertEquals(emptySet(), at(10).enqueuedSlots("request-a"))
+        assertNull(at(19).enqueuedSlots("request-b"))
+        assertEquals(setOf(0), at(20).enqueuedSlots("request-b"))
+        assertEquals(emptySet(), at(30).enqueuedSlots("request-a"))
+        assertTrue(at(30).wasToolResultEnqueued("reply", 0))
+        assertFalse(at(19).wasToolResultEnqueued("reply", 0))
+        assertFalse(at(30).wasToolResultEnqueued("other", 0))
+        assertFalse(at(30).wasRequestWritten("request-b"))
+        assertFalse(at(30).wasToolResultWritten("reply", 0, acknowledged))
     }
 
     @Test fun legacyAcknowledgementRequiresAVisibleEndForItsGenerationAndNoMeasuredReceipt() {

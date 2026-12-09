@@ -14,6 +14,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.time.ZoneOffset
 import java.util.concurrent.atomic.AtomicInteger
+import okhttp3.WebSocket
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -272,6 +273,122 @@ class NormalThreadToolDeliveryTest : PlainChatFixture() {
             inspect(sent, "Blue", true)
             assertEquals(2, questions.sent.size)
             assertEquals(2, attempts.get())
+        } finally {
+            screen.runOnIdle { owner.viewModelStore.clear() }
+        }
+    }
+
+    private enum class QueueBoundary { BeforeEnqueue, Rejected, ReceiptFailed, Accepted }
+
+    @Test fun savedResultSurvivesAClosedSocketBeforeEnqueue() = checkSocketReceipt(QueueBoundary.BeforeEnqueue)
+    @Test fun rejectedFrameKeepsTheResultWithoutAQueueReceipt() = checkSocketReceipt(QueueBoundary.Rejected)
+    @Test fun acceptedFrameKeepsItsExactResultEvenWithoutAProviderResponse() = checkSocketReceipt(QueueBoundary.Accepted)
+
+    @Test fun acceptedFrameWithFailedReceiptCommitRemainsUnconfirmed() = checkSocketReceipt(QueueBoundary.ReceiptFailed)
+
+    private fun checkSocketReceipt(boundary: QueueBoundary) {
+        val app = isolatedApp()
+        val questions = QuestionPeer(options = listOf("18°C", "20°C"))
+        val opens = AtomicInteger()
+        val attempts = AtomicInteger()
+        val socket = ResponsesWebSocketTransport(open = { request, listener ->
+            opens.incrementAndGet()
+            val peer = ResponsesWebSocketTransportTest.Socket(request, listener) { disconnect() }
+            if (boundary == QueueBoundary.BeforeEnqueue) peer.disconnect() else peer.open()
+            object : WebSocket by peer {
+                override fun send(text: String): Boolean {
+                    attempts.incrementAndGet()
+                    val frame = JSONObject(text)
+                    check(frame.getString("type") == "response.create")
+                    val inputs = frame.getJSONArray("input")
+                    val output = List(inputs.length(), inputs::getJSONObject).single { it.optString("type") == "function_call_output" }
+                    check(output.getString("call_id") == "shared-call")
+                    check(JSONObject(output.getString("output")).getJSONObject("answers").getJSONObject("pick").getString("value") == "18°C")
+                    return boundary != QueueBoundary.Rejected && peer.send(text)
+                }
+            }
+        })
+        // Ask via the supported HTTP UI. Route just its prepared, saved follow-up through the
+        // real WebSocket adapter; the product's protocol/tool availability is unchanged.
+        val stream: ChatStream = { _, prepared, reply ->
+            if (prepared.questions?.hasSubmittedAnswers == true) {
+                socket.stream(LocalModelRequest(prepared.model, prepared.headers, prepared.body, prepared.parameters,
+                    "https://api.openai.com/v1/responses", prepared.questions), reply)
+            } else questions.transport.stream(prepared, reply)
+        }
+        var vm = attach(app, null, stream)
+        try {
+            enableQuestions(vm)
+            val thread = vm.state.value.current.id
+            send("Synthetic temperature")
+            until { vm.questions.pending.value.size == 1 }
+            if (boundary == QueueBoundary.ReceiptFailed) {
+                requireNotNull(vm.threadStore).database(thread).use { db ->
+                    db.execSQL("""CREATE TRIGGER hub.synthetic_queue_failure BEFORE INSERT ON s_evt
+                        WHEN NEW.kind='REQUEST_ENQUEUED' BEGIN SELECT RAISE(ABORT,'synthetic receipt failure'); END""")
+                }
+            }
+            choose("18°C")
+            until { vm.state.value.current.messages.last().status == Generation.Error }
+            val accepted = boundary == QueueBoundary.Accepted
+            fun verify(store: ThreadChatStore) = runBlocking {
+                val reply = store.database(thread).use { it.readChat(thread).first.messages.last() }
+                val tool = reply.toolCalls.single()
+                assertEquals(ToolCallState.Completed, tool.state)
+                assertEquals(ToolResultDelivery.Unconfirmed, tool.delivery)
+                assertEquals("18°C", JSONObject(requireNotNull(tool.result)).getJSONObject("answers").getJSONObject("pick").getString("value"))
+                val requests = requireNotNull(store.openRecordedThread(thread)).use {
+                    it.page(TurnWindow.After(0), 1).turns.single().requests
+                }
+                val evidence = when (boundary) {
+                    QueueBoundary.BeforeEnqueue -> listOf(RequestEvidence.WRITTEN)
+                    QueueBoundary.Rejected, QueueBoundary.ReceiptFailed -> listOf(RequestEvidence.WRITTEN, RequestEvidence.UNCONFIRMED)
+                    QueueBoundary.Accepted -> listOf(RequestEvidence.WRITTEN, RequestEvidence.ENQUEUED)
+                }
+                assertEquals(evidence, requests.map { it.evidence })
+                assertTrue(requests.first().enqueuedToolSlots.isEmpty())
+                assertEquals(if (accepted) setOf(0) else emptySet(), requests.last().enqueuedToolSlots)
+                store.database(thread).use { db ->
+                    db.query("SELECT parent,gen,data FROM evt WHERE kind='REQUEST_ENQUEUED'").use { rows ->
+                        assertEquals(if (accepted) 1 else 0, rows.count)
+                        if (accepted) {
+                            assertTrue(rows.moveToFirst())
+                            assertEquals(requests.last().id, rows.getString(0))
+                            assertEquals("source:" + reply.sourceId, rows.getString(1))
+                            assertEquals("""{"toolResultSlots":[0]}""", rows.getString(2))
+                        }
+                    }
+                }
+                val card = store.page(thread, null, Long.MAX_VALUE, app.resources, ZoneOffset.UTC).cards.single()
+                val call = card.labels.lines.mapNotNull { it.call }.single()
+                assertFalse(call.delivered)
+                assertEquals(if (accepted) 0 else null, call.queuedSlot)
+            }
+            screen.runOnIdle { owner.viewModelStore.clear() }
+            vm = attach(app, null, stream)
+            screen.runOnIdle { vm.openConversation(thread) }
+            val reopened = requireNotNull(vm.threadStore)
+            verify(reopened)
+            if (accepted) {
+                val archive = File(app.filesDir, "queued-thread.zip")
+                val restored = ThreadChatStore(File(app.filesDir, "restored"), "queue-import")
+                runBlocking {
+                    ThreadTransfer(app, reopened).export(thread, archive)
+                    ThreadTransfer(app, restored).importThread(archive)
+                }
+                verify(restored)
+                screen.openConversationTimeline()
+                val toggle = "preview-toggle:turn:" + vm.state.value.current.messages.first().id
+                until { screen.onAllNodesWithTag(toggle, true).fetchSemanticsNodes().size == 1 }
+                screen.onNodeWithTag(toggle, true).performClick()
+                screen.onNodeWithText(app.getString(R.string.chat_request_enqueued)).assertExists()
+                screen.onNodeWithText(app.getString(R.string.chat_request_queued_results, "#1")).assertExists()
+                screen.onNodeWithText(app.getString(R.string.recorded_tool_enqueued, 1)).assertExists()
+            }
+            assertTrue(vm.questions.pending.value.isEmpty())
+            assertEquals(1, questions.sent.size)
+            assertEquals(1, opens.get())
+            assertEquals(if (boundary == QueueBoundary.BeforeEnqueue) 0 else 1, attempts.get())
         } finally {
             screen.runOnIdle { owner.viewModelStore.clear() }
         }

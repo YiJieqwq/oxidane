@@ -121,7 +121,8 @@ private fun TimelineCardFacts.projectChatTurn(resources: Resources, zone: ZoneId
                                         ToolCallState.Requested -> R.string.recorded_tool_proposed
                                         ToolCallState.Running -> R.string.recorded_tool_started
                                         ToolCallState.Incomplete -> R.string.recorded_tool_unknown
-                                    }), call.result, writes.wasToolResultWritten(head.id, step.slot, call.delivery))))
+                                    }), call.result, writes.wasToolResultWritten(head.id, step.slot, call.delivery),
+                                        queuedSlot = step.slot.takeIf { writes.wasToolResultEnqueued(head.id, it) })))
                             }
                         }
                     }
@@ -132,14 +133,20 @@ private fun TimelineCardFacts.projectChatTurn(resources: Resources, zone: ZoneId
                     val refs = inputsForRequest.map {
                         if (it.deleted) resources.getString(R.string.chat_deleted_reference, it.event) else it.event
                     }
-                    val label = when (requests.getValue(head.id).evidence) {
+                    val request = requests.getValue(head.id)
+                    val label = when (request.evidence) {
+                        RequestEvidence.ENQUEUED -> R.string.chat_request_enqueued
                         RequestEvidence.WRITTEN -> R.string.chat_request_written
                         RequestEvidence.LOCAL -> R.string.chat_request_local
                         RequestEvidence.UNCONFIRMED -> R.string.chat_request_unconfirmed
                         RequestEvidence.WRITE_SEQUENCE_UNKNOWN -> R.string.chat_request_write_position_unknown
                     }
-                    add(CardLine(head.id, head.generation, resources.getString(label), refs.joinToString(", "), summary = if (deletedInputs == 0) "" else
-                        resources.getString(R.string.timeline_deleted_inputs, deletedInputs)))
+                    add(CardLine(head.id, head.generation, resources.getString(label), refs.joinToString(", "), summary = listOfNotNull(
+                        request.enqueuedToolSlots.takeIf { it.isNotEmpty() }?.let { slots ->
+                            resources.getString(R.string.chat_request_queued_results, slots.sorted().joinToString { "#" + (it.toLong() + 1) })
+                        },
+                        if (deletedInputs > 0) resources.getString(R.string.timeline_deleted_inputs, deletedInputs) else null
+                    ).joinToString(" · ")))
                 }
                 else -> Unit
             }

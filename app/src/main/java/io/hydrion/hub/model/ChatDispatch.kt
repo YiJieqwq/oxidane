@@ -125,24 +125,30 @@ internal class ChatDispatch(private val store: ThreadChatStore, private val thre
         return key
     }
 
-    suspend fun written(request: String, resultSlots: Set<Int> = emptySet()) = withContext(Dispatchers.IO + NonCancellable) {
+    suspend fun written(request: String, resultSlots: Set<Int> = emptySet()) =
+        recordReceipt(request, FactKind.REQUEST_WRITTEN, "request-written:", resultSlots)
+
+    suspend fun enqueued(request: String, resultSlots: Set<Int>) =
+        recordReceipt(request, FactKind.REQUEST_ENQUEUED, "request-enqueued:", resultSlots)
+
+    private suspend fun recordReceipt(request: String, kind: FactKind, prefix: String, resultSlots: Set<Int>) = withContext(Dispatchers.IO + NonCancellable) {
         require(resultSlots.all { it >= 0 })
         val expected = synchronized(this@ChatDispatch) { if (request in requests) instance else null } ?: return@withContext
         store.finishIfPresent(thread) { db ->
             if (db.threadInstance(thread) != expected) return@finishIfPresent
             val declaration = db.query("""SELECT r.data FROM evt r WHERE r.eid=? AND r.kind='REQUEST'
                 AND r.parent=? AND r.gen=r.parent AND r.clock_run=? AND NOT EXISTS (
-                    SELECT 1 FROM evt w WHERE w.kind='REQUEST_WRITTEN' AND w.parent=r.eid)""",
+                    SELECT 1 FROM evt w WHERE w.kind IN ('REQUEST_WRITTEN','REQUEST_ENQUEUED') AND w.parent=r.eid)""",
                 request, "source:" + reply.sourceId, store.processId).use {
                 if (it.moveToFirst()) JSONObject(it.getString(0)).optString("delivery") else null
             }
             if (declaration != "unconfirmed") return@finishIfPresent
-            // One sequence marks the completed local write and exactly the results written with it.
+            // One sequence binds this observation to the results in that specific frame or body.
             val payload = JSONObject()
             if (resultSlots.isNotEmpty()) payload.put(TOOL_RESULT_SLOTS, JSONArray(resultSlots.sorted()))
             db.execSQL("""INSERT INTO evt(eid,kind,turn,gen,parent,observed,origin,data,clock_run,elapsed)
-                SELECT ?, 'REQUEST_WRITTEN', turn, gen, eid, ?, 'CLIENT', ?, clock_run, ?
-                FROM evt WHERE eid=?""", arrayOf<Any>("request-written:$request", System.currentTimeMillis(),
+                SELECT ?, ?, turn, gen, eid, ?, 'CLIENT', ?, clock_run, ?
+                FROM evt WHERE eid=?""", arrayOf<Any>(prefix + request, kind.name, System.currentTimeMillis(),
                 payload.toString(), elapsed(), request))
         }
     }
@@ -160,7 +166,7 @@ internal const val TOOL_RESULT_SLOTS = "toolResultSlots"
 
 internal fun JSONObject.writtenToolSlots(kind: FactKind): Set<Int> {
     if (!has(TOOL_RESULT_SLOTS)) {
-        require(kind == FactKind.REQUEST_WRITTEN) { "Missing tool result slots" }
+        require(kind == FactKind.REQUEST_WRITTEN || kind == FactKind.REQUEST_ENQUEUED) { "Missing tool result slots" }
         return emptySet()
     }
     val slots = getJSONArray(TOOL_RESULT_SLOTS)

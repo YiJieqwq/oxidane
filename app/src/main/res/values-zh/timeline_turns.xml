@@ -39,6 +39,9 @@
     <string name="recorded_output_pending">最新输出待保存</string>
     <string name="chat_revision_deleted">已删除</string>
     <string name="chat_revision_deletion">已删除版本</string>
+    <string name="chat_request_enqueued">WebSocket 请求已在本机入队</string>
+    <string name="chat_request_queued_results">工具结果 %1$s</string>
+    <string name="recorded_tool_enqueued">结果 #%1$d 已随续轮请求在本机入队</string>
     <string name="chat_request_written">请求已写出</string>
     <string name="chat_request_write_position_unknown">写出有记录 · 时间轴位置未知</string>
     <string name="chat_request_local">本地生成</string>

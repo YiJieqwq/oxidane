@@ -11,6 +11,7 @@ import org.json.JSONObject
 /** A byte-level HTTP fixture behind both production SSE readers. Both peers deliberately reuse the same call id. */
 internal class QuestionPeer(
     private val secondResponsesCallId: String? = null,
+    private val options: List<String> = listOf("Blue", "Green"),
     private val receipt: (Exchange) -> JSONObject? = { null },
 ) {
     data class Exchange(val host: String, val prompt: String, val body: JSONObject, val answer: JSONObject?)
@@ -39,7 +40,7 @@ internal class QuestionPeer(
         val exchange = Exchange(host, prompt, body, answer)
         sent += exchange
         val q = JSONObject().put("id", "pick").put("question", "Choose for $prompt")
-            .put("options", JSONArray(listOf("Blue", "Green")))
+            .put("options", JSONArray(options))
         val arguments = JSONObject().put("questions", JSONArray().put(q)).toString()
         val text = "Finished $prompt"
         fun frame(value: JSONObject) = "data: " + value + "\n\n"
