@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -24,7 +25,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.*
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -36,6 +39,7 @@ import io.hydrion.hub.R
 import io.hydrion.hub.ui.ThreadPageSearch
 import io.hydrion.hub.ui.theme.HubShapes
 import io.hydrion.hub.ui.theme.HubStyle
+import io.hydrion.hub.ui.theme.chatControlEdge
 import io.hydrion.hub.ui.theme.forChatText
 
 internal object ChatFieldMetrics {
@@ -127,7 +131,8 @@ internal fun TimelineSearchField(search: ThreadPageSearch, @StringRes hintRes: I
     } }
     val colors = MaterialTheme.colorScheme
     val hint = stringResource(hintRes)
-    val style = MaterialTheme.typography.bodyLarge.forChatText().copy(letterSpacing = .1.sp, color = colors.onSurface)
+    val ink = if (colors.darkChatPanel) HubStyle.DarkChatInk else colors.onSurface
+    val style = MaterialTheme.typography.bodyLarge.forChatText().copy(letterSpacing = .1.sp, color = ink)
     AdaptiveComposerField(search.input, style, opened >= .99f, widthToGain,
         leading = {
             IconButton({ fieldFocus.requestFocus(); keyboard?.show() }, Modifier.size(ChatFieldMetrics.FoldedTextStart - 8.dp, ChatFieldMetrics.SingleRowHeight)
@@ -158,7 +163,7 @@ internal fun TimelineSearchField(search: ThreadPageSearch, @StringRes hintRes: I
         LaunchedEffect(active) { if (active && transferFocus) fieldFocus.requestFocus() }
         if (!active) {
             Text(search.input.text.ifEmpty { hint }, Modifier.fillMaxWidth(), style = style,
-                color = if (search.input.text.isEmpty()) HubStyle.ComposerHint else colors.onSurface,
+                color = if (search.input.text.isEmpty()) HubStyle.ComposerHint else ink,
                 maxLines = lines, overflow = TextOverflow.Ellipsis)
         } else BasicTextField(search.input, search::edit,
             Modifier.fillMaxWidth().testTag("page-search-editor").focusRequester(fieldFocus).onFocusChanged { search.focused = it.isFocused }
@@ -175,32 +180,64 @@ internal fun TimelineSearchField(search: ThreadPageSearch, @StringRes hintRes: I
 }
 
 
-/** Measure both faces at the same width. Only the settled page owns the live input connection. */
+internal val EnvironmentStripHeight = 36.dp
+private val StripOverlap = 10.dp
+
 @Composable
-internal fun MorphingComposerSurface(modifier: Modifier, shape: Shape, color: Color, fraction: Float, searching: Boolean,
-    hasSearch: Boolean, search: @Composable () -> Unit, home: @Composable () -> Unit) {
-    Surface(modifier, shape = shape, color = color, contentColor = MaterialTheme.colorScheme.onSurface) {
-        if (!hasSearch) {
-            home()
-            return@Surface
+internal fun ComposerEnvironment(name: String?, modifier: Modifier) {
+    val title = stringResource(R.string.panel_work)
+    val label = name ?: stringResource(R.string.panel_unbound)
+    val colors = MaterialTheme.colorScheme
+    val darkChat = colors.darkChatPanel
+    Surface(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 10.dp),
+        color = if (darkChat) HubStyle.Raised else colors.surfaceContainerHighest,
+        contentColor = if (darkChat) HubStyle.DarkChatInk else colors.onSurface,
+        shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
+    ) {
+        Row(Modifier.padding(bottom = StripOverlap).testTag("composer-environment")
+            .clearAndSetSemantics { contentDescription = "$title, $label" }
+            .heightIn(min = EnvironmentStripHeight).padding(horizontal = 14.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_header_environment), null, Modifier.size(16.dp))
+            Text(label, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        val showHome = !searching || fraction < 1f
-        val showSearch = searching || fraction > 0f
-        Layout(content = {
-            if (showHome) Box(propagateMinConstraints = true) { home() }
-            if (showSearch) Box(propagateMinConstraints = true) { search() }
-        }) { children, limits ->
-            val editor = if (showHome) children.first().measure(limits) else null
-            val field = if (showSearch) children.last().measure(limits) else null
-            val height = when {
-                editor == null -> requireNotNull(field).height
-                field == null -> editor.height
-                else -> androidx.compose.ui.util.lerp(editor.height, field.height, fraction)
+    }
+}
+
+/** The picker, message fades and insets see one dock, including the exposed part of the strip. */
+@Composable
+internal fun MorphingComposerSurface(modifier: Modifier, environment: @Composable () -> Unit, darkChat: Boolean,
+    shape: Shape, color: Color, fraction: Float, searching: Boolean,
+    hasSearch: Boolean, search: @Composable () -> Unit, home: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val edge = if (darkChat) Modifier.chatControlEdge(shape) else Modifier.border(.66.dp, HubStyle.ComposerBorder, shape)
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(-StripOverlap)) {
+        environment()
+        Surface(Modifier.fillMaxWidth().testTag("composer-capsule").then(edge), shape = shape, color = color,
+            contentColor = if (darkChat) HubStyle.DarkChatInk else colors.onSurface) {
+            if (!hasSearch) {
+                home()
+                return@Surface
             }
-            layout(limits.maxWidth, height) {
-                // Hand off the two captions late, without drawing two legible strings atop each other.
-                editor?.placeRelativeWithLayer(0, 0) { alpha = ((.88f - fraction) / .26f).coerceIn(0f, 1f) }
-                field?.placeRelativeWithLayer(0, height - field.height) { alpha = ((fraction - .84f) / .16f).coerceIn(0f, 1f) }
+            val showHome = !searching || fraction < 1f
+            val showSearch = searching || fraction > 0f
+            Layout(content = {
+                if (showHome) Box(propagateMinConstraints = true) { home() }
+                if (showSearch) Box(propagateMinConstraints = true) { search() }
+            }) { children, limits ->
+                val editor = if (showHome) children.first().measure(limits) else null
+                val field = if (showSearch) children.last().measure(limits) else null
+                val height = when {
+                    editor == null -> requireNotNull(field).height
+                    field == null -> editor.height
+                    else -> androidx.compose.ui.util.lerp(editor.height, field.height, fraction)
+                }
+                layout(limits.maxWidth, height) {
+                    // Hand off the two captions late, without drawing two legible strings atop each other.
+                    editor?.placeRelativeWithLayer(0, 0) { alpha = ((.88f - fraction) / .26f).coerceIn(0f, 1f) }
+                    field?.placeRelativeWithLayer(0, height - field.height) { alpha = ((fraction - .84f) / .16f).coerceIn(0f, 1f) }
+                }
             }
         }
     }

@@ -39,6 +39,8 @@ import androidx.compose.ui.unit.*
 import io.hydrion.hub.R
 import io.hydrion.hub.model.Mode
 import io.hydrion.hub.model.RemoteModel
+import io.hydrion.hub.ui.composer.darkChatPanel
+import io.hydrion.hub.ui.theme.HubStyle
 import kotlin.math.roundToInt
 
 internal class ChatModelPickerState {
@@ -176,9 +178,13 @@ internal fun ChatModelPicker(
         PickerBubbleLayout(
             picker = picker, face = face, origin = origin, hideForReturn = hideForReturn,
             modelBrowseProgress = modelBrowseProgress, browsingModels = picker.modelListNavigation,
-            listColor = colors.surface,
-            effortColor = if (dark) Color(0xFF2A2B2E) else Color(0xFFF8F8F8),
-            effortBorder = Color(0xFF3E3E3E),
+            listColor = if (colors.darkChatPanel) HubStyle.DarkChatControl else colors.surface,
+            effortColor = when {
+                colors.darkChatPanel -> HubStyle.DarkChatControl
+                dark -> Color(0xFF2A2B2E)
+                else -> Color(0xFFF8F8F8)
+            },
+            effortBorder = if (colors.darkChatPanel) HubStyle.DarkChatControlRim else Color(0xFF3E3E3E),
             modifier = Modifier.fillMaxSize().testTag("chat-picker-viewport"),
             paneTitle = select,
         ) {

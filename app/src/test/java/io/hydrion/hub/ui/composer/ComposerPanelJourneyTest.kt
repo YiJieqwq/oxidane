@@ -54,6 +54,7 @@ import io.hydrion.hub.ui.HydrionApp
 import io.hydrion.hub.ui.messages.MessageStyleStore
 import io.hydrion.hub.ui.messages.MessageTone
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Rule
@@ -167,11 +168,12 @@ class ComposerPanelJourneyTest {
     private fun backingPixel(box: Rect, frame: Bitmap = windowFrame()): Int = frame.getPixel(
         (box.left + 4 * ui.density.density).roundToInt(), box.center.y.roundToInt())
 
-    private val editorBacking = 0xFF1C1C1C.toInt()
-    private val controlBacking = 0xFF262B2D.toInt()
+    private val editorBacking = 0xFF1B1B1B.toInt()
+    private val controlBacking = 0xFF1B1B1B.toInt()
+    private val toolsBacking = 0xFF202020.toInt()
     private val lightMessageBacking = 0xFF303030.toInt()
-    private val editorRim = 0xFF303030.toInt()
-    private val controlRim = 0xFF353839.toInt()
+    private val editorRim = 0xFF252525.toInt()
+    private val controlRim = 0xFF252525.toInt()
     private val editorHint = 0xFFAFAFAF.toInt()
     private val lightMessageRim = 0xFF4F4F4F.toInt()
 
@@ -656,8 +658,8 @@ class ComposerPanelJourneyTest {
         tag("chat-composer-attach").performTouchInput { click() }
         tag("chat-attachments-handle").assertIsDisplayed()
         val attachmentFrame = windowFrame()
-        assertEquals("Attachments retain their original panel fill", 0xFF303030.toInt(), backingPixel(shell, attachmentFrame))
-        assertEquals("Attachments retain their original panel outline", 0xFF4F4F4F.toInt(),
+        assertEquals("Attachments use the chat fill", controlBacking, backingPixel(shell, attachmentFrame))
+        assertEquals("Attachments use the chat outline", controlRim,
             attachmentFrame.getPixel(shell.center.x.roundToInt(), shell.top.roundToInt()))
         val clock = ui.mainClock
         val heights = mutableListOf(shell.height)
@@ -790,6 +792,7 @@ class ComposerPanelJourneyTest {
         rail.performTouchInput { click(Offset(width * .97f, centerY)) }
         tag("chat-model-effort-title").assertTextEquals("Max")
         val open = bounds("chat-picker-bubble")
+        assertTrue("The open picker clears the environment", open.bottom < checkEnvironmentDock().top)
         val track = bounds("chat-model-effort")
         val dp = ui.density.density
         val knob = Offset(track.right - 27f * dp, track.center.y)
@@ -960,7 +963,8 @@ class ComposerPanelJourneyTest {
         val scale = host.resources.displayMetrics.density
         assertEquals(12f * scale, open.left, 1f)
         assertEquals(original.bottom, open.bottom, 1f)
-        assertEquals("Long list stops at the window cap", windowFrame().height * .8f, open.height, 2f)
+        val strip = checkEnvironmentDock()
+        assertEquals("Long list and strip stop at the window cap", windowFrame().height * .8f, open.bottom - strip.top, 2f)
         assertTrue(open.top > header.bottom && open.height > original.height * 2)
         assertEquals(header, bounds("floating-header"))
         tag("chat-model-search-field").assertIsNotFocused()
@@ -1255,7 +1259,7 @@ class ComposerPanelJourneyTest {
         assertEquals("Unfocused search edge", controlRim, edge)
         val row = bounds(rowTag)
         tag(rowTag).assertIsSelected()
-        assertEquals("Selected chat model", 0xFF2B323A.toInt(),
+        assertEquals("Selected chat model", 0xFF303030.toInt(),
             frame.getPixel((row.left + 3f * dp).roundToInt(), row.center.y.roundToInt()))
         val hint = ui.onNodeWithText(ui.activity.getString(R.string.chat_panel_model_search_hint), useUnmergedTree = true)
         assertTrue("Placeholder against the recessed fill", ColorUtils.calculateContrast(textColor(hint), fill) >= 4.5)
@@ -1785,6 +1789,171 @@ class ComposerPanelJourneyTest {
         }
     }
 
+    private fun checkEnvironmentDock(): Rect {
+        val strip = tag("composer-environment").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val box = shell
+        assertEquals("Strip touches the editor", box.top, strip.bottom, 1f)
+        assertEquals(10f * ui.density.density, strip.left - box.left, 1f)
+        assertEquals(10f * ui.density.density, box.right - strip.right, 1f)
+        return strip
+    }
+
+    private fun checkSendColors(enabled: Boolean) {
+        val send = tag("chat-composer-send")
+        if (enabled) send.assertIsEnabled() else send.assertIsNotEnabled()
+        val face = bounds("chat-composer-action-face").roundToIntRect()
+        val button = bounds("chat-composer-send")
+        assertEquals(30f * ui.density.density, face.width.toFloat(), 1f)
+        assertTrue("Tap area surrounds the painted face", button.width > face.width && button.height > face.height)
+        val bitmap = windowFrame()
+        val fill = if (enabled) 0xFF2B67C5.toInt() else 0xFF234170.toInt()
+        val ink = if (enabled) 0xFFF8FAFC.toInt() else 0xFF8D8D8D.toInt()
+        assertEquals(fill, bitmap.getPixel(face.left + face.width / 5, face.center.y))
+        assertEquals(ink, bitmap.getPixel(face.center.x, face.center.y))
+    }
+
+    private fun createWorkspace(name: String) = runBlocking {
+        val store = vm.environments
+        // A simulated install can outlive a configuration. Use its one allowed container.
+        if (store.catalog().containers.isEmpty()) store.saveContainer(null, "Test", null)
+        store.createEnvironment(store.catalog().containers.single().id, name)
+        store.catalog().environments.single { it.name == name }
+    }
+
+    private fun selectWorkspace(name: String) {
+        toolbox.performClick()
+        tag("panel-action:Environment").performScrollTo().performClick()
+        val choice = hasText(name) and hasClickAction() and hasAnyAncestor(isDialog())
+        ui.waitUntil(5_000) { ui.onAllNodes(choice).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(choice).performClick()
+        waitForEnvironment(name)
+    }
+
+    private fun waitForEnvironment(name: String) {
+        val title = ui.activity.getString(R.string.panel_work)
+        val strip = hasTestTag("composer-environment") and hasContentDescription("$title, $name")
+        ui.waitUntil(5_000) { ui.onAllNodes(strip, true).fetchSemanticsNodes().isNotEmpty() }
+        checkEnvironmentDock()
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w320dp-h660dp-night-xhdpi")
+    fun longWorkspacesStayOnOneLineInBothModesBeforeTheFirstSend() {
+        val name = "Development workspace with a very long descriptive name"
+        createWorkspace(name)
+        ui.runOnIdle { vm.newConversation() }
+        val size = checkEnvironmentDock().size
+        ui.runOnIdle { vm.setDraft("Test") }
+        selectWorkspace(name)
+        back()
+        ui.runOnIdle { vm.setDraft("") }
+        for (mode in listOf(Mode.Chat, Mode.Image, Mode.Chat)) {
+            ui.onNode(hasText(mode.name) and hasAnyAncestor(hasTestTag("floating-header"))).performClick()
+            waitForEnvironment(name)
+            val strip = checkEnvironmentDock()
+            assertEquals(size.height, strip.height, 0f)
+            // The empty Chat dock uses 34dp margins and the Image dock uses 35dp.
+            val extraInset = if (mode == Mode.Image) 2 * ui.density.density else 0f
+            assertEquals(size.width - extraInset, strip.width, 1f)
+            val layouts = mutableListOf<TextLayoutResult>()
+            ui.onNode(hasText(name) and hasAnyAncestor(hasTestTag("composer-environment")), true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals(1, layouts.single().lineCount)
+            assertTrue(layouts.single().isLineEllipsized(0))
+            assertTwoPixelChatRim(windowFrame(), shell.roundToIntRect(), mode.name, editorRim, editorBacking)
+            checkSendColors(false)
+            capture("web-narrow-$mode")
+        }
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w393dp-h851dp-night-xxhdpi")
+    fun environmentFollowsTheActiveThreadAndEveryComposerPage() {
+        val label = "Oxidane"
+        val environment = createWorkspace(label)
+        val previous = vm.state.value.current.id
+        val original = vm.state.value.let { state -> state.assistants.first { it.id == state.current.assistantId } }
+        try {
+            ui.runOnIdle { check(vm.renameAssistant(original.id, "Oxidane")) }
+            verifyWorkspacePages(label, environment.id, previous)
+        } finally {
+            ui.runOnIdle { check(vm.renameAssistant(original.id, original.name)) }
+        }
+    }
+
+    private fun verifyWorkspacePages(label: String, environmentId: String, previous: String) {
+        ui.runOnIdle { vm.newConversation() }
+        val replyId = ui.seedStoppedReply(vm, "今天从哪里开始？", "Oxidane", search = "禁用", imageTool = "禁用")
+        ui.runOnIdle {
+            check(vm.editMessage(replyId, "先把想法写下来。等落笔了，再一起慢慢打磨。"))
+            vm.rename(vm.state.value.current.id, "设计笔记")
+            vm.setDraft("")
+        }
+        fun expectLabel(value: String) {
+            waitForEnvironment(value)
+            val bounds = bounds("composer-environment")
+            val x = (bounds.right - 18 * ui.density.density).roundToInt()
+            assertEquals(0xFF303030.toInt(), windowFrame().getPixel(x, bounds.center.y.roundToInt()))
+        }
+        fun hideKeyboard() {
+            keyboard(0)
+            ui.waitForIdle()
+            if (editor.fetchSemanticsNode().config[SemanticsProperties.Focused]) back()
+        }
+        val unbound = ui.activity.getString(R.string.panel_unbound)
+        expectLabel(unbound)
+        val folded = checkEnvironmentDock()
+        checkSendColors(false)
+        tag("chat-composer-attach").performTouchInput { click() }
+        tag("chat-attachments-page").assertIsDisplayed()
+        expectLabel(unbound)
+        back()
+        editor.performClick()
+        keyboard(260)
+        editor.assertIsFocused()
+        checkSendColors(false)
+        assertTrue("Follows IME expansion", checkEnvironmentDock().width > folded.width)
+        val message = "试试这个配色吧。"
+        editor.performTextInput(message)
+        checkSendColors(true)
+        hideKeyboard()
+        selectWorkspace(label)
+        expectLabel(label)
+        back()
+        editor.assertTextEquals(message)
+        checkSendColors(true)
+        expectLabel(label)
+        capture("web-draft")
+        tag("chat-composer-attach").performClick()
+        tag("chat-attachments-page").assertIsDisplayed()
+        expectLabel(label)
+        capture("web-attachments")
+        back()
+        for (page in listOf("tools", "model")) {
+            openPanel(page)
+            tag("chat-$page-grip").assertIsDisplayed()
+            expectLabel(label)
+            capture("web-$page")
+            back()
+            editor.assertTextEquals(message)
+        }
+        editor.performTextClearance()
+        hideKeyboard()
+        expectLabel(label)
+        checkSendColors(false)
+        capture("web-folded")
+        editor.performClick()
+        keyboard(260)
+        editor.assertIsFocused()
+        expectLabel(label)
+        checkSendColors(false)
+        capture("web-expanded")
+        hideKeyboard()
+        runBlocking { vm.environments.renameEnvironment(environmentId, "Workshop") }
+        expectLabel("Workshop")
+        ui.runOnIdle { vm.openConversation(previous) }
+        expectLabel(unbound)
+        editor.assertTextEquals(draft)
+    }
+
     @Test fun darkChatComposerUsesTwoPhysicalPixelsAtXhdpi() = checkChatOutline("xhdpi")
 
     @Test @Config(qualifiers = "en-rUS-w393dp-h851dp-night-mdpi")
@@ -1794,6 +1963,7 @@ class ComposerPanelJourneyTest {
         val hint = ui.activity.getString(R.string.chat_message_hint, vm.state.value.composerAssistantName)
         fun checkDock(name: String, empty: Boolean): Rect {
             val bounds = shell
+            checkEnvironmentDock()
             val frame = windowFrame()
             assertTwoPixelChatRim(frame, bounds.roundToIntRect(), "$density $name editor", editorRim, editorBacking)
             if (name == "folded") {
@@ -1807,7 +1977,7 @@ class ComposerPanelJourneyTest {
                 assertEquals("$name placeholder ink", editorHint, textColor(label))
             } else {
                 ui.onNodeWithText(hint, useUnmergedTree = true).assertDoesNotExist()
-                assertEquals("Typed draft ink", 0xFFF5F5F5.toInt(), textColor(editor.assertTextEquals(draft)))
+                assertEquals("Typed draft ink", 0xFFEDEDED.toInt(), textColor(editor.assertTextEquals(draft)))
             }
             capture("composer-$density-$name", frame, "HYDRION_COMPOSER_OUTLINE_FRAMES")
             return bounds
@@ -1865,16 +2035,17 @@ class ComposerPanelJourneyTest {
             val frame = windowFrame()
             val gap = (frame.height - box.bottom) / dp - navDp
             assertEquals("$panel gap above the visible navigation bar", 8f, gap, .5f)
-            assertEquals("$panel keeps its own fill", controlBacking, backingPixel(box, frame))
+            val panelFill = if (panel == "tools") toolsBacking else controlBacking
+            assertEquals("$panel keeps its own fill", panelFill, backingPixel(box, frame))
             if (panel == "model") {
                 val hint = ui.onNodeWithText(ui.activity.getString(R.string.chat_panel_model_search_hint), useUnmergedTree = true)
-                assertEquals("Model search keeps its original hint", 0xFFBFBFBF.toInt(), textColor(hint.assertIsDisplayed()))
+                assertEquals("Model search uses the editor hint", editorHint, textColor(hint.assertIsDisplayed()))
             }
             val bottom = box.bottom.roundToInt() - 1
-            val panelStrokeWidth = ceil(.66f * dp).toInt()
+            val panelStrokeWidth = 2
             val centerX = box.center.x.roundToInt()
             for (dy in 0 until panelStrokeWidth) assertEquals("$panel keeps its outline", stroke, frame.getPixel(centerX, bottom - dy))
-            assertEquals("$panel fill after the original stroke width", controlBacking, frame.getPixel(centerX, bottom - panelStrokeWidth))
+            assertEquals("$panel fill after the feathered edge", panelFill, frame.getPixel(centerX, bottom - 4))
             // Three dp into a 24 dp corner, the outer arc starts about 12.4 dp from the side.
             val depth = (3f * dp).roundToInt()
             val corners = listOf(box.top.roundToInt() + depth, bottom - depth).flatMap { y ->
@@ -1965,8 +2136,10 @@ class ComposerPanelJourneyTest {
                 val sampled = if (i == 8) windowFrame() else null
                 if (sampled != null) {
                     val fill = Color.green(backingPixel(shell, sampled))
-                    assertTrue("$panel fill lies between the editor and panel during a held drag",
-                        fill > Color.green(editorBacking) && fill < Color.green(controlBacking))
+                    if (panel == "tools") {
+                        assertTrue("Tools transition between the two fills during a held drag",
+                            fill > Color.green(editorBacking) && fill < Color.green(toolsBacking))
+                    } else assertEquals("No model background flash", Color.green(editorBacking), fill)
                 }
                 capture("grip-$panel-" + i.toString().padStart(2, '0'), sampled)
             }
@@ -2068,6 +2241,7 @@ class ComposerPanelJourneyTest {
                 val sampled = windowFrame()
                 capture("$name-" + (i + 1).toString().padStart(2, '0'), sampled)
                 val current = shell
+                checkEnvironmentDock()
                 // The floating model controls cast a shadow above the editor. The bottom stroke stays unobscured.
                 val rim = sampled.getPixel(current.center.x.roundToInt(), current.bottom.roundToInt() - 1)
                 val fraction = (current.width - parked.width) / (wide.width - parked.width)
@@ -2085,7 +2259,7 @@ class ComposerPanelJourneyTest {
                 }
                 checkPaint("outline", editorRim, controlRim, rim)
                 if (i == 8 || i == 25) {
-                    checkPaint("backing", editorBacking, controlBacking, backingPixel(current, sampled))
+                    checkPaint("backing", editorBacking, if ("tools" in name) toolsBacking else controlBacking, backingPixel(current, sampled))
                     capture("$name-" + if (i == 8) "moving" else "settled", sampled, "HYDRION_COMPOSER_OUTLINE_FRAMES")
                 }
                 val prev = path.last()
@@ -2246,13 +2420,13 @@ class ComposerPanelJourneyTest {
 
         val frame = windowFrame()
         val drawable = ui.activity.getDrawable(R.drawable.ic_chat_toolbox)!!
-        assertEquals((22f * density).roundToInt(), drawable.intrinsicWidth)
-        assertEquals((22f * density).roundToInt(), drawable.intrinsicHeight)
-        val unit = density * 22f / 24f
+        assertEquals((20f * density).roundToInt(), drawable.intrinsicWidth)
+        assertEquals((20f * density).roundToInt(), drawable.intrinsicHeight)
+        val unit = density * 20f / 24f
         val left = area.center.x - 3f * density - 12f * unit
         val top = area.center.y - 12f * unit
         fun pixel(x: Float, y: Float) = frame.getPixel((left + x * unit).toInt(), (top + y * unit).toInt())
-        val ink = Color.rgb(0xF8, 0xFA, 0xFC)
+        val ink = Color.rgb(0xD1, 0xD5, 0xDB)
         val background = pixel(0f, 12f)
         fun hasInkIn(xs: IntRange, ys: IntRange) =
             xs.any { x -> ys.any { y -> pixel(x.toFloat(), y.toFloat()) == ink } }

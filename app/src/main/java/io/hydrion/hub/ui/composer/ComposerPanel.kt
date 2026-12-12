@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.TransformOrigin
@@ -105,6 +106,7 @@ internal fun ComposerPanelBody(
     val currentClock by rememberUpdatedState(clock)
     val isRequested by rememberUpdatedState(requested)
     val pull = remember { PanelPull({ currentClock }, { isRequested }) }
+    val window = LocalWindowInfo.current
     val bottom = WindowInsets.ime.union(WindowInsets.navigationBars)
     val bars = WindowInsets.statusBars
     val navigation = WindowInsets.navigationBars
@@ -133,11 +135,11 @@ internal fun ComposerPanelBody(
             }
             val p = clock?.progress ?: 0f
             val inset = bottom.getBottom(this)
-            val windowHeight = limits.maxHeight + inset + bottomGap.roundToPx()
+            val roomBelowStrip = limits.maxHeight + inset + bottomGap.roundToPx()
             val keyboardHeight = (inset - navigation.getBottom(this)).coerceAtLeast(0)
-            // The cap is relative to the window. A tall list gives up space below its fixed
-            // header when search opens the IME; a short list uses only its measured height.
-            val windowCap = (windowHeight * .8f).roundToInt()
+            // Leave the same fifth of the window above the entire dock, including the strip.
+            // Its measured height (including font scaling) is already excluded from limits.
+            val windowCap = (roomBelowStrip - (window.containerSize.height * .2f).roundToInt()).coerceAtLeast(0)
             val available = (limits.maxHeight - bars.getTop(this)).coerceAtLeast(0)
             val cap = (windowCap - keyboardHeight).coerceIn(available / 2, available).coerceAtMost(windowCap)
             val targetWidth = (limits.maxWidth + 2 * (sideInset.roundToPx() - expandedSide.roundToPx())).coerceAtLeast(0)
@@ -373,7 +375,8 @@ internal fun PanelGrip(id: String, onDismiss: () -> Unit) {
         contentAlignment = Alignment.Center) {
         val light = MaterialTheme.colorScheme.surface.luminance() > .5f
         val shape = RoundedCornerShape(2.dp)
-        Spacer(Modifier.size(40.dp, 4.dp).testTag("chat-$id-grip").background(Color.White, shape)
+        val grip = if (MaterialTheme.colorScheme.darkChatPanel) HubStyle.ComposerHint else Color.White
+        Spacer(Modifier.size(40.dp, 4.dp).testTag("chat-$id-grip").background(grip, shape)
             .then(if (light) Modifier.border(1.dp, MaterialTheme.colorScheme.outline, shape) else Modifier))
     }
 }
@@ -407,6 +410,7 @@ internal fun PanelModelSearch(picker: ChatModelPickerState, enabled: Boolean, at
             val shape = HubShapes.Small
             val dark = colors.onSurface.luminance() > colors.surfaceContainerHigh.luminance()
             val fill = lerp(colors.chatPanelSurface, Color.Black, if (dark) .16f else .03f)
+            val hintColor = if (colors.darkChatPanel) HubStyle.ComposerHint else colors.onSurfaceVariant
             val line = when {
                 focused -> lerp(colors.primary, colors.onSurface, .45f)
                 colors.darkChatPanel -> HubStyle.DarkChatControlRim
@@ -423,7 +427,7 @@ internal fun PanelModelSearch(picker: ChatModelPickerState, enabled: Boolean, at
                         }
                     }, Modifier.weight(1f).focusProperties { canFocus = enabled }.onFocusChanged { focused = it.isFocused }
                         .testTag("chat-model-search-field").semantics { contentDescription = hint },
-                        readOnly = !enabled, singleLine = true, textStyle = searchStyle.copy(color = colors.onSurface),
+                        readOnly = !enabled, singleLine = true, textStyle = searchStyle.copy(color = if (colors.darkChatPanel) HubStyle.DarkChatInk else colors.onSurface),
                         cursorBrush = SolidColor(colors.primary), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { if (enabled) picker.submitSearch() }),
                         decorationBox = { field ->
@@ -433,7 +437,7 @@ internal fun PanelModelSearch(picker: ChatModelPickerState, enabled: Boolean, at
                                 }
                                 Box(Modifier.weight(1f).padding(end = if (onFavorites == null) 12.dp else 0.dp,
                                     top = 12.dp, bottom = 12.dp), contentAlignment = Alignment.CenterStart) {
-                                    if (value.text.isEmpty()) PanelPromptText(hint, colors.onSurfaceVariant, searchStyle)
+                                    if (value.text.isEmpty()) PanelPromptText(hint, hintColor, searchStyle)
                                     field()
                                 }
                             }

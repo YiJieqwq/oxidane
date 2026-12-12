@@ -17,7 +17,6 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,7 +54,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ripple
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
@@ -81,7 +79,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -115,7 +112,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.IntRect
@@ -156,7 +152,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 private data class PanelEditorReturn(val value: TextFieldValue, val imeHeight: Int)
@@ -180,28 +175,10 @@ private const val AttachmentRevealDelayMillis = 64
 private const val AttachmentFadeMillis = 112
 private const val AttachmentToolbarMillis = 144
 
-private val ComposerSecondary = Color(0xFFAFAFAF)
-private val DarkChatEditorFill = Color(0xFF1C1C1C)
-private val DarkChatEditorRim = Color(0xFF303030)
 private val ComposerGlyphSize = 18.dp
 private val ComposerGlyphStroke = 2.dp
 private val ComposerGlyphFineStroke = 1.5.dp
 private val ToolbarGlyphGapReduction = 3.dp
-
-private fun Modifier.chatEditorBorder(shape: Shape, homeFraction: Float, ink: Color, density: Density): Modifier {
-    val standard = 0.66.dp
-    if (homeFraction <= 0f) return border(standard, ink, shape)
-    val twoPixels = with(density) { 2.toDp() }
-    if (homeFraction >= 1f) return border(twoPixels, ink, shape)
-    // Compose rounds positive border widths up. Fade only the extra pixel(s) when the two
-    // faces have different physical widths, so a held or reversed drag has no width step.
-    val standardPixels = with(density) { ceil(standard.toPx()).toInt() }
-    return when {
-        standardPixels == 2 -> border(twoPixels, ink, shape)
-        standardPixels < 2 -> border(standard, ink, shape).border(twoPixels, ink.copy(alpha = homeFraction), shape)
-        else -> border(twoPixels, ink, shape).border(standard, ink.copy(alpha = 1f - homeFraction), shape)
-    }
-}
 
 internal data class ComposerMotionInput(
     val height: Int, val source: Int, val target: Int, val editing: Boolean, val hardwareOnly: Boolean,
@@ -252,6 +229,7 @@ internal fun HubComposer(
     pageSearch: ThreadPageSearch? = null,
     timelineSearch: ThreadPageSearch? = pageSearch,
     timelineFraction: Float = if (pageSearch == null) 0f else 1f,
+    environment: @Composable () -> Unit = { ComposerEnvironment(null, Modifier) },
     chatPicker: ChatModelPickerState? = null,
     modelEditorBridge: ModelEditorComposerBridge? = null,
     chatTools: ToolsPageState? = null,
@@ -261,8 +239,13 @@ internal fun HubComposer(
 ) {
     val colors = MaterialTheme.colorScheme
     val darkComposer = colors.onSurface.luminance() > colors.surfaceContainerHigh.luminance()
-    val glyphAccent = if (darkComposer) Color.White else colors.onSurface
-    val glyphLine = if (darkComposer) Color.White else colors.onSurfaceVariant
+    val darkChat = colors.darkChatPanel
+    val glyphAccent = when {
+        darkChat -> HubStyle.DarkChatInk
+        darkComposer -> Color.White
+        else -> colors.onSurface
+    }
+    val glyphLine = if (darkComposer) glyphAccent else colors.onSurfaceVariant
     val chat = state.current.mode == Mode.Chat
     val assistantName = remember(state.current.assistantId, state.assistants) { state.composerAssistantName }
     val chatDraftHint = stringResource(R.string.chat_message_hint, assistantName)
@@ -606,7 +589,7 @@ internal fun HubComposer(
     // Keep the same measured node between the capsule and its parent when the picker opens.
     val pickerRoom = Modifier.layout { measurable, limits ->
         val constraints = if (pickerOpen && !morphingEditor) {
-            val keep = (editorMinHeight + controlRowHeight + bottomGap).roundToPx()
+            val keep = (editorMinHeight + controlRowHeight + bottomGap + EnvironmentStripHeight).roundToPx()
             val height = pickerComposerMaxHeight(limits.maxHeight, safeArea.getTop(this), keep)
             limits.copy(maxHeight = height.coerceAtLeast(limits.minHeight))
         } else limits
@@ -624,24 +607,18 @@ internal fun HubComposer(
         }
         val shape = if (!morphingEditor && (dictating || toolbar == 0f)) CircleShape else HubShapes.Large
         val editorFraction = if (chat) 1f - pageProgress.coerceIn(0f, 1f) else 0f
-        val darkChat = chat && colors.darkChatPanel
-        val darkEditorFraction = if (darkChat) editorFraction else 0f
-        val surfaceProgress = maxOf(pageProgress, timelineFraction)
-        val rimColor = if (darkChat) {
-            val destination = if (attachmentsPanel != null) HubStyle.ComposerBorder else HubStyle.DarkChatControlRim
-            lerpColor(DarkChatEditorRim, destination, surfaceProgress)
-        } else HubStyle.ComposerBorder
-        val fill = if (darkChat) {
-            val destination = if (attachmentsPanel != null) colors.surfaceContainerHigh else colors.chatPanelSurface
-            lerpColor(DarkChatEditorFill, destination, surfaceProgress)
-        } else colors.surfaceContainerHigh
+        val fill = when {
+            !darkChat -> colors.surfaceContainerHigh
+            morphingEditor && !modelPanel && attachmentsPanel == null ->
+                lerpColor(HubStyle.DarkChatControl, HubStyle.DarkChatTools, pageProgress)
+            else -> HubStyle.DarkChatControl
+        }
         MorphingComposerSurface(
-            modifier = Modifier.fillMaxWidth().testTag("composer-capsule")
-                .then(if (chatPicker != null) Modifier.pickerCapsuleBounds() else Modifier)
-                .then(if (chatPicker == null) Modifier else Modifier.onGloballyPositioned {
-                    chatPicker.composerBounds = IntRect(it.positionInWindow().round(), it.size)
-                })
-                .chatEditorBorder(shape, darkEditorFraction, rimColor, density),
+            modifier = if (chatPicker == null) Modifier else Modifier.pickerCapsuleBounds().onGloballyPositioned {
+                chatPicker.composerBounds = IntRect(it.positionInWindow().round(), it.size)
+            },
+            environment = environment,
+            darkChat = darkChat,
             shape = shape,
             color = fill,
             fraction = timelineFraction,
@@ -737,7 +714,7 @@ internal fun HubComposer(
                                             }
                                         },
                                     textStyle = editorTextStyle.copy(
-                                        color = colors.onSurface,
+                                        color = if (darkChat) HubStyle.DarkChatInk else colors.onSurface,
                                         letterSpacing = if (chat) 0.1.sp else editorTextStyle.letterSpacing,
                                     ),
                                     cursorBrush = SolidColor(colors.primary),
@@ -827,10 +804,10 @@ internal fun HubComposer(
                                         if (chat) {
                                             Icon(
                                                 painterResource(R.drawable.ic_chat_toolbox), contentDescription = null,
-                                                modifier = glyph, tint = Color.Unspecified,
+                                                modifier = glyph, tint = if (darkChat) Color.Unspecified else colors.onSurface,
                                             )
                                         } else {
-                                            val track = if (darkComposer && !toolsAvailable) ComposerSecondary else glyphLine
+                                            val track = if (darkComposer && !toolsAvailable) HubStyle.ComposerHint else glyphLine
                                             ToolGlyph(track, if (toolsAvailable) glyphAccent else track, glyph)
                                         }
                                     }
@@ -906,7 +883,7 @@ internal fun HubComposer(
                                         ) {
                                             if (fast) {
                                                 if (pickerOpen) Spacer(Modifier.size(15.dp))
-                                                else Icon(Icons.Outlined.Bolt, "快速", Modifier.size(15.dp), tint = colors.onSurface)
+                                                else Icon(Icons.Outlined.Bolt, "快速", Modifier.size(15.dp), tint = glyphAccent)
                                             }
                                             Box(Modifier.weight(1f, fill = false)) {
                                                 if (chatPicker != null) {
@@ -926,7 +903,7 @@ internal fun HubComposer(
                                                     } else Modifier
                                                 if (chatPicker != null) ChatTriggerText(modelLabel, darkComposer, labelStyle, modelWordGap,
                                                     Modifier.pickerModelLabelBounds().then(textBounds))
-                                                else Text(modelLabel.name, style = labelStyle, color = colors.onSurface,
+                                                else Text(modelLabel.name, style = labelStyle, color = glyphAccent,
                                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                         }
@@ -954,7 +931,7 @@ internal fun HubComposer(
                                                 slotWidth = 48.dp,
                                             ) {
                                                 Icon(painterResource(R.drawable.ic_chat_microphone), contentDescription = null,
-                                                    modifier = Modifier.size(24.dp), tint = Color.White)
+                                                    modifier = Modifier.size(24.dp), tint = glyphAccent)
                                             }
                                         }
                                     }

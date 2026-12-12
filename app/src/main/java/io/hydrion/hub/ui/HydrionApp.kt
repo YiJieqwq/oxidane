@@ -71,6 +71,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import io.hydrion.hub.ui.composer.composerAssistantName
 import io.hydrion.hub.ui.composer.HubComposer
+import io.hydrion.hub.ui.composer.ComposerEnvironment
 import io.hydrion.hub.ui.composer.rememberToolsPageState
 import io.hydrion.hub.ui.composer.ModelEditorComposerBridge
 import io.hydrion.hub.ui.messages.ProvideMessageStyle
@@ -285,7 +286,7 @@ private fun Workspace(vm: HubViewModel) {
             val reading = remember(current.mode, current.modelRoutes, selectedEntry, turn, input) {
                 contextUsage(current, selectedEntry, turn, input)
             }
-            val environmentName = if (state.modeLocked && current.mode == Mode.Chat && current.environmentId != null)
+            val environmentName = if (current.environmentId != null)
                 key(vm.environments.revision.collectAsStateWithLifecycle().value) {
                     conversationEnvironmentName(current, vm.environments::getEnvironment)
                 } else null
@@ -357,6 +358,11 @@ private fun Workspace(vm: HubViewModel) {
                                         selectedEntry.takeIf { current.mode == Mode.Chat }, selection.label, chatPicker.previewFor(selectedEntry?.route),
                                     )
                                     HubComposer(vm, state, chipLabel, selection.available,
+                                        environment = {
+                                            val drag = if (current.mode == Mode.Chat && allowSwipe && !covered && chatPicker.page == null)
+                                                Modifier.chatPageDrag(pager) else Modifier
+                                            ComposerEnvironment(environmentName, drag)
+                                        },
                                         fast = remember(selectedEntry, selection.parameters) {
                                             selectedEntry?.let { (model, provider) ->
                                                 model.chatSpeedControls(provider, selection.parameters).selected != null

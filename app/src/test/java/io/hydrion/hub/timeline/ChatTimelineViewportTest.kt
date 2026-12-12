@@ -9,7 +9,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.SoftwareKeyboardController
@@ -368,7 +367,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
             val axis = rect("timeline-rail")
             val lag = if (inset == 144) ((260 - inset) * inset / 260f * .28f).toInt() else 0
             assertEquals(list.bottom - inset, rows.bottom, 1f)
-            assertEquals(bar.top - lag, axis.bottom, 1f)
+            assertEquals(rect("composer-environment").top - lag, axis.bottom, 1f)
             assertEquals(list.top, rows.top, 1f)
             // The capsule narrows into its dock as the keyboard closes. With no navigation inset
             // its bottom clearance follows the same interpolation as its horizontal inset (within 1 px).
@@ -590,16 +589,15 @@ class ChatTimelineViewportTest : PlainChatFixture() {
 
     private fun checkRim(timelineFraction: Float = 1f): Boolean {
         val r = tag("composer-capsule").fetchSemanticsNode().boundsInWindow
+        val strip = tag("composer-environment").fetchSemanticsNode().boundsInWindow
         val header = tag("conversation-chip").fetchSemanticsNode().boundsInWindow
         return screen.runOnIdle {
             val bitmap = screen.activity.window.decorView.drawToBitmap()
             try {
                 val x = r.center.x.roundToInt()
                 val y = r.top.roundToInt()
-                val controlFill = Color(0xFF262B2D)
-                val fill = lerp(Color(0xFF1C1C1C), controlFill, timelineFraction)
-                val controlRim = Color(0xFF353839)
-                val rim = lerp(Color(0xFF303030), controlRim, timelineFraction)
+                val fill = Color(0xFF1B1B1B)
+                val rim = Color(0xFF252525)
                 fun sample(expected: Color, row: Int, column: Int = x) {
                     val pixel = bitmap.getPixel(column, row)
                     if (timelineFraction == 1f || timelineFraction == 0f) assertEquals(expected.toArgb(), pixel)
@@ -613,14 +611,14 @@ class ChatTimelineViewportTest : PlainChatFixture() {
                 sample(rim, y)
                 // The same two physical pixels surround both editor faces throughout the swipe.
                 sample(rim, y + 1)
-                sample(fill, y + 2)
+                sample(fill, y + 4)
                 // The header retains its two-pixel rim throughout the same swipe.
                 val headerX = header.center.x.roundToInt()
                 val headerTop = header.top.roundToInt()
-                sample(controlRim, headerTop, headerX)
-                sample(controlRim, headerTop + 1, headerX)
-                sample(controlFill, headerTop + 2, headerX)
-                bitmap.getPixel(x, y - 1) != android.graphics.Color.BLACK
+                sample(rim, headerTop, headerX)
+                sample(rim, headerTop + 1, headerX)
+                sample(fill, headerTop + 4, headerX)
+                bitmap.getPixel(x, strip.top.roundToInt() - 1) != android.graphics.Color.BLACK
             } finally { bitmap.recycle() }
         }
     }

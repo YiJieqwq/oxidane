@@ -47,6 +47,7 @@ import io.hydrion.hub.ui.messages.LocalMessageStyle
 import io.hydrion.hub.ui.messages.MessageTone
 import io.hydrion.hub.ui.messages.timelineScheme
 import io.hydrion.hub.ui.theme.capsuleEdge
+import io.hydrion.hub.ui.theme.chatControlEdge
 import io.hydrion.hub.ui.theme.ChatLabelWeight
 import io.hydrion.hub.ui.theme.ChatStrongWeight
 import io.hydrion.hub.ui.theme.HubStyle
@@ -64,20 +65,23 @@ private val DarkCapsuleBorder = Color(0xFF4F4F4F)
 private const val BorderWidthPx = 2f
 
 private val ColorScheme.darkHeader get() = surface.luminance() < onSurface.luminance()
-private fun ColorScheme.capsuleFill(light: Color, chatPalette: Boolean = false, selected: Boolean = false) = when {
+private fun ColorScheme.capsuleFill(light: Color, chatPalette: Boolean, selected: Boolean = false) = when {
     !darkHeader -> light
     !chatPalette -> DarkCapsuleFill
     selected -> HubStyle.DarkSelectedChatControl
     else -> HubStyle.DarkChatControl
 }
 
-@Composable
-private fun headerInk(light: Color = LocalContentColor.current) =
-    if (MaterialTheme.colorScheme.darkHeader) Color.White else light
+private fun ColorScheme.headerInk(chatPalette: Boolean) = when {
+    !darkHeader -> onSurface
+    chatPalette -> HubStyle.DarkChatInk
+    else -> Color.White
+}
 
-private fun Modifier.headerEdge(colors: ColorScheme, chatPalette: Boolean = false): Modifier {
+private fun Modifier.headerEdge(colors: ColorScheme, chatPalette: Boolean): Modifier {
     if (!colors.darkHeader) return capsuleEdge()
-    val rim = if (chatPalette) HubStyle.DarkChatControlRim else DarkCapsuleBorder
+    if (chatPalette) return chatControlEdge()
+    val rim = DarkCapsuleBorder
     return drawWithContent {
         drawContent()
         // Align both edges of the stroke to the pixel grid at every display density.
@@ -104,8 +108,8 @@ internal fun Header(
                 end = ChatHeaderLayout.SidePadding, bottom = 6.dp),
         contentAlignment = Alignment.CenterStart
     ) {
+        val chatPalette = LocalMessageStyle.current.tone == MessageTone.Dark
         if (mode == Mode.Chat) {
-            val chatPalette = LocalMessageStyle.current.tone == MessageTone.Dark
             val left = lerp(44.dp, 56.dp, fraction)
             val right = lerp(if (locked) 101.dp else 0.dp, 44.dp, fraction)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -124,18 +128,18 @@ internal fun Header(
             // Keep the same minimum text space before showing both actions.
             val compactActions = maxWidth < 262.dp + 125.dp * (LocalDensity.current.fontScale - 1f)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                DrawerButton(onDrawer)
+                DrawerButton(onDrawer, chatPalette)
                 Spacer(Modifier.width(8.dp))
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    ConversationChip(title, mode, environmentName, contextUsage, contextWindow, onRename)
+                    ConversationChip(title, mode, environmentName, contextUsage, contextWindow, onRename, chatPalette)
                 }
                 Spacer(Modifier.width(6.dp))
-                ConversationActions(pinned, compactActions, onNew, onPin, onFind, onDelete,
+                ConversationActions(pinned, compactActions, onNew, onPin, onFind, onDelete, chatPalette,
                     beforeMenu = { contextWindow.open = false })
             }
         } else {
-            DrawerButton(onDrawer)
-            ModePicker(mode, onMode, Modifier.align(Alignment.Center))
+            DrawerButton(onDrawer, chatPalette)
+            ModePicker(mode, onMode, Modifier.align(Alignment.Center), chatPalette)
         }
     }
 }
@@ -148,7 +152,7 @@ private fun SwipeHeaderStart(width: Dp, f: Float, chatPalette: Boolean, page: In
     val tag = if (page == 0) "header-drawer-capsule" else "header-previous-page"
     Surface(Modifier.size(width, ChatHeaderLayout.ActionSize).testTag(tag).headerEdge(colors, chatPalette),
         shape = CircleShape, color = colors.capsuleFill(colors.surfaceContainerHigh, chatPalette),
-        contentColor = headerInk(colors.onSurface)) {
+        contentColor = colors.headerInk(chatPalette)) {
         Box(Modifier.fillMaxSize().clickable(role = Role.Button, onClick = if (page == 0) onDrawer else onHome)
             .semantics { contentDescription = label }, contentAlignment = Alignment.CenterStart) {
             if (f > 0f) Box(Modifier.offset(x = lerp((-12).dp, 9.dp, f)).alpha(f)) { PageArrow(false) }
@@ -170,7 +174,7 @@ private fun SwipeHeaderEnd(width: Dp, f: Float, chatPalette: Boolean, page: Int,
     val tag = if (page == 0) "header-actions-capsule" else "header-thread-data"
     Surface(Modifier.size(width, ChatHeaderLayout.ActionSize).testTag(tag).headerEdge(colors, chatPalette),
         shape = CircleShape, color = colors.capsuleFill(colors.surfaceContainerHigh, chatPalette),
-        contentColor = headerInk(colors.onSurface)) {
+        contentColor = colors.headerInk(chatPalette)) {
         // When Home has no actions the capsule grows from zero width, with no new icon to track.
         Row(if (locked) Modifier.wrapContentWidth(Alignment.Start, unbounded = true) else Modifier,
             verticalAlignment = Alignment.CenterVertically) {
@@ -222,21 +226,21 @@ private fun PageArrow(forward: Boolean) {
 }
 
 @Composable
-private fun DrawerButton(onClick: () -> Unit) {
+private fun DrawerButton(onClick: () -> Unit, chatPalette: Boolean) {
     val colors = MaterialTheme.colorScheme
-    Surface(modifier = Modifier.testTag("header-drawer-capsule").headerEdge(colors), shape = CircleShape,
-        color = colors.capsuleFill(colors.surfaceContainerHigh), contentColor = colors.onSurface) {
+    Surface(modifier = Modifier.testTag("header-drawer-capsule").headerEdge(colors, chatPalette), shape = CircleShape,
+        color = colors.capsuleFill(colors.surfaceContainerHigh, chatPalette), contentColor = colors.onSurface) {
         IconButton(onClick = onClick, modifier = Modifier.size(ChatHeaderLayout.ActionSize)) {
             Icon(
                 painterResource(R.drawable.ic_sidebar_menu),
-                contentDescription = "打开侧栏", modifier = Modifier.size(24.dp), tint = headerInk()
+                contentDescription = "打开侧栏", modifier = Modifier.size(24.dp), tint = colors.headerInk(chatPalette)
             )
         }
     }
 }
 
 @Composable
-private fun ModePicker(mode: Mode, onMode: (Mode) -> Unit, modifier: Modifier = Modifier, chatPalette: Boolean = false) {
+private fun ModePicker(mode: Mode, onMode: (Mode) -> Unit, modifier: Modifier, chatPalette: Boolean) {
     val colors = MaterialTheme.colorScheme
     Row(
         modifier.headerEdge(colors, chatPalette).clip(CircleShape).background(colors.capsuleFill(colors.surfaceContainerHighest, chatPalette))
@@ -253,7 +257,9 @@ private fun ModePicker(mode: Mode, onMode: (Mode) -> Unit, modifier: Modifier = 
                 contentAlignment = Alignment.Center
             ) {
                 Text(option.name, maxLines = 1, style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurface, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal)
+                    color = if (chatPalette && colors.darkHeader) {
+                        if (selected) HubStyle.DarkChatInk else HubStyle.ComposerHint
+                    } else colors.onSurface, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal)
             }
         }
     }
@@ -262,12 +268,13 @@ private fun ModePicker(mode: Mode, onMode: (Mode) -> Unit, modifier: Modifier = 
 @Composable
 private fun ConversationChip(
     title: String, mode: Mode, environmentName: String?, usage: ContextUsage, window: ContextWindowState, onRename: () -> Unit,
-    chatPalette: Boolean = false,
+    chatPalette: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
     val chat = mode == Mode.Chat
     val titleColors = if (chat) timelineScheme(LocalMessageStyle.current.tone) else colors
     val detailColor = when {
+        chatPalette && titleColors.darkHeader -> HubStyle.ComposerHint
         !chat -> Color(0xFFCDCDCD)
         titleColors.darkHeader -> Color(0xFFD6D6D6)
         else -> titleColors.onSurfaceVariant
@@ -284,7 +291,7 @@ private fun ConversationChip(
         verticalArrangement = Arrangement.Center
     ) {
         Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
-            lineHeight = 16.sp, fontWeight = if (chat) ChatStrongWeight else FontWeight.SemiBold, color = if (titleColors.darkHeader) Color.White else titleColors.onSurface)
+            lineHeight = 16.sp, fontWeight = if (chat) ChatStrongWeight else FontWeight.SemiBold, color = titleColors.headerInk(chatPalette))
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -320,20 +327,20 @@ private fun ConversationChip(
 @Composable
 private fun ConversationActions(
     pinned: Boolean, compact: Boolean, onNew: () -> Unit, onPin: () -> Unit, onFind: () -> Unit, onDelete: () -> Unit,
-    beforeMenu: () -> Unit
+    chatPalette: Boolean, beforeMenu: () -> Unit
 ) {
     var more by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
-    Surface(modifier = Modifier.testTag("header-actions-capsule").headerEdge(colors), shape = CircleShape,
-        color = colors.capsuleFill(colors.surfaceContainerHigh), contentColor = colors.onSurface) {
+    Surface(modifier = Modifier.testTag("header-actions-capsule").headerEdge(colors, chatPalette), shape = CircleShape,
+        color = colors.capsuleFill(colors.surfaceContainerHigh, chatPalette), contentColor = colors.onSurface) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (!compact) IconButton(onClick = onNew, modifier = Modifier.size(ChatHeaderLayout.ActionSize)) {
-                Icon(painterResource(R.drawable.ic_compose), stringResource(R.string.drawer_new), Modifier.size(22.dp), tint = headerInk())
+                Icon(painterResource(R.drawable.ic_compose), stringResource(R.string.drawer_new), Modifier.size(22.dp), tint = colors.headerInk(chatPalette))
             }
             Box {
                 val moreWidth = if (compact) 40.dp else ChatHeaderLayout.ActionSize
                 IconButton(onClick = { beforeMenu(); more = true }, modifier = Modifier.size(moreWidth, ChatHeaderLayout.ActionSize)) {
-                    Icon(Icons.Outlined.MoreVert, "更多会话操作", Modifier.size(23.dp), tint = headerInk())
+                    Icon(Icons.Outlined.MoreVert, "更多会话操作", Modifier.size(23.dp), tint = colors.headerInk(chatPalette))
                 }
                 DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
                     if (compact) DropdownMenuItem(text = { Text("新建会话") },

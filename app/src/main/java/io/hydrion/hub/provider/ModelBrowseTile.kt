@@ -64,9 +64,10 @@ internal fun BrowseTile(
 ) {
     val colors = browseColors()
     val shape = HubShapes.Small
+    val darkChat = compact && MaterialTheme.colorScheme.darkChatPanel
     val fill = when {
         !checked -> Color.Transparent
-        compact && MaterialTheme.colorScheme.darkChatPanel -> HubStyle.DarkSelectedChatControl
+        darkChat -> HubStyle.DarkSelectedChatControl
         else -> colors.selected
     }
     val action = modifier.focusProperties { canFocus = false }
@@ -87,7 +88,7 @@ internal fun BrowseTile(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(label, Modifier.weight(1f), fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = .25.sp,
-                            fontWeight = FontWeight.SemiBold, color = colors.text)
+                            fontWeight = FontWeight.SemiBold, color = if (darkChat) HubStyle.DarkChatInk else colors.text)
                         if (compact && checked) Icon(painterResource(R.drawable.lucide_check), null,
                             Modifier.padding(start = 4.dp).size(16.dp), tint = colors.primary)
                     }

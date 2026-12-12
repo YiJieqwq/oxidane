@@ -1473,12 +1473,13 @@ class ContextWindowInteractionTest {
             tag("header-actions-capsule").assertIsDisplayed()
             tag("context-usage-icon").assert(hasStateDescription("This request’s input · Server reported · 200 / 1000"))
             child("200").assertIsDisplayed()
-            val detailInk = 0xFFD6D6D6.toInt()
-            assertEquals(Color.WHITE, ink("Reading"))
+            val detailInk = 0xFFAFAFAF.toInt()
+            val primaryInk = 0xFFEDEDED.toInt()
+            assertEquals(primaryInk, ink("Reading"))
             assertEquals(detailInk, ink("Not bound"))
             assertEquals(detailInk, ink("200"))
-            val chatFill = 0xFF262B2D.toInt()
-            val chatRim = 0xFF353839.toInt()
+            val chatFill = 0xFF1B1B1B.toInt()
+            val chatRim = 0xFF252525.toInt()
             for (name in listOf("conversation-chip", "header-drawer-capsule", "header-actions-capsule")) {
                 checkPlate(chatFill, chatRim, name)
             }
@@ -1502,19 +1503,19 @@ class ContextWindowInteractionTest {
                     }.maxBy { Color.red(it) + Color.green(it) + Color.blue(it) }
                     assertEquals("$name paints its role color", expected, brightest)
                 }
-                for ((name, area) in actionIcons) checkInk(name, area, Color.WHITE)
+                for ((name, area) in actionIcons) checkInk(name, area, primaryInk)
                 checkInk("Environment", environmentIcon, detailInk)
                 checkInk("Context", contextIcon, detailInk)
-                assertEquals("White divider at 36% in the mdpi window bitmap", 0xFF747778.toInt(),
+                assertEquals("Chat ink divider at 36% in the mdpi window bitmap", 0xFF676767.toInt(),
                     pixels.getPixel(divider.center.x, divider.center.y))
-                assertTwoPixelChatRim(pixels, composer, "Composer", 0xFF303030.toInt(), 0xFF1C1C1C.toInt())
+                assertTwoPixelChatRim(pixels, composer, "Composer", chatRim, chatFill)
             }
             screen.openConversationTimeline()
             val left = tag("header-previous-page")
             for (name in listOf("conversation-chip", "header-previous-page", "header-thread-data")) {
                 checkPlate(chatFill, chatRim, name)
             }
-            assertEquals(0xFFD6D6D6.toInt(), ink("Not bound"))
+            assertEquals(detailInk, ink("Not bound"))
             checkSideTitle("timeline")
             screen.onNodeWithText("Home").assertDoesNotExist()
             screen.onNodeWithContentDescription("Home").assertHasClickAction()
@@ -1530,7 +1531,7 @@ class ContextWindowInteractionTest {
             screen.onNodeWithContentDescription(screen.activity.getString(R.string.drawer_new)).performClick()
             for (option in Mode.entries) {
                 val label = screen.onNode(hasText(option.name) and hasAnyAncestor(hasTestTag("floating-header")), useUnmergedTree = true)
-                assertEquals("Mode tabs use theme onSurface", 0xFFF5F5F5.toInt(), textInk(label))
+                assertEquals("Mode tab ink", if (option == Mode.Chat) primaryInk else detailInk, textInk(label))
             }
             val diskLabel = screen.activity.getString(R.string.thread_data_manage)
             screen.onNodeWithContentDescription(diskLabel).assertDoesNotExist()

@@ -67,6 +67,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.hydrion.hub.R
+import io.hydrion.hub.ui.theme.HubStyle
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -103,10 +104,12 @@ private data class ToolChoice(val value: String, val label: String)
 private fun toolPanelScheme(): androidx.compose.material3.ColorScheme {
     val palette = MaterialTheme.colorScheme
     if (palette.onSurface.luminance() <= palette.surfaceContainerHigh.luminance()) return palette
-    return remember(palette) {
-        palette.copy(surface = Color(0xFF1D1D1D),
+    val darkChat = palette.darkChatPanel
+    return remember(palette, darkChat) {
+        palette.copy(surface = if (darkChat) HubStyle.DarkChatTools else Color(0xFF1D1D1D),
+            onSurface = if (darkChat) HubStyle.DarkChatInk else palette.onSurface,
             primary = Color(0xFFB8C2FF), onPrimary = Color(0xFF232A42),
-            surfaceContainerLowest = Color(0xFF111111), onSurfaceVariant = Color(0xFFADADAD))
+            surfaceContainerLowest = Color(0xFF111111), onSurfaceVariant = if (darkChat) HubStyle.ComposerHint else Color(0xFFADADAD))
     }
 }
 
@@ -123,7 +126,7 @@ internal fun ChatToolsPage(
     val browsing = rememberScrollState()
     val count = if (modelToolsEnabled) listOf(search, imageTool).count { it != Disabled } else 0
     val countLabel = stringResource(R.string.chat_tools_enabled_count, count)
-    val composerSurface = MaterialTheme.colorScheme.chatPanelSurface
+    val composerSurface = if (MaterialTheme.colorScheme.darkChatPanel) HubStyle.DarkChatTools else MaterialTheme.colorScheme.chatPanelSurface
     val scheme = toolPanelScheme()
     MaterialTheme(colorScheme = scheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
         CompositionLocalProvider(LocalContentColor provides scheme.onSurface) {
@@ -264,7 +267,8 @@ internal fun ImageComposerTools(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = colors.surfaceContainer,
+        containerColor = if (colors.darkChatPanel) HubStyle.DarkChatTools else colors.surfaceContainer,
+        contentColor = if (colors.darkChatPanel) HubStyle.DarkChatInk else colors.onSurface,
         shape = HubShapes.Sheet,
     ) {
         Column(

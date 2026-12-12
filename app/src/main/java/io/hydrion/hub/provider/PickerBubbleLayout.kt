@@ -47,7 +47,9 @@ import io.hydrion.hub.ui.ChatPanelMotionMillis
 import io.hydrion.hub.ui.LocalPickerModelTravelX
 import io.hydrion.hub.ui.LocalPickerModelLabelBounds
 import io.hydrion.hub.ui.LocalPickerComposerBounds
+import io.hydrion.hub.ui.composer.darkChatPanel
 import io.hydrion.hub.ui.theme.HubShapes
+import io.hydrion.hub.ui.theme.drawChatControlEdge
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -141,7 +143,8 @@ internal fun PickerBubbleLayout(
 
     Layout(modifier = modifier, content = {
         BubbleSurface(picker.effortTouches, targets, weights, shellAlpha, colors.pickerBubbleHighlight, effortColor,
-            if (face == PickerBubbleFace.List) listColor else lastListColor, effortBorder, colors.outlineVariant,
+            if (face == PickerBubbleFace.List) listColor else lastListColor, effortBorder,
+            colors.outlineVariant, colors.darkChatPanel,
             hideForReturn, if (shared) PickerBubbleFace.Label else face, velocity = {
                 if (!shared && motion.isRunning && motion.targetValue == face.weights && motion.value != face.weights) {
                     val scale = durationScale?.scaleFactor ?: if (ValueAnimator.areAnimatorsEnabled()) 1f else 0f
@@ -249,7 +252,7 @@ internal fun PickerBubbleLayout(
 @Composable
 private fun BubbleSurface(
     touches: EffortCardTouches, targets: State<BubbleTargets>, weights: () -> Offset, shellAlpha: () -> Float, highlight: Color, effort: Color, list: Color,
-    effortBorder: Color, listBorder: Color, hidden: Boolean, face: PickerBubbleFace, velocity: () -> Offset,
+    effortBorder: Color, listBorder: Color, darkChat: Boolean, hidden: Boolean, face: PickerBubbleFace, velocity: () -> Offset,
 ) {
     val trailPath = remember { Path() }
     Layout(modifier = Modifier.drawWithContent {
@@ -271,9 +274,18 @@ private fun BubbleSurface(
             val cover = (w.x + w.y).coerceIn(0f, 1f)
             val listPart = if (cover > 0f) (w.y / cover).coerceIn(0f, 1f) else 0f
             val radius = CornerRadius(bubbleRadius(Rect(Offset.Zero, size), HubShapes.SmallRadius.toPx(), cover))
-            val surface = lerp(highlight, lerp(effort, list, listPart), cover)
+            // Paint an opaque card before its label crosses the environment name.
+            val fillProgress = if (darkChat) (cover * 2f).coerceAtMost(1f) else cover
+            val surface = lerp(highlight, lerp(effort, list, listPart), fillProgress)
             drawRoundRect(surface, cornerRadius = radius)
-            // The effort outline is two device pixels; the capability menu uses its original dp width.
+            if (darkChat) {
+                if (cover > 0f && size.minDimension > 2f) {
+                    val edge = Rect(Offset.Zero, size).deflate(1f)
+                    drawChatControlEdge(Outline.Rounded(RoundRect(edge, CornerRadius((radius.x - 1f).coerceAtLeast(0f)))), cover)
+                }
+                return@drawBehind
+            }
+            // Other palettes keep the original capability menu's dp width.
             val stroke = 2f + (0.66.dp.toPx() - 2f) * listPart
             val edge = lerp(effortBorder, listBorder, listPart)
             if (cover > 0f && size.minDimension > stroke) {

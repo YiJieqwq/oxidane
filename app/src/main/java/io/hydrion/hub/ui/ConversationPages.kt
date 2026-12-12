@@ -84,12 +84,19 @@ internal class ChatSwipeOwner(private val pager: PagerState) {
 @Composable
 internal fun Modifier.chatPageSwipe(pager: PagerState, enabled: Boolean): Modifier {
     if (!enabled) return this
-    val sign = if (LocalLayoutDirection.current == LayoutDirection.Ltr) -1f else 1f
     val scope = rememberCoroutineScope()
     val label = stringResource(R.string.conversation_timeline)
     return semantics {
         if (pager.currentPage == 0) customActions = listOf(CustomAccessibilityAction(label) { scope.launch { pager.animateScrollToPage(1) }; true })
-    }.pointerInput(pager, sign) {
+    }.chatPageDrag(pager)
+}
+
+// The narrow environment strip covers part of the page. Keep the release threshold relative
+// to the page, and leave the page's accessibility action on the scaffold only.
+@Composable
+internal fun Modifier.chatPageDrag(pager: PagerState): Modifier {
+    val sign = if (LocalLayoutDirection.current == LayoutDirection.Ltr) -1f else 1f
+    return pointerInput(pager, sign) {
         coroutineScope {
             val motion = this
             awaitEachGesture {
@@ -107,7 +114,7 @@ internal fun Modifier.chatPageSwipe(pager: PagerState, enabled: Boolean): Modifi
                         val delta = touch.positionChange()
                         tracker.addPosition(touch.uptimeMillis, touch.position)
                         if (!touch.pressed) {
-                            if (drag != null && (travel.x * sign > size.width * .30f ||
+                            if (drag != null && (travel.x * sign > pager.layoutInfo.viewportSize.width * .30f ||
                                     tracker.calculateVelocity().x * sign > 400.dp.toPx())) destination = 1
                             break
                         }

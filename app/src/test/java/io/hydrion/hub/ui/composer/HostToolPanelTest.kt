@@ -365,6 +365,9 @@ class HostToolPanelTest {
         Files.write(Files.createDirectory(root.resolve("docs")).resolve("guide.txt"), "Synthetic fixture".toByteArray())
         screen.onNode(hasText("Fixture environment") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
         awaitUi { vm.state.value.current.environmentId == env.id }
+        val strip = hasTestTag("composer-environment") and hasContentDescription("Work environment, Fixture environment")
+        awaitUi { screen.onAllNodes(strip, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        screen.onNode(strip, useUnmergedTree = true).assertIsDisplayed()
 
         tap("Files")
         dialogButton(android.R.string.cancel)
@@ -631,10 +634,10 @@ class HostToolPanelTest {
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             return layouts.single().layoutInput.style.color.toArgb()
         }
-        assertEquals("Dark chat editor backing", 0xFF1C1C1C.toInt(), composerFill())
+        assertEquals("Dark chat editor backing", 0xFF1B1B1B.toInt(), composerFill())
         open()
         val darkFill = composerFill()
-        assertEquals("Tools panel backing", 0xFF262B2D.toInt(), darkFill)
+        assertEquals("Tools panel backing", 0xFF202020.toInt(), darkFill)
         screen.onNodeWithTag("chat-tools-card:environment", true).assertDoesNotExist()
         screen.onNodeWithTag("chat-tools-group:workspace").performScrollTo().assertIsDisplayed()
         fun sectionFill(id: String): Int {
@@ -710,8 +713,10 @@ class HostToolPanelTest {
             val plainInk = textInk(R.string.panel_time)
             val secondaryInk = textInk(R.string.panel_agent_tools)
             assertNotEquals("Enabled control keeps its accent", selectedInk, plainInk)
-            assertEquals(darkPlain, plainInk)
-            assertEquals(darkHeading, secondaryInk)
+            assertEquals(0xFFEDEDED.toInt(), darkPlain)
+            assertEquals(0xFFAFAFAF.toInt(), darkHeading)
+            assertEquals(0xFFF5F5F5.toInt(), plainInk)
+            assertEquals(0xFFADADAD.toInt(), secondaryInk)
             assertEquals(darkSelected, selectedInk)
             val contrast = listOf(plainInk, secondaryInk, selectedInk, textInk(R.string.panel_path))
                 .map { ColorUtils.calculateContrast(it, lightFill) }

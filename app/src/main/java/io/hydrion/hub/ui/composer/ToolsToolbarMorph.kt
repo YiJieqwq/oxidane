@@ -1,5 +1,7 @@
 package io.hydrion.hub.ui.composer
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -69,6 +71,7 @@ internal fun ToolsToolbarMorph(
     middle: @Composable RowScope.(leading: Modifier, trailing: Modifier) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val darkChat = colors.darkChatPanel
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     BoxWithConstraints(modifier) {
@@ -109,7 +112,7 @@ internal fun ToolsToolbarMorph(
         }
         val clear = stringResource(R.string.chat_tools_clear)
         val back = stringResource(if (modelSearch) R.string.chat_picker_back_to_controls else R.string.chat_tools_back)
-        val newInk = colors.onSurface
+        val newInk = if (darkChat) HubStyle.DarkChatInk else colors.onSurface
         val endpoint = Modifier.align(AbsoluteAlignment.CenterLeft)
         Box(endpoint.absoluteOffset { IntOffset(pose.attachmentX.roundToInt(), 0) }
             .width(slot).height(48.dp).testTag("chat-toolbar-attach-glyph-slot"), contentAlignment = Alignment.Center) {
@@ -118,7 +121,8 @@ internal fun ToolsToolbarMorph(
                 label = if (tools) clear else "添加附件", interactive = actions != ToolsToolbarActions.Moving, keepEditorFocus = tools,
                 enabled = ordinary || hasClearableTools, onClick = if (tools) onClear else onAttach,
             ) {
-                val ink = if (p == 0f) Color.White else lerp(Color.White, if (hasClearableTools) newInk else colors.onSurfaceVariant, p)
+                val base = if (darkChat) HubStyle.DarkChatInk else Color.White
+                val ink = if (p == 0f) base else lerp(base, if (hasClearableTools) newInk else colors.onSurfaceVariant, p)
                 Canvas(Modifier.size(18.dp).graphicsLayer { rotationZ = pose.plusDegrees }) {
                     val stroke = 2.dp.toPx()
                     val r = size.minDimension / 2 - stroke / 2
@@ -138,11 +142,13 @@ internal fun ToolsToolbarMorph(
                 modifier = if (chat && ordinary) Modifier.requiredWidth(slot + ToolbarTouchOutset * 2) else Modifier,
                 onClick = if (tools) onBack else onSend,
             ) {
-                val fill = if (generating) Color.White else colors.composerActionFill(canSend)
-                val startInk = if (generating) Color.Black else colors.composerActionInk(canSend)
+                // Only ease the enabled tint. Hit testing and the Stop face change immediately.
+                val fill = if (generating) Color.White else sendTint(colors.composerActionFill(canSend, darkChat), darkChat)
+                val startInk = if (generating) Color.Black else sendTint(colors.composerActionInk(canSend, darkChat), darkChat)
                 val ink = if (p == 0f) startInk else lerp(startInk, newInk, p)
                 val inset = if (generating || chat) 0.dp else -SendFaceInset * (1f - p)
-                Box(Modifier.size(HubStyle.ComposerActionDiameter).offset(x = inset)
+                val diameter = if (darkChat && !generating) HubStyle.ChatSendDiameter else HubStyle.ComposerActionDiameter
+                Box(Modifier.size(diameter).offset(x = inset)
                     .testTag("chat-composer-action-face")
                     .background(fill.copy(alpha = fill.alpha * (1f - p)), CircleShape),
                     contentAlignment = Alignment.Center) {
@@ -150,7 +156,7 @@ internal fun ToolsToolbarMorph(
                         Box(Modifier.size(11.dp).background(Color.Black, RoundedCornerShape(1.25.dp)))
                     } else {
                         ComposerSendGlyph(ink, Modifier.graphicsLayer { rotationZ = pose.arrowDegrees },
-                            shape = if (generating) p else 1f)
+                            shape = if (generating) p else 1f, slim = darkChat && !generating)
                     }
                 }
             }
@@ -170,9 +176,13 @@ internal fun ToolsToolbarMorph(
 }
 
 @Composable
-internal fun ComposerSendGlyph(ink: Color, modifier: Modifier = Modifier, shape: Float = 1f) {
+private fun sendTint(target: Color, animate: Boolean): Color =
+    if (animate) animateColorAsState(target, tween(140), label = "Composer send tint").value else target
+
+@Composable
+internal fun ComposerSendGlyph(ink: Color, modifier: Modifier = Modifier, shape: Float = 1f, slim: Boolean = false) {
     Canvas(modifier.size(20.dp)) {
-        val stroke = 2.dp.toPx()
+        val stroke = if (slim) 1.65.dp.toPx() else 2.dp.toPx()
         val r = 6.67.dp.toPx()
         val wing = 5.67.dp.toPx()
         val tipY: Float

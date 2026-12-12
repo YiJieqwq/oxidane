@@ -50,6 +50,7 @@ internal fun DictationBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val darkChat = colors.darkChatPanel
     val cancelAndSaveFill = Color(0xFF393939)
     val cancelInk = if (colors.surface.luminance() < 0.5f) Color.White else colors.onSurface
     BoxWithConstraints(modifier.fillMaxWidth().testTag("chat-dictation-bar").padding(horizontal = 3.dp)) {
@@ -84,12 +85,13 @@ internal fun DictationBar(
             DictationButton(hitWidth, "chat-dictation-send", stringResource(R.string.dictation_bar_send),
                 enabled = sendEnabled, onClick = onSend) {
                 // Match the regular send circle's distance from the trailing edge of the same row.
-                val margin = ((hitWidth - HubStyle.ComposerActionDiameter) / 2).coerceAtLeast(0.dp)
+                val diameter = if (darkChat) HubStyle.ChatSendDiameter else HubStyle.ComposerActionDiameter
+                val margin = ((hitWidth - diameter) / 2).coerceAtLeast(0.dp)
                 val inset = ((hitWidth - ToolbarActionSlot) / 2 - SendFaceInset).coerceIn(-margin, margin)
-                Box(Modifier.size(HubStyle.ComposerActionDiameter).offset(x = inset)
-                    .background(colors.composerActionFill(sendEnabled), CircleShape),
+                Box(Modifier.size(diameter).offset(x = inset)
+                    .background(colors.composerActionFill(sendEnabled, darkChat), CircleShape),
                     contentAlignment = Alignment.Center) {
-                    ComposerSendGlyph(colors.composerActionInk(sendEnabled))
+                    ComposerSendGlyph(colors.composerActionInk(sendEnabled, darkChat), slim = darkChat)
                 }
             }
         }
