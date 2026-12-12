@@ -36,7 +36,7 @@ internal suspend fun readResponsesEvents(
     throw IOException("连接在收到 Responses 结束事件前中断。")
 }
 
-private fun parseResponseEvent(data: String): JSONObject = try { JSONObject(data) } catch (_: JSONException) {
+internal fun parseResponseEvent(data: String): JSONObject = try { JSONObject(data) } catch (_: JSONException) {
     throw IOException("服务端返回了无效的 Responses 流式事件。")
 }
 

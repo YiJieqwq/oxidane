@@ -46,7 +46,8 @@ internal fun SQLiteDatabase.hasGenerationEnd(gen: String) =
 /** The transport holds references to app-owned revisions. No HTTP body or credential is copied.
  * A crash between arming and recording write success leaves explicit uncertainty. */
 internal class ChatDispatch(private val store: ThreadChatStore, private val thread: String,
-    private val reply: Message, private val scope: RequestContext? = null, private val flush: suspend () -> Boolean) : AbstractCoroutineContextElement(Key) {
+    private val reply: Message, private val scope: RequestContext? = null,
+    val socketTurn: ResponsesSocketSession.Turn? = null, private val flush: suspend () -> Boolean) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<ChatDispatch>
     var inputs: List<Message> = emptyList()
     private val requests = mutableListOf<String>()

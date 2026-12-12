@@ -31,6 +31,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.hydrion.hub.model.Conversation
@@ -137,6 +138,9 @@ private fun Workspace(vm: HubViewModel) {
             Text(stringResource(R.string.thread_commit_uncertain))
         }
         return
+    }
+    LifecycleStartEffect(vm) {
+        onStopOrDispose { vm.closeIdleSocket() }
     }
     // Keep drawer motion in the workspace when the conversation's keyed content is replaced.
     val drawer = rememberDrawerState(DrawerValue.Closed)

@@ -27,7 +27,11 @@ internal class ConversationSession(
     private val recordTerminal: (ChatTerminal) -> Unit = {},
     private val timelineSaveFailedMessage: () -> String = { "The timeline update could not be saved." },
     private val contextChangedMessage: () -> String = { "Reload the conversation to use its current context." },
-) : ChatSession(scope, persist, now, newRoutes, showRoutes, allowSearch, onGenerationError, checkpoint,
+    private val sockets: ResponsesSocketSession = ResponsesSocketSession(scope),
+) : ChatSession(scope, persist, now, newRoutes, { routes, model ->
+    sockets.reset()
+    showRoutes(routes, model)
+}, allowSearch, onGenerationError, checkpoint,
     durableThreads = threadStore != null, stageFork = { threadStore?.stageFork(it) }) {
     val questions = AskUserInbox({ state.value.current.id }) { turn -> permitsQuestions(turn.chatId, turn.replyId) }
     private val inputMeters = mutableMapOf<String, RequestInputMeter>()
@@ -35,7 +39,11 @@ internal class ConversationSession(
 
     override fun permissionsChanged() = questions.revokeUnavailable()
     override fun forgetReading(threadId: String) { inputMeters.remove(threadId) }
-    override fun clearReadings() = inputMeters.clear()
+    override fun clearReadings() {
+        sockets.reset()
+        inputMeters.clear()
+    }
+    fun closeIdleSocket() = sockets.reset()
     override fun errorMessage(failure: Exception) = failure.localizedMessage
     override fun describeFailure(failure: Exception): SessionFailure {
         if (failure is ChangedChatContext) return SessionFailure(contextChangedMessage(), restoreUnsentInput = failure.beforeFirstRequest)
@@ -61,7 +69,9 @@ internal class ConversationSession(
         val existingHistory = request.freshSend || request.retry || reply.continuesAssistant
         val context = if (existingHistory && chat.mode == Mode.Chat && reply.imageInvocation == null)
             ChatDispatch.RequestContext(chat.contextStart) else null
-        val dispatch = threadStore?.let { ChatDispatch(it, chat.id, reply, context, flush) }
+        val dispatch = threadStore?.let {
+            ChatDispatch(it, chat.id, reply, context, sockets.begin(request, it.editorInstance(chat.id)), flush)
+        }
         return object : SessionExchange {
             private var observation: ReplyObservation? = null
             private var activeReply: Closeable? = null
@@ -113,6 +123,7 @@ internal class ConversationSession(
 
             override suspend fun checkpoint() { capture?.checkpoint() }
             override fun discard() {
+                dispatch?.socketTurn?.finish()
                 dispatch?.close()
                 releaseReply()
             }

@@ -48,7 +48,8 @@ internal class ChatGenerationRepository(
             val key = sessionKey(provider)
             provider.chatKeyIssue(model, key)?.let { error(it) }
             val transcript = history.chatRequestHistory(request.continuesAssistant)
-            kotlinx.coroutines.currentCoroutineContext()[ChatDispatch]?.inputs = transcript
+            val dispatch = kotlinx.coroutines.currentCoroutineContext()[ChatDispatch]
+            dispatch?.inputs = transcript
             val prepared = withContext(Dispatchers.IO) {
                 val attachments = transcript.filter { it.role == Role.User }.flatMap { it.attachments }
                 val sources = attachmentSources(attachments, provider)
@@ -58,6 +59,9 @@ internal class ChatGenerationRepository(
                         catalog.chatCompletionsRequest(provider, model, transcript, key, options, systemPrompt, request.continuesAssistant, sources::getValue)
                     ChatProtocol.ResponsesHttp, ChatProtocol.ResponsesWebSocket ->
                         catalog.responsesRequest(provider, model, transcript, key, options, systemPrompt, request.continuesAssistant, sources::getValue)
+                }.also { prepared ->
+                    if (protocol == ChatProtocol.ResponsesWebSocket && key.isNotBlank())
+                        dispatch?.socketTurn?.prepare(provider, model, prepared, transcript, systemPrompt)
                 }
             }
             if (turn != null && turn.inbox.permitted(turn) && model.canAskUser(provider)) {

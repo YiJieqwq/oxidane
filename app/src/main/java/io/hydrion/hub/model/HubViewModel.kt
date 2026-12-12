@@ -643,9 +643,12 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
 
     fun preparePrompt(id: String) = session.preparePrompt(id)
 
+    internal fun closeIdleSocket() = session.closeIdleSocket()
+
     override fun onCleared() {
         pendingSends.value.values.forEach { it.stopped = true }
         session.close()
+        session.closeIdleSocket()
         writes.close()
         super.onCleared()
     }

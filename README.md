@@ -18,7 +18,7 @@ HydrionHub 是用 Kotlin 和 Jetpack Compose 编写的 Android 多模型客户�
 | `OpenAI Responses` | HTTP POST，SSE | OpenAI、DeepSeek 或明确支持该协议的 HTTPS 服务 |
 | `OpenAI Responses WebSocket` | WebSocket，每轮一次 `response.create` | 仅 OpenAI 官方 `wss://api.openai.com/v1/responses` |
 
-OpenAI 的 Base URL 可填 `https://api.openai.com/v1`，DeepSeek 可填 `https://api.deepseek.com`。三种协议都使用本机保存的可见历史。WebSocket 每轮新建连接，断线保留已收到的内容，由用户决定是否重试。手动重试沿用原供应商、模型和协议。服务端报告的输入、输出、总用量以及可用的缓存和推理计数分别保存，缺失项保持未知。
+OpenAI 的 Base URL 可填 `https://api.openai.com/v1`，DeepSeek 可填 `https://api.deepseek.com`。三种协议都使用本机保存的可见历史。OpenAI 官方 API Key 的 WebSocket 普通文本对话在同一窗口、线程、配置及有效历史前缀一致时，可沿用活连接和上一条已完成回复的 ID，仅发送新增输入（`store: false`）。切换线程、进入后台或连接失效后，下一次主动发送重新使用本机有效历史。断线保留已收到的内容，由用户决定是否重试。手动重试沿用原供应商、模型和协议。服务端报告的输入、输出、总用量以及可用的缓存和推理计数分别保存，缺失项保持未知。
 
 默认模型、当前选择和参数按供应商 ID 与模型 ID 一起保存。升级旧配置时，同名模型按旧选择器的顺序匹配一次。内置 DeepSeek 使用 Responses HTTP。若要用 DeepSeek 的 Chat Completions，可以另建聊天供应商，使用同一官方地址并在该供应商下填写 API Key。
 
