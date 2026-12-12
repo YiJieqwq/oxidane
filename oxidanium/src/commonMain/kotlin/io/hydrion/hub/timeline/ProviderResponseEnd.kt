@@ -16,11 +16,14 @@ data class ProviderResponseEnd(val result: ProviderResult, val reason: String? =
         // Never persist free-form provider text or credentials as an event subject.
         private val reasons = setOf("max_output_tokens", "content_filter", "max_messages", "steered", "reasoning_deadline_exceeded")
 
-        fun fromFrame(type: String, declared: String?, reason: String?): ProviderResponseEnd? = when (type) {
-            "response.completed" -> if (declared == null || declared == "completed") ProviderResponseEnd(ProviderResult.COMPLETED) else null
-            "response.failed" -> ProviderResponseEnd(ProviderResult.FAILED)
-            "response.incomplete" -> ProviderResponseEnd(ProviderResult.INCOMPLETE, reason?.takeIf { it in reasons })
-            else -> null
+        fun fromFrame(type: String, declared: String?, reason: String?): ProviderResponseEnd? {
+            if (declared != null && type != "response.$declared") return null
+            return when (type) {
+                "response.completed" -> ProviderResponseEnd(ProviderResult.COMPLETED)
+                "response.failed" -> ProviderResponseEnd(ProviderResult.FAILED)
+                "response.incomplete" -> ProviderResponseEnd(ProviderResult.INCOMPLETE, reason?.takeIf { it in reasons })
+                else -> null
+            }
         }
 
         /** Call only after matching the parent to an actual REQUEST in this turn. */

@@ -118,6 +118,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
             if (!loaded) changedDuringLoad = true
             else changes.checkpoint(chat, reply)?.let { writes.trySend(storageEpoch to it) }
         }, commitAnswers = ::commitAnswerHistory, textTimeline = timeline, threadStore = threadStore, recordTerminal = changes::recordTerminal,
+        timelineSaveFailedMessage = { app.getString(io.hydrion.hub.R.string.chat_timeline_save_failed) },
         contextChangedMessage = { app.getString(io.hydrion.hub.R.string.chat_context_changed) })
     internal val translations = ReplyTranslations(viewModelScope, session, chatGeneration)
     internal val questions get() = session.questions

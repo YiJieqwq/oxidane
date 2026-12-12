@@ -2,6 +2,7 @@ package io.hydrion.hub.model
 
 import io.hydrion.hub.timeline.Outcome
 import io.hydrion.hub.timeline.PlainChatTimeline
+import io.hydrion.hub.timeline.ProviderResult
 import java.io.Closeable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -24,6 +25,7 @@ internal class ConversationSession(
     private val textTimeline: PlainChatTimeline? = null,
     private val threadStore: ThreadChatStore? = null,
     private val recordTerminal: (ChatTerminal) -> Unit = {},
+    private val timelineSaveFailedMessage: () -> String = { "The timeline update could not be saved." },
     private val contextChangedMessage: () -> String = { "Reload the conversation to use its current context." },
 ) : ChatSession(scope, persist, now, newRoutes, showRoutes, allowSearch, onGenerationError, checkpoint,
     durableThreads = threadStore != null, stageFork = { threadStore?.stageFork(it) }) {
@@ -37,6 +39,10 @@ internal class ConversationSession(
     override fun errorMessage(failure: Exception) = failure.localizedMessage
     override fun describeFailure(failure: Exception): SessionFailure {
         if (failure is ChangedChatContext) return SessionFailure(contextChangedMessage(), restoreUnsentInput = failure.beforeFirstRequest)
+        if (failure is ResponseEndSaveFailure) {
+            val detail = listOfNotNull(timelineSaveFailedMessage(), failure.end.reason).joinToString(" · ")
+            return SessionFailure(detail, reported = failure.end.result == ProviderResult.FAILED)
+        }
         val detail = if (failure is AskUserFailure) describeAskFailure(failure) else super.describeFailure(failure).detail
         return SessionFailure(detail, reported = failure is ReportedResponseFailure)
     }

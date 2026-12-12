@@ -34,6 +34,13 @@ import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 import java.util.zip.ZipFile
 
+// Only the provider terminal fails. Receipts, chat checkpoints and the generation end still commit.
+internal fun ThreadChatStore.rejectRequestEnd(thread: String) = database(thread).use { db ->
+    db.execSQL("""CREATE TRIGGER hub.reject_request_end BEFORE INSERT ON s_evt
+        WHEN NEW.kind='ENTITY_END' AND NEW.origin='PROVIDER' AND NEW.parent<>NEW.gen
+        BEGIN SELECT RAISE(ABORT,'synthetic-end-write-error'); END""")
+}
+
 class NormalThreadChatTest : PlainChatFixture() {
     @Test fun stoppedWhileReaderIsBlockedSurvivesColdOpensAndThreadTransfer() {
         val app = isolatedApp()
@@ -287,15 +294,29 @@ class NormalThreadChatTest : PlainChatFixture() {
         checkPartialResponsesFailure(null, webSocket = true)
     }
 
-    private fun checkPartialResponsesFailure(result: ProviderResult?, webSocket: Boolean = false) {
+    @Test fun httpTerminalTextAndReasonWithNormalStorage() {
+        checkPartialResponsesFailure(ProviderResult.INCOMPLETE, terminalTail = true)
+    }
+
+    @Test fun httpTerminalInsertFailureKeepsLastFrameTextAndReason() {
+        checkPartialResponsesFailure(ProviderResult.INCOMPLETE, rejectEnd = true)
+    }
+
+    @Test fun webSocketTerminalInsertFailureKeepsLastFrameTextAndReason() {
+        checkPartialResponsesFailure(ProviderResult.INCOMPLETE, webSocket = true, rejectEnd = true)
+    }
+
+    private fun checkPartialResponsesFailure(result: ProviderResult?, webSocket: Boolean = false,
+        rejectEnd: Boolean = false, terminalTail: Boolean = rejectEnd) {
         val providerFailed = result == ProviderResult.FAILED
-        val reason = "max_output_tokens"
-        val expected = result?.let { ProviderResponseEnd(it, reason.takeIf { result == ProviderResult.INCOMPLETE }) }
+        val reason = if (terminalTail) "content_filter" else "max_output_tokens"
+        val expected = if (rejectEnd) null else result?.let { ProviderResponseEnd(it, reason.takeIf { result == ProviderResult.INCOMPLETE }) }
         val app = isolatedApp()
         val calls = AtomicInteger()
         val writes = AtomicInteger()
         val releaseEnd = CountDownLatch(1)
-        val partial = "A partial response before the stream ended."
+        val partial = if (terminalTail) "seed" else "A partial response before the stream ended."
+        val body = if (terminalTail) "seed-tail" else partial
         val credential = "fixture-session-token-should-stay-private"
         val detail = "Synthetic provider refusal"
         val outcome = if (providerFailed) Outcome.FAILED else Outcome.INTERRUPTED
@@ -304,8 +325,11 @@ class NormalThreadChatTest : PlainChatFixture() {
             val response = JSONObject().put("id", "resp-fixture").put("status", "failed").put("error", failure)
             "data: " + JSONObject().put("type", "response.failed").put("response", response) + "\n\n"
         } else if (result == ProviderResult.INCOMPLETE) {
+            val output = org.json.JSONArray()
+            if (terminalTail) output.put(JSONObject().put("id", "item-fixture").put("type", "message")
+                .put("content", org.json.JSONArray().put(JSONObject().put("type", "output_text").put("text", body))))
             val response = JSONObject().put("id", "resp-fixture").put("status", "incomplete")
-                .put("incomplete_details", JSONObject().put("reason", reason)).put("output", org.json.JSONArray())
+                .put("incomplete_details", JSONObject().put("reason", reason)).put("output", output)
             "data: " + JSONObject().put("type", "response.incomplete").put("response", response) + "\n\n"
         } else ""
         val transport = ResponsesTransport { url ->
@@ -351,8 +375,13 @@ class NormalThreadChatTest : PlainChatFixture() {
         fun verifyReply(message: Message, source: String) {
             assertEquals(source, message.sourceId)
             assertEquals(Generation.Error, message.status)
-            assertEquals(partial, message.text)
+            assertEquals(body, message.text)
             val error = requireNotNull(message.error)
+            if (rejectEnd) {
+                assertTrue(error.contains(app.getString(R.string.chat_timeline_save_failed)))
+                assertTrue(error.contains(reason))
+                assertFalse(error.contains("synthetic-end-write-error"))
+            }
             assertTrue(error.isNotBlank())
             assertFalse(error.contains(credential))
             if (providerFailed) {
@@ -397,6 +426,7 @@ class NormalThreadChatTest : PlainChatFixture() {
             screen.onNodeWithContentDescription("发送消息").performClick()
             await { vm.state.value.current.messages.lastOrNull()?.let { it.status.isActive && it.text == partial } == true }
             val source = vm.state.value.current.messages.last().sourceId
+            if (rejectEnd) store.rejectRequestEnd(thread)
             if (webSocket) {
                 if (terminalFrame.isEmpty()) socket.get().disconnect()
                 else socket.get().text(terminalFrame.removePrefix("data: ").trim())
@@ -412,7 +442,7 @@ class NormalThreadChatTest : PlainChatFixture() {
                 val toggle = "preview-toggle:turn:" + vm.state.value.current.messages.first().id
                 await { screen.onAllNodesWithTag(toggle, true).fetchSemanticsNodes().size == 1 }
                 screen.onNodeWithTag(toggle, true).performClick()
-                val label = if (result == null) app.getString(R.string.chat_request_unknown_result)
+                val label = if (expected == null) app.getString(R.string.chat_request_unknown_result)
                     else app.getString(R.string.recorded_by_provider, app.getString(R.string.recorded_incomplete) + " · " + reason)
                 screen.onNodeWithText(label).assertIsDisplayed()
             }
@@ -440,13 +470,13 @@ class NormalThreadChatTest : PlainChatFixture() {
                 }
                 assertEquals(expected, request.responseEnd)
                 val status = card.labels.lines.single { it.id == request.id }.requestResult
-                when (result) {
+                when (expected?.result) {
                     ProviderResult.INCOMPLETE -> assertTrue(requireNotNull(status).contains(reason))
                     ProviderResult.FAILED -> assertTrue(requireNotNull(status).contains(app.getString(R.string.recorded_failed)))
                     null -> assertEquals(app.getString(R.string.chat_request_unknown_result), status)
                     else -> error("Unexpected terminal")
                 }
-                assertEquals(partial, card.labels.lines.single { it.stepInk == PhaseInk.TEXT }.body)
+                assertEquals(body, card.labels.lines.single { it.stepInk == PhaseInk.TEXT }.body)
             }
             assertEquals(original, verifyDisk(restored, source))
             ZipFile(archive).use { zip ->

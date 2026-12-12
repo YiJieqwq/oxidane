@@ -269,7 +269,8 @@ internal class PlainChatTurn(
     }
 
     /** Consume the already parsed frame. Raw frames and tool arguments remain transient. */
-    suspend fun frame(type: String, event: JSONObject, visibleText: (String) -> String?, awaitingAnswers: Boolean) {
+    suspend fun frame(type: String, event: JSONObject, visibleText: (String) -> String?, awaitingAnswers: Boolean,
+        responseEnd: ProviderResponseEnd?) {
         if (!sent || disabled || providerEnd != null) return
         if (type !in responseTypes && type != "response.output_item.added" && type != "response.output_item.done") return
         val payload = if (type in responseTypes) event.optJSONObject("response") else null
@@ -289,7 +290,7 @@ internal class PlainChatTurn(
             if (providerId == null) {
                 // The parser can accept a question response lacking a provider ID. The exchange
                 // ended, but no response binding or associated tool facts can be asserted.
-                if (awaitingAnswers && type == "response.completed") {
+                if (awaitingAnswers && responseEnd?.result == ProviderResult.COMPLETED) {
                     requireNotNull(db).append(listOf(observation("end:$attempt", F.EntityEnd(attempt, Outcome.COMPLETED))))
                     betweenRequests = true
                 }
@@ -330,12 +331,7 @@ internal class PlainChatTurn(
                 itemFact(item, type == "response.output_item.added")
             }
             if (payload != null && type in terminalTypes) {
-                val outcome = when (if (type == "response.completed") payload.optString("status", "completed") else type.substringAfter('.')) {
-                    "completed" -> Outcome.COMPLETED
-                    "failed" -> Outcome.FAILED
-                    "incomplete" -> Outcome.INTERRUPTED
-                    else -> null
-                }
+                val outcome = responseEnd?.result?.format1Outcome
                 val output = payload.optJSONArray("output")
                 if (output != null) for (i in 0 until output.length()) output.optJSONObject(i)?.let { itemFact(it, false) }
                 if (outcome != null) {

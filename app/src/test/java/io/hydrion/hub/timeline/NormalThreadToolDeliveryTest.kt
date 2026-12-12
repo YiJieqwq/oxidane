@@ -49,6 +49,43 @@ class NormalThreadToolDeliveryTest : PlainChatFixture() {
         screen.onNodeWithTag("ask-submit").performScrollTo().assertIsEnabled().performClick()
     }
 
+    @Test fun failedFollowupTerminalSaveKeepsFinalTextAndNeverReplaysTheTool() {
+        val app = isolatedApp()
+        val peer = QuestionPeer()
+        var vm = attach(app, null, peer.transport)
+        try {
+            enableQuestions(vm)
+            val thread = vm.state.value.current.id
+            val store = requireNotNull(vm.threadStore)
+            send("Fixture")
+            until { vm.questions.pending.value.size == 1 }
+            store.rejectRequestEnd(thread)
+            choose("Blue")
+            until { vm.state.value.current.messages.last().status == Generation.Error }
+            val reply = vm.state.value.current.messages.last()
+            assertEquals("Finished Fixture", reply.text)
+            assertEquals(app.getString(R.string.chat_timeline_save_failed), reply.error)
+            assertEquals(ToolCallState.Completed, reply.toolCalls.single().state)
+            until { store.database(thread).use { it.readChat(thread).first.messages.last().status == Generation.Error } }
+            screen.runOnIdle { owner.viewModelStore.clear() }
+            vm = attach(app, null, peer.transport)
+            screen.runOnIdle { vm.openConversation(thread) }
+            val cold = vm.state.value.current.messages.last()
+            assertEquals(reply.text, cold.text)
+            assertEquals(reply.error, cold.error)
+            assertEquals(reply.toolCalls, cold.toolCalls)
+            assertTrue(vm.questions.pending.value.isEmpty())
+            assertEquals(2, peer.sent.size)
+            val requests = runBlocking {
+                requireNotNull(vm.threadStore!!.openRecordedThread(thread)).use { it.page(TurnWindow.After(0), 1).turns.single().requests }
+            }
+            assertEquals(listOf(ProviderResponseEnd(ProviderResult.COMPLETED), null), requests.map { it.responseEnd })
+            assertEquals(listOf(RequestEvidence.WRITTEN, RequestEvidence.WRITTEN), requests.map { it.evidence })
+        } finally {
+            screen.runOnIdle { owner.viewModelStore.clear() }
+        }
+    }
+
     @Test fun twoFollowupsRecordTheSameFirstAnswerAgainstTheirOwnWrites() {
         val app = isolatedApp()
         val peer = QuestionPeer(secondResponsesCallId = "second-call")

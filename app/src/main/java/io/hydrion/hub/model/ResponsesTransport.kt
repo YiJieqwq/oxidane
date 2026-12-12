@@ -96,7 +96,8 @@ internal class ResponsesTransport(
                 // A platform read can return EOF or an IOException when cancellation closes the socket.
                 ensureActive()
                 this@callbackFlow.ensureActive()
-                close(if (failure is AskUserFailure) failure else failure.redactedForChat(prepared.headers, "$protocol 连接中断。"))
+                close(if (failure is AskUserFailure || failure is ResponseEndSaveFailure) failure
+                    else failure.redactedForChat(prepared.headers, "$protocol 连接中断。"))
             } finally {
                 wire?.end()
             }

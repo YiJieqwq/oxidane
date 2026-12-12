@@ -79,7 +79,10 @@ class RequestWriteSnapshotTest {
 
     @Test fun aTerminalRequiresAnExplicitFrameAndOnlyPersistsRecognisedReasons() {
         assertNull(ProviderResponseEnd.fromFrame("error", "failed", "max_output_tokens"))
-        assertNull(ProviderResponseEnd.fromFrame("response.completed", "failed", null))
+        val statuses = listOf("completed", "failed", "incomplete")
+        for (type in statuses) for (declared in statuses) if (type != declared) {
+            assertNull(ProviderResponseEnd.fromFrame("response.$type", declared, "content_filter"))
+        }
         assertEquals(ProviderResponseEnd(ProviderResult.FAILED),
             ProviderResponseEnd.fromFrame("response.failed", null, "max_output_tokens"))
         val incomplete = ProviderResponseEnd(ProviderResult.INCOMPLETE)

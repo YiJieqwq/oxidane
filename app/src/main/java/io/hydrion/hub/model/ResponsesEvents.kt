@@ -4,7 +4,9 @@ import io.hydrion.hub.R
 import io.hydrion.hub.timeline.PlainChatTurn
 import io.hydrion.hub.timeline.ProviderResponseEnd
 import io.hydrion.hub.timeline.ProviderResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.BufferedReader
 import java.io.IOException
 import org.json.JSONArray
@@ -28,7 +30,7 @@ internal suspend fun readResponsesEvents(
         val event = parseResponseEvent(data)
         val type = (event.opt("type") as? String).orEmpty().ifEmpty { eventName }
         val update = if (capture == null) turn.accept(event, type) else synchronized(turn) { turn.accept(event, type) }
-        capture?.frame(type, event, visibleText, questions?.calls?.isNotEmpty() == true)
+        capture?.frame(type, event, visibleText, questions?.calls?.isNotEmpty() == true, update.responseEnd)
         if (update.deliver(requestId, emit)) return
     }
     throw IOException("连接在收到 Responses 结束事件前中断。")
@@ -41,11 +43,25 @@ private fun parseResponseEvent(data: String): JSONObject = try { JSONObject(data
 /** An explicit response.failed frame for this response, as distinct from a lost stream. */
 internal class ReportedResponseFailure(detail: String) : IOException(detail)
 
+/** Carry only the classified frame. A database exception may contain private SQL or paths. */
+internal class ResponseEndSaveFailure(val end: ProviderResponseEnd) : IOException("Could not save the request outcome locally.")
+
 internal data class ResponsesUpdate(val snapshot: Message? = null, val failure: IOException? = null,
     val responseEnd: ProviderResponseEnd? = null) {
     suspend fun deliver(requestId: String?, emit: suspend (Message) -> Unit): Boolean {
         if (requestId != null && responseEnd != null) {
-            currentCoroutineContext()[ChatDispatch]?.recordResponseEnd(requestId, responseEnd)
+            val context = currentCoroutineContext()
+            try {
+                context[ChatDispatch]?.recordResponseEnd(requestId, responseEnd)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                context.ensureActive()
+                // The terminal frame may contain the only copy of the final text. Deliver
+                // it as progress, so a completed frame cannot start a tool continuation.
+                snapshot?.let { emit(it.copy(status = Generation.Generating)) }
+                throw ResponseEndSaveFailure(responseEnd)
+            }
         }
         return deliver(emit)
     }
