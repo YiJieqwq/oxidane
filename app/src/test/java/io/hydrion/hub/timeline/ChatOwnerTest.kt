@@ -88,7 +88,7 @@ class ChatOwnerTest : PlainChatFixture() {
 
     private fun ends(store: ThreadChatStore, thread: String, source: String): List<Terminal> =
         store.database(thread).use { db ->
-            db.query("SELECT eid,seq,origin,data,parent FROM evt WHERE kind='ENTITY_END' AND gen=?", "source:$source").use { rows ->
+            db.query("SELECT eid,seq,origin,data,parent FROM evt WHERE kind='ENTITY_END' AND parent=gen AND gen=?", "source:$source").use { rows ->
                 buildList {
                     while (rows.moveToNext()) {
                         assertEquals("source:$source", rows.getString(4))
@@ -374,11 +374,11 @@ class ChatOwnerTest : PlainChatFixture() {
                             if (generated != null) {
                                 val gen = "source:" + generated.first
                                 var request = ""
-                                for (kind in listOf("REQUEST", "REQUEST_WRITTEN", "ENTITY_END")) {
+                                for ((index, kind) in listOf("REQUEST", "REQUEST_WRITTEN", "ENTITY_END", "ENTITY_END").withIndex()) {
                                     assertTrue(rows.moveToNext())
                                     assertEquals(kind, rows.getString(1))
                                     assertEquals(gen, rows.getString(3))
-                                    assertEquals(if (kind == "REQUEST_WRITTEN") request else gen, rows.getString(2))
+                                    assertEquals(if (index in 1..2) request else gen, rows.getString(2))
                                     if (kind == "REQUEST") request = rows.getString(0)
                                 }
                             }

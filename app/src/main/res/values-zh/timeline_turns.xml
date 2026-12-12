@@ -21,6 +21,8 @@
     <string name="recorded_unavailable">无法读取此线程的时间轴记录。</string>
     <string name="recorded_search_scope">搜索范围为已加载的轮次。</string>
     <string name="recorded_completed">已完成</string>
+    <string name="recorded_incomplete">未完成</string>
+    <string name="chat_request_unknown_result">提供方结果未知</string>
     <string name="recorded_interrupted">已中断</string>
     <string name="recorded_cancelled">已取消</string>
     <string name="recorded_failed">失败</string>

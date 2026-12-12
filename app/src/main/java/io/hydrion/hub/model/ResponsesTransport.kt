@@ -2,7 +2,6 @@ package io.hydrion.hub.model
 
 import io.hydrion.hub.provider.LocalModelRequest
 import io.hydrion.hub.timeline.PlainChatTurn
-import java.io.BufferedReader
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -21,16 +20,15 @@ internal class ResponsesTransport(
     private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }
 ) {
     fun stream(prepared: LocalModelRequest, request: Message): Flow<Message> =
-        streamEvents(prepared, request, "Responses", ::readResponsesEvents)
+        streamEvents(prepared, request, "Responses")
 
     fun streamChatCompletions(prepared: LocalModelRequest, request: Message): Flow<Message> =
-        streamEvents(prepared, request, "Chat Completions", ::readChatCompletionsEvents)
+        streamEvents(prepared, request, "Chat Completions")
 
     private fun streamEvents(
         prepared: LocalModelRequest,
         request: Message,
-        protocol: String,
-        parse: suspend (BufferedReader, Message, ToolRecordText, AskWireRound?, suspend (Message) -> Unit) -> Unit
+        protocol: String
     ): Flow<Message> = callbackFlow {
         val timeline = if (protocol == "Responses") coroutineContext[PlainChatTurn] else null
         timeline?.connecting(prepared.questions != null, prepared.headers)
@@ -80,10 +78,13 @@ internal class ResponsesTransport(
                     throw IOException("服务端未返回 $protocol 事件流（text/event-stream）。")
                 }
                 connection.inputStream.bufferedReader(Charsets.UTF_8).use { input ->
-                    parse(input, request, ToolRecordText(prepared.headers), prepared.questions) {
+                    val privacy = ToolRecordText(prepared.headers)
+                    val publish: suspend (Message) -> Unit = {
                         wire?.observe(it)
                         send(it)
                     }
+                    if (protocol == "Responses") readResponsesEvents(input, request, privacy, prepared.questions, requestId, publish)
+                    else readChatCompletionsEvents(input, request, privacy, prepared.questions, publish)
                 }
                 close()
             } catch (cancelled: CancellationException) {

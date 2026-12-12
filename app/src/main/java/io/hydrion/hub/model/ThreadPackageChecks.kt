@@ -108,6 +108,21 @@ internal fun packageReferences(db: SQLiteDatabase, dir: ThreadDirectory): Packag
          r.kind IS NOT 'REQUEST' OR r.origin<>'CLIENT' OR s.source IS NULL OR
          w.gen IS NOT r.gen OR r.parent IS NOT w.gen OR r.clock_run IS NULL OR r.clock_run IS NOT w.clock_run)
         LIMIT 1""")
+    // Only a receipt on this exact local request may precede its provider terminal.
+    // Generation/turn/response terminals in older packages have other parents.
+    db.query("""SELECT e.*, r.gen AS request_gen, r.clock_run AS request_clock, w.seq AS receipt_seq
+        FROM evt e JOIN evt r ON r.eid=e.parent AND r.kind='REQUEST'
+        LEFT JOIN evt w ON w.parent=r.eid AND w.kind IN ('REQUEST_WRITTEN','REQUEST_ENQUEUED')
+        WHERE e.kind='ENTITY_END'""").use { rows ->
+        val closed = mutableSetOf<String>()
+        while (rows.moveToNext()) {
+            val end = rows.head()
+            require(closed.add(requireNotNull(end.parent)) && end.generation == rows.string("request_gen") &&
+                end.clockRun == rows.string("request_clock") && requireNotNull(rows.long("receipt_seq")) < end.seq &&
+                end.number == null && rows.string("source_event") == null)
+            ProviderResponseEnd.recorded(end)
+        }
+    }
     db.none("""SELECT 1 FROM chat_revision GROUP BY position HAVING min(position)<0 OR count(DISTINCT slot)<>1 OR
         count(DISTINCT turn_id)<>1 OR sum(selected)<>1 OR min(selected)<0 OR max(selected)>1 OR
         min(version)<>0 OR max(version)<>count(*)-1 OR count(DISTINCT version)<>count(*) LIMIT 1""")

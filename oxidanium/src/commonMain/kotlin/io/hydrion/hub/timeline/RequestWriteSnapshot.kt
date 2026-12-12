@@ -58,7 +58,7 @@ class RequestWriteSnapshot private constructor(
                             measured.written.addAll(included)
                         }
                     }
-                    FactKind.ENTITY_END -> head.parent?.let(ended::add)
+                    FactKind.ENTITY_END -> if (head.parent == head.generation) head.parent?.let(ended::add)
                     else -> Unit
                 }
             }

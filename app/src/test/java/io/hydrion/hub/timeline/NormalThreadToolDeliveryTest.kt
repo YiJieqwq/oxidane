@@ -54,10 +54,29 @@ class NormalThreadToolDeliveryTest : PlainChatFixture() {
         val peer = QuestionPeer(secondResponsesCallId = "second-call")
         var vm = attach(app, null, peer.transport)
         val thread = vm.state.value.current.id
+        fun checkRequestEnds(store: ThreadChatStore, expected: Int, finished: Boolean) = runBlocking {
+            val requests = requireNotNull(store.openRecordedThread(thread)).use {
+                it.page(TurnWindow.After(0), 1).turns.single().requests
+            }
+            assertEquals(expected, requests.size)
+            val completed = ProviderResponseEnd(ProviderResult.COMPLETED)
+            assertEquals(List(expected) { completed }, requests.map { it.responseEnd })
+            val ends = store.database(thread).use { db ->
+                db.query("SELECT * FROM evt WHERE kind='ENTITY_END' ORDER BY seq").use { rows ->
+                    buildList { while (rows.moveToNext()) add(rows.head()) }
+                }
+            }
+            assertEquals(requests.map { it.id }, ends.filter { it.origin == Origin.PROVIDER }.map { it.parent })
+            assertEquals(if (finished) listOf(requests.first().generation) else emptyList<String>(),
+                ends.filter { it.origin != Origin.PROVIDER }.map { it.parent })
+            val card = store.page(thread, null, Long.MAX_VALUE, app.resources, ZoneOffset.UTC).cards.single()
+            assertEquals(if (finished) Outcome.COMPLETED else null, card.outcome)
+        }
         fun answer(call: String, slot: Int, value: String) {
             until { vm.questions.pending.value.keys.singleOrNull()?.callId == call }
             val ticket = vm.questions.pending.value.keys.single()
             assertEquals(slot, ticket.slot)
+            checkRequestEnds(requireNotNull(vm.threadStore), slot + 1, finished = false)
             choose(value)
             screen.runOnIdle { vm.questions.submit(ticket) } // Redeliver this same UI callback.
         }
@@ -112,6 +131,13 @@ class NormalThreadToolDeliveryTest : PlainChatFixture() {
             val secondWrite = receipts[2].writeSeq
             val line = "source:" + reply.sourceId + ":tool:"
             fun checkFrozenWrites(reader: ThreadChatStore) {
+                checkRequestEnds(reader, 3, finished = true)
+                runBlocking {
+                    val card = reader.page(thread, firstWrite, Long.MAX_VALUE, app.resources, ZoneOffset.UTC).cards.single()
+                    assertNull(card.outcome)
+                    assertNotNull(card.labels.lines.single { it.id == receipts.first().request }.requestResult)
+                    assertNull(card.labels.lines.single { it.id == receipts[1].request }.requestResult)
+                }
                 fun writtenLines(at: Long) = runBlocking {
                     val page = reader.page(thread, at, Long.MAX_VALUE, app.resources, ZoneOffset.UTC)
                     assertEquals(at, page.at)
@@ -164,6 +190,7 @@ class NormalThreadToolDeliveryTest : PlainChatFixture() {
                 return restored
             }
             val liveCopy = transfer("live")
+            checkRequestEnds(liveCopy, 3, finished = true)
             assertEquals(receipts, storedReceipts(liveCopy, reply.sourceId))
             liveCopy.database(thread).use { db ->
                 assertEquals(reply.toolCalls, db.readChat(thread).first.messages.single { it.sourceId == reply.sourceId }.toolCalls)
@@ -293,7 +320,13 @@ class NormalThreadToolDeliveryTest : PlainChatFixture() {
         val attempts = AtomicInteger()
         val socket = ResponsesWebSocketTransport(open = { request, listener ->
             opens.incrementAndGet()
-            val peer = ResponsesWebSocketTransportTest.Socket(request, listener) { disconnect() }
+            val peer = ResponsesWebSocketTransportTest.Socket(request, listener) {
+                // The frame can already be queued by the listener when the local receipt fails.
+                // No response result may be inferred from a frame the reducer never consumed.
+                if (boundary == QueueBoundary.ReceiptFailed) {
+                    text("""{"type":"response.completed","response":{"status":"completed","output":[]}}""")
+                } else disconnect()
+            }
             if (boundary == QueueBoundary.BeforeEnqueue) peer.disconnect() else peer.open()
             object : WebSocket by peer {
                 override fun send(text: String): Boolean {
@@ -346,6 +379,8 @@ class NormalThreadToolDeliveryTest : PlainChatFixture() {
                     QueueBoundary.Accepted -> listOf(RequestEvidence.WRITTEN, RequestEvidence.ENQUEUED)
                 }
                 assertEquals(evidence, requests.map { it.evidence })
+                assertEquals(ProviderResponseEnd(ProviderResult.COMPLETED), requests.first().responseEnd)
+                assertTrue(requests.drop(1).all { it.responseEnd == null })
                 assertTrue(requests.first().enqueuedToolSlots.isEmpty())
                 assertEquals(if (accepted) setOf(0) else emptySet(), requests.last().enqueuedToolSlots)
                 store.database(thread).use { db ->

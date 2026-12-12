@@ -77,6 +77,18 @@ class RequestWriteSnapshotTest {
         assertFalse(at(30).wasToolResultWritten("reply", 0, acknowledged))
     }
 
+    @Test fun aTerminalRequiresAnExplicitFrameAndOnlyPersistsRecognisedReasons() {
+        assertNull(ProviderResponseEnd.fromFrame("error", "failed", "max_output_tokens"))
+        assertNull(ProviderResponseEnd.fromFrame("response.completed", "failed", null))
+        assertEquals(ProviderResponseEnd(ProviderResult.FAILED),
+            ProviderResponseEnd.fromFrame("response.failed", null, "max_output_tokens"))
+        val incomplete = ProviderResponseEnd(ProviderResult.INCOMPLETE)
+        assertEquals(incomplete, ProviderResponseEnd.fromFrame("response.incomplete", null, null))
+        assertEquals(incomplete, ProviderResponseEnd.fromFrame("response.incomplete", null, "private provider text"))
+        assertEquals(incomplete.copy(reason = "content_filter"),
+            ProviderResponseEnd.fromFrame("response.incomplete", "incomplete", "content_filter"))
+    }
+
     @Test fun legacyAcknowledgementRequiresAVisibleEndForItsGenerationAndNoMeasuredReceipt() {
         val attemptEnd = first.copy(seq = 15, kind = FactKind.ENTITY_END, id = "end-attempt", parent = "attempt-a")
         val replyEnd = attemptEnd.copy(seq = 16, id = "end-reply", parent = "reply")

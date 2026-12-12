@@ -119,7 +119,8 @@ class RecordedHistoryClientTest : PlainChatFixture() {
                     assertEquals(card.recordedGeneration, row.selectedGeneration)
                     val writes = card.labels.lines.filter { it.label == app.getString(R.string.chat_request_written) }
                     assertEquals(if (position == 0) 2 else 1, writes.size)
-                    assertEquals(writes.map { TimelineRequest(it.id, it.generation, RequestEvidence.WRITTEN) }, row.requests)
+                    assertEquals(writes.map { TimelineRequest(it.id, it.generation, RequestEvidence.WRITTEN,
+                        responseEnd = ProviderResponseEnd(ProviderResult.COMPLETED)) }, row.requests)
                     return headless
                 }
                 val first = compare(0, 0)
@@ -128,7 +129,8 @@ class RecordedHistoryClientTest : PlainChatFixture() {
                 val receipts = store.database(thread).use { db ->
                     db.query("""SELECT r.eid,r.gen FROM evt r JOIN evt w ON w.parent=r.eid AND w.kind='REQUEST_WRITTEN'
                         WHERE r.kind='REQUEST' AND w.seq<=? ORDER BY r.seq""", snapshot.watermark).use { rows ->
-                        buildList { while (rows.moveToNext()) add(TimelineRequest(rows.getString(0), rows.getString(1), RequestEvidence.WRITTEN)) }
+                        buildList { while (rows.moveToNext()) add(TimelineRequest(rows.getString(0), rows.getString(1), RequestEvidence.WRITTEN,
+                            responseEnd = ProviderResponseEnd(ProviderResult.COMPLETED))) }
                     }
                 }
                 assertEquals(receipts, (first.turns + second.turns).flatMap { it.requests })

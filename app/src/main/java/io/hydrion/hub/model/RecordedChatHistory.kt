@@ -27,8 +27,12 @@ internal fun SQLiteDatabase.projectRecordedTurn(
 ): RecordedChatTurn {
     val sources = selected.mapTo(mutableSetOf()) { it.sourceId }
     val generation = events.lastOrNull { it.head.kind == FactKind.GENERATION && it.subject in sources }
-    val requests = events.filter { it.head.kind == FactKind.REQUEST }.map {
-        TimelineRequest(it.head.id, it.head.generation, requestEvidence(it, writes), writes.enqueuedSlots(it.head.id).orEmpty())
+    val ends = events.asSequence().map { it.head }.filter { it.kind == FactKind.ENTITY_END && it.origin == Origin.PROVIDER }
+        .associateBy { it.parent }
+    val requests = events.filter { it.head.kind == FactKind.REQUEST }.map { request ->
+        val head = request.head
+        TimelineRequest(head.id, head.generation, requestEvidence(request, writes), writes.enqueuedSlots(head.id).orEmpty(),
+            ends[head.id]?.takeIf { it.generation == head.generation }?.let { ProviderResponseEnd.recorded(it) })
     }
     val deletions = events.filter { it.head.kind == FactKind.VERSION_DELETED }.associateBy { it.head.parent }
     val deletedSources = events.filter { it.data.optBoolean("deleted") &&
@@ -72,7 +76,7 @@ internal class RecordedChatHistory(
         val turns = fork?.turnPage(window, limit) ?: reader.turnPage(window, limit).map { TimelineTurn(it.id, it.seq, it) }
         RecordedTurnPage(turns.map { turn ->
             val facts = db.query("""SELECT * FROM evt WHERE turn=? AND seq<=?
-                AND kind IN ('INPUT','GENERATION','REQUEST','REQUEST_WRITTEN','TOOL_RESULTS_WRITTEN','REQUEST_ENQUEUED','VERSION_DELETED') ORDER BY seq""", turn.id, watermark).use { rows ->
+                AND kind IN ('INPUT','GENERATION','REQUEST','REQUEST_WRITTEN','TOOL_RESULTS_WRITTEN','REQUEST_ENQUEUED','ENTITY_END','VERSION_DELETED') ORDER BY seq""", turn.id, watermark).use { rows ->
                 buildList { while (rows.moveToNext()) add(rows.stored()) }
             }
             val writes = RequestWriteSnapshot.at(watermark, facts, Stored::head) { it.data.writtenToolSlots(it.head.kind) }

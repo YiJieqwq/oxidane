@@ -236,6 +236,10 @@ class ThreadPackageTest {
 
     @Test fun requestWriteShapesRoundTripAndContradictoryReceiptsCannotBeImported() = runBlocking {
         writeReceiptFixture()
+        openDb(File(stage, "timeline.db"), false).use { db ->
+            db.execSQL("""INSERT INTO evt(eid,kind,turn,gen,parent,subject,observed,origin,data,clock_run) VALUES
+                ('end-tool','ENTITY_END','turn','source:reply','tool','content_filter',48,'PROVIDER','{"outcome":"INTERRUPTED"}','fixture')""")
+        }
         val valid = files.newFile("write-shapes.zip")
         ThreadPackage.pack(stage, id, valid)
         val restored = File(files.root, "write-shapes-restored")
@@ -271,6 +275,12 @@ class ThreadPackageTest {
             """UPDATE evt SET parent='followup' WHERE eid='tool-write'""",
             """UPDATE evt SET clock_run='other-process' WHERE eid='plain-write'""",
             """UPDATE evt SET origin='PROVIDER' WHERE eid='plain-write'""",
+            """UPDATE evt SET origin='CLIENT' WHERE eid='end-tool'""",
+            """UPDATE evt SET subject='untrusted text' WHERE eid='end-tool'""",
+            """UPDATE evt SET parent='old-plain' WHERE eid='end-tool'""",
+            """UPDATE evt SET clock_run='other-process' WHERE eid='end-tool'""",
+            """INSERT INTO evt(eid,kind,turn,gen,parent,observed,origin,data,clock_run)
+                SELECT 'duplicate',kind,turn,gen,parent,observed,origin,data,clock_run FROM evt WHERE eid='end-tool'""",
         )
         for (statement in tamper) {
             val eventRows = openDb(File(stage, "timeline.db"), false).use { db ->

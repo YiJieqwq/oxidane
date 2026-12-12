@@ -353,14 +353,15 @@ class ThreadDocumentFlowTest : PlainChatFixture() {
         screen.runOnIdle { author.setDraft("Packed draft"); author.addAttachment(draftFile) }
         val from = ThreadChatStore(requireNotNull(author.threadStore).root)
         until { from.load().drafts[incoming]?.attachments == listOf(draftFile) &&
-            importFacts(from, incoming).any { it.first.kind == FactKind.ENTITY_END } }
+            importFacts(from, incoming).any { it.first.kind == FactKind.ENTITY_END && it.first.parent == it.first.generation } }
         val sourceChat = runBlocking { requireNotNull(from.readChat(incoming)) }
         assertEquals(ToolCallState.Completed, sourceChat.messages.last().toolCalls.single().state)
         val sourceFacts = importFacts(from, incoming)
         assertEquals(2, sourceFacts.count { it.first.kind == FactKind.REQUEST })
         val writes = sourceFacts.filter { it.first.kind == FactKind.REQUEST_WRITTEN }
         assertEquals(listOf(emptySet<Int>(), setOf(0)), writes.map { (head, data) -> JSONObject(data).writtenToolSlots(head.kind) })
-        assertEquals(1, sourceFacts.count { it.first.kind == FactKind.ENTITY_END })
+        val ends = sourceFacts.map { it.first }.filter { it.kind == FactKind.ENTITY_END }
+        assertEquals(writes.map { it.first.parent } + writes.first().first.generation, ends.map { it.parent })
         val archive = File.createTempFile("history-", ".zip", source.cacheDir)
         runBlocking { ThreadTransfer(source, from).export(incoming, archive) }
         val bytes = archive.readBytes()

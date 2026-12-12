@@ -264,14 +264,33 @@ class NormalThreadChatTest : PlainChatFixture() {
     }
 
     @Test fun explicitResponsesFailureKeepsPartialReplyAndFailedTerminalAcrossTransfer() {
-        checkPartialResponsesFailure(providerFailed = true)
+        checkPartialResponsesFailure(ProviderResult.FAILED)
     }
 
     @Test fun responsesEofKeepsTheSamePartialReplyAndInterruptedTerminalAcrossTransfer() {
-        checkPartialResponsesFailure(providerFailed = false)
+        checkPartialResponsesFailure(null)
     }
 
-    private fun checkPartialResponsesFailure(providerFailed: Boolean) {
+    @Test fun responsesIncompleteKeepsProviderReasonAcrossTransfer() {
+        checkPartialResponsesFailure(ProviderResult.INCOMPLETE)
+    }
+
+    @Test fun webSocketFailureKeepsItsProviderOutcomeAcrossTransfer() {
+        checkPartialResponsesFailure(ProviderResult.FAILED, webSocket = true)
+    }
+
+    @Test fun webSocketIncompleteKeepsProviderReasonAcrossTransfer() {
+        checkPartialResponsesFailure(ProviderResult.INCOMPLETE, webSocket = true)
+    }
+
+    @Test fun webSocketDisconnectDoesNotInventAProviderResult() {
+        checkPartialResponsesFailure(null, webSocket = true)
+    }
+
+    private fun checkPartialResponsesFailure(result: ProviderResult?, webSocket: Boolean = false) {
+        val providerFailed = result == ProviderResult.FAILED
+        val reason = "max_output_tokens"
+        val expected = result?.let { ProviderResponseEnd(it, reason.takeIf { result == ProviderResult.INCOMPLETE }) }
         val app = isolatedApp()
         val calls = AtomicInteger()
         val writes = AtomicInteger()
@@ -284,6 +303,10 @@ class NormalThreadChatTest : PlainChatFixture() {
             val failure = JSONObject().put("message", "$detail: $credential")
             val response = JSONObject().put("id", "resp-fixture").put("status", "failed").put("error", failure)
             "data: " + JSONObject().put("type", "response.failed").put("response", response) + "\n\n"
+        } else if (result == ProviderResult.INCOMPLETE) {
+            val response = JSONObject().put("id", "resp-fixture").put("status", "incomplete")
+                .put("incomplete_details", JSONObject().put("reason", reason)).put("output", org.json.JSONArray())
+            "data: " + JSONObject().put("type", "response.incomplete").put("response", response) + "\n\n"
         } else ""
         val transport = ResponsesTransport { url ->
             check(calls.incrementAndGet() == 1) { "Read or restore reopened the transport" }
@@ -305,7 +328,20 @@ class NormalThreadChatTest : PlainChatFixture() {
                 }
             }
         }
-        var vm = attach(app, null, transport)
+        val socket = java.util.concurrent.atomic.AtomicReference<ResponsesWebSocketTransportTest.Socket>()
+        val ws = ResponsesWebSocketTransport(open = { request, listener ->
+            check(calls.incrementAndGet() == 1)
+            ResponsesWebSocketTransportTest.Socket(request, listener) {
+                writes.incrementAndGet()
+                frames(partial, false).lineSequence().filter { it.startsWith("data: ") }.forEach { text(it.removePrefix("data: ")) }
+            }.also { socket.set(it); it.open() }
+        })
+        val protocol = if (webSocket) ChatProtocol.ResponsesWebSocket else ChatProtocol.ResponsesHttp
+        val stream: ChatStream = { actual, prepared, reply ->
+            check(protocol == actual)
+            if (webSocket) ws.stream(prepared, reply) else transport.stream(prepared, reply)
+        }
+        var vm = attach(app, null, stream)
         val store = requireNotNull(vm.threadStore)
         val thread = vm.state.value.current.id
         fun await(predicate: () -> Boolean) = screen.waitUntil(20_000) {
@@ -324,42 +360,68 @@ class NormalThreadChatTest : PlainChatFixture() {
                 assertTrue(error.contains("[redacted]"))
             }
         }
-        fun verifyDisk(target: ThreadChatStore, source: String): EventHead = target.database(thread).use { db ->
+        fun verifyDisk(target: ThreadChatStore, source: String): List<EventHead> = target.database(thread).use { db ->
             verifyReply(db.readChat(thread).first.messages.last(), source)
-            val end = db.query("SELECT * FROM evt WHERE kind='ENTITY_END'").use { rows ->
-                assertTrue("Missing generation end", rows.moveToFirst())
-                rows.head().also { assertFalse("An extra terminal was recorded", rows.moveToNext()) }
+            val facts = db.query("SELECT * FROM evt WHERE kind IN ('REQUEST','REQUEST_WRITTEN','REQUEST_ENQUEUED','ENTITY_END') ORDER BY seq").use { rows ->
+                buildList { while (rows.moveToNext()) add(rows.head()) }
             }
+            val request = facts.single { it.kind == FactKind.REQUEST }
+            val receipt = facts.single { it.kind == FactKind.REQUEST_WRITTEN || it.kind == FactKind.REQUEST_ENQUEUED }
+            assertEquals(if (webSocket) FactKind.REQUEST_ENQUEUED else FactKind.REQUEST_WRITTEN, receipt.kind)
+            assertEquals(request.id, receipt.parent)
+            val ends = facts.filter { it.kind == FactKind.ENTITY_END }
+            assertEquals(if (expected == null) 1 else 2, ends.size)
+            if (expected != null) {
+                val provider = ends.first()
+                assertEquals(request.id, provider.parent)
+                assertEquals(request.generation, provider.generation)
+                assertTrue(provider.seq > receipt.seq)
+                assertEquals(expected, ProviderResponseEnd.recorded(provider))
+                assertNull(provider.endedAtMs)
+            }
+            val end = ends.last()
             assertEquals("source:" + source, end.parent)
             assertEquals(end.parent, end.generation)
             assertEquals(Origin.CLIENT, end.origin)
             assertEquals(outcome.name, end.outcome)
             assertNull(end.endedAtMs)
-            end
+            facts
         }
         try {
             val model = ProviderModel("fixture-model", "Fixture")
             screen.runOnIdle {
-                vm.providers.save(Provider("fixture-provider", Mode.Chat, "Fixture", ChatProtocol.ResponsesHttp.label,
-                    "https://fixture.invalid/v1", listOf(model)), credential, model.id)
+                vm.providers.save(Provider("fixture-provider", Mode.Chat, "Fixture", protocol.label,
+                    if (webSocket) "https://api.openai.com/v1" else "https://fixture.invalid/v1", listOf(model)), credential, model.id)
             }
             screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement("Read synthetic partial reply")
             screen.onNodeWithContentDescription("发送消息").performClick()
             await { vm.state.value.current.messages.lastOrNull()?.let { it.status.isActive && it.text == partial } == true }
             val source = vm.state.value.current.messages.last().sourceId
-            releaseEnd.countDown()
+            if (webSocket) {
+                if (terminalFrame.isEmpty()) socket.get().disconnect()
+                else socket.get().text(terminalFrame.removePrefix("data: ").trim())
+            } else releaseEnd.countDown()
             await {
                 vm.state.value.current.messages.last().status == Generation.Error &&
                     store.database(thread).use { it.readChat(thread).first.messages.last().status == Generation.Error }
             }
             verifyReply(vm.state.value.current.messages.last(), source)
             val original = verifyDisk(store, source)
+            if (result == ProviderResult.INCOMPLETE || result == null) {
+                screen.openConversationTimeline()
+                val toggle = "preview-toggle:turn:" + vm.state.value.current.messages.first().id
+                await { screen.onAllNodesWithTag(toggle, true).fetchSemanticsNodes().size == 1 }
+                screen.onNodeWithTag(toggle, true).performClick()
+                val label = if (result == null) app.getString(R.string.chat_request_unknown_result)
+                    else app.getString(R.string.recorded_by_provider, app.getString(R.string.recorded_incomplete) + " · " + reason)
+                screen.onNodeWithText(label).assertIsDisplayed()
+            }
             repeat(2) { n ->
                 screen.runOnIdle { owner.viewModelStore.clear() }
                 val cold = ThreadChatStore(store.root, "cold-failure-$n")
                 verifyReply(cold.load().history.single().messages.last(), source)
                 assertEquals(original, verifyDisk(cold, source))
-                vm = attach(app, null, transport)
+                vm = attach(app, null, stream)
                 screen.runOnIdle { vm.openConversation(thread) }
                 verifyReply(vm.state.value.current.messages.last(), source)
             }
@@ -373,6 +435,17 @@ class NormalThreadChatTest : PlainChatFixture() {
                 val card = restored.page(thread, null, Long.MAX_VALUE, app.resources, ZoneOffset.UTC).cards.single()
                 assertEquals(outcome, card.outcome)
                 assertEquals(Origin.CLIENT, card.terminalOrigin)
+                val request = requireNotNull(restored.openRecordedThread(thread)).use {
+                    it.page(TurnWindow.After(0), 1).turns.single().requests.single()
+                }
+                assertEquals(expected, request.responseEnd)
+                val status = card.labels.lines.single { it.id == request.id }.requestResult
+                when (result) {
+                    ProviderResult.INCOMPLETE -> assertTrue(requireNotNull(status).contains(reason))
+                    ProviderResult.FAILED -> assertTrue(requireNotNull(status).contains(app.getString(R.string.recorded_failed)))
+                    null -> assertEquals(app.getString(R.string.chat_request_unknown_result), status)
+                    else -> error("Unexpected terminal")
+                }
                 assertEquals(partial, card.labels.lines.single { it.stepInk == PhaseInk.TEXT }.body)
             }
             assertEquals(original, verifyDisk(restored, source))

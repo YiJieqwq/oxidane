@@ -343,11 +343,11 @@ class StaleThreadImportTest : PlainChatFixture() {
         val ids = db.query("""SELECT eid,kind,gen,parent,data FROM evt
             WHERE kind IN ('REQUEST','REQUEST_WRITTEN','ENTITY_END') ORDER BY seq""").use { rows ->
             buildList<String> {
-                for (kind in listOf("REQUEST", "REQUEST_WRITTEN", "ENTITY_END")) {
+                for ((index, kind) in listOf("REQUEST", "REQUEST_WRITTEN", "ENTITY_END", "ENTITY_END").withIndex()) {
                     assertTrue(rows.moveToNext())
                     assertEquals(kind, rows.getString(1))
                     assertEquals(generation, rows.getString(2))
-                    assertEquals(if (kind == "REQUEST_WRITTEN") first() else generation, rows.getString(3))
+                    assertEquals(if (index in 1..2) first() else generation, rows.getString(3))
                     if (kind == "ENTITY_END") assertEquals("COMPLETED", JSONObject(rows.getString(4)).getString("outcome"))
                     add(rows.getString(0))
                 }

@@ -356,7 +356,7 @@ class FastDraftSendTest : PlainChatFixture() {
             assertEquals(if (boundary == Boundary.OpeningStream) 1L else 0L, facts("REQUEST"))
             assertEquals(0, facts("REQUEST_WRITTEN"))
         } else {
-            until("accepted request completes once") { facts("ENTITY_END") == 1L }
+            until("one provider end and one generation end") { facts("ENTITY_END") == 2L }
             assertEquals(1, opens.get())
             assertEquals(1, facts("REQUEST"))
             assertEquals(1, facts("REQUEST_WRITTEN"))

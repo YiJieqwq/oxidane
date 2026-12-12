@@ -104,7 +104,7 @@ class ColdThreadDraftTest : PlainChatFixture() {
             screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performClick()
             waitFor("B's response, terminal event and recency are durable") {
                 second.notice.value != null || second.errors.value[b.id] != null ||
-                    (facts(disk, b.id).lastOrNull()?.first() == "ENTITY_END" &&
+                    (facts(disk, b.id).count { it.first() == "ENTITY_END" } == 2 &&
                         disk.database(b.id).use { it.readChat(b.id).first.messages.last().status == Generation.Completed } &&
                         order().first() == b.id)
             }
@@ -117,7 +117,9 @@ class ColdThreadDraftTest : PlainChatFixture() {
             assertEquals("Reply to B", reply.text)
             assertEquals(Generation.Completed, reply.status)
             val recorded = facts(disk, b.id)
-            assertEquals(listOf("REQUEST", "REQUEST_WRITTEN", "ENTITY_END"), recorded.map { it.first() })
+            assertEquals(listOf("REQUEST", "REQUEST_WRITTEN", "ENTITY_END", "ENTITY_END"), recorded.map { it.first() })
+            assertEquals(recorded[0][1], recorded[2][2])
+            assertEquals(recorded[0][3], recorded[3][2])
             assertTrue(requests.single().toString("UTF-8").contains("Peer sends once"))
 
             assertSame(first, attach(app, null, owner, stream))

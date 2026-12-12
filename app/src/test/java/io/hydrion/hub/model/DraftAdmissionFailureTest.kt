@@ -160,7 +160,7 @@ class DraftAdmissionFailureTest : PlainChatFixture() {
 
             screen.runOnIdle { vm.openConversation(other.id); vm.setDraft("Send this independent turn") }
             clickSend()
-            until("The independent turn ends while the original trigger remains installed") { "ENTITY_END" in facts(other.id) }
+            until("The independent turn ends while the original trigger remains installed") { facts(other.id).count { it == "ENTITY_END" } == 2 }
             assertEquals(1, connections.get())
             assertEquals(Generation.Completed, store.database(other.id).use { it.readChat(other.id).first.messages.last().status })
             assertNothingSent()
@@ -170,7 +170,7 @@ class DraftAdmissionFailureTest : PlainChatFixture() {
             store.database(target.id).use { it.execSQL("DROP TRIGGER hub.reject_fixture_revision") }
         }
         clickSend()
-        until("Retry publishes and finishes the original turn") { "ENTITY_END" in facts(target.id) }
+        until("Retry publishes and finishes the original turn") { facts(target.id).count { it == "ENTITY_END" } == 2 }
         assertEquals(2, connections.get())
         val (sent, remaining) = store.database(target.id).use { it.readChat(target.id) }
         assertEquals(listOf(draft.text, "Synthetic answer 2"), sent.messages.map { it.text })

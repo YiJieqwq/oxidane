@@ -27,7 +27,7 @@ internal data class CardLine(
     val id: String, val generation: String?, val label: String, val body: String = "",
     val stepInk: PhaseInk? = null, val phase: RecordedPhase? = null,
     val inputAlsoUsedBy: Set<String> = emptySet(), val outcome: Outcome? = null, val terminalOrigin: Origin? = null, val call: RecordedCall? = null,
-    val summary: String? = null, val measure: StepMeasure? = null,
+    val summary: String? = null, val measure: StepMeasure? = null, val requestResult: String? = null,
 ) {
     fun visibleIn(version: String?) = generation == null || generation == version || version in inputAlsoUsedBy
 }

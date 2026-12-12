@@ -155,7 +155,7 @@ class DurableSendTest : PlainChatFixture() {
             await("The original reply finishes and the later draft is durable") {
                 vm.errors.value[sender] != null || vm.notice.value != null || (
                     disk.database(sender).use { it.readChat(sender).first.messages.lastOrNull()?.text == answer } &&
-                        requestFacts(disk, sender).lastOrNull()?.first() == "ENTITY_END" && disk.load().drafts[visible]?.text == nextDraft)
+                        requestFacts(disk, sender).count { it.first() == "ENTITY_END" } == 2 && disk.load().drafts[visible]?.text == nextDraft)
             }
             assertNull(vm.errors.value[sender])
             assertNull(vm.notice.value)
@@ -175,7 +175,9 @@ class DurableSendTest : PlainChatFixture() {
             assertEquals(visible, vm.state.value.current.id)
             input.assertTextContains(nextDraft)
             val facts = requestFacts(disk, sender)
-            assertEquals(listOf("REQUEST", "REQUEST_WRITTEN", "ENTITY_END"), facts.map { it.first() })
+            assertEquals(listOf("REQUEST", "REQUEST_WRITTEN", "ENTITY_END", "ENTITY_END"), facts.map { it.first() })
+            assertEquals(facts[0][1], facts[2][2])
+            assertEquals(facts[0][3], facts[3][2])
             val saved = disk.load()
             val rows = saved.history.single { it.id == sender }.messages
             assertEquals(listOf(original, answer), rows.map { it.text })

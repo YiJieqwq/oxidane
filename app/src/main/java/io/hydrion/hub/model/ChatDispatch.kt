@@ -3,9 +3,12 @@ package io.hydrion.hub.model
 import android.database.sqlite.SQLiteDatabase
 import io.hydrion.hub.timeline.FactKind
 import io.hydrion.hub.timeline.Outcome
+import io.hydrion.hub.timeline.ProviderResponseEnd
 import io.hydrion.hub.timeline.query
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -150,6 +153,33 @@ internal class ChatDispatch(private val store: ThreadChatStore, private val thre
                 SELECT ?, ?, turn, gen, eid, ?, 'CLIENT', ?, clock_run, ?
                 FROM evt WHERE eid=?""", arrayOf<Any>(prefix + request, kind.name, System.currentTimeMillis(),
                 payload.toString(), elapsed(), request))
+        }
+    }
+
+    /** A tool continuation can reserve the next request only after this one has ended.
+     * Do not seal the generation, and do not turn a late frame into a result for a retry. */
+    suspend fun recordResponseEnd(request: String, end: ProviderResponseEnd) {
+        currentCoroutineContext().ensureActive()
+        val observed = System.currentTimeMillis()
+        val time = elapsed()
+        val gen = "source:" + reply.sourceId
+        withContext(Dispatchers.IO) {
+            val context = currentCoroutineContext()
+            store.finishIfPresent(thread) { db ->
+                context.ensureActive()
+                val expected = synchronized(this@ChatDispatch) {
+                    if (!closed && requests.lastOrNull() == request) instance else null
+                } ?: return@finishIfPresent
+                if (db.threadInstance(thread) != expected || db.hasGenerationEnd(gen)) return@finishIfPresent
+                db.execSQL("""INSERT INTO evt(eid,kind,turn,gen,parent,subject,observed,origin,data,clock_run,elapsed)
+                    SELECT ?, 'ENTITY_END', r.turn, r.gen, r.eid, ?, ?, 'PROVIDER', ?, r.clock_run, ?
+                    FROM evt r JOIN chat_source s ON s.event=r.gen AND s.deleted=0
+                    WHERE r.eid=? AND r.kind='REQUEST' AND r.parent=r.gen AND r.gen=? AND r.clock_run=?
+                    AND EXISTS (SELECT 1 FROM evt w WHERE w.parent=r.eid AND w.kind IN ('REQUEST_WRITTEN','REQUEST_ENQUEUED'))
+                    AND NOT EXISTS (SELECT 1 FROM evt e WHERE e.parent=r.eid AND e.kind='ENTITY_END')""",
+                    arrayOf<Any?>("request-end:" + request, end.reason, observed,
+                        JSONObject().put("outcome", end.result.format1Outcome.name).toString(), time, request, gen, store.processId))
+            }
         }
     }
 

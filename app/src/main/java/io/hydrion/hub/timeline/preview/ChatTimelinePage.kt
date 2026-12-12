@@ -141,12 +141,24 @@ private fun TimelineCardFacts.projectChatTurn(resources: Resources, zone: ZoneId
                         RequestEvidence.UNCONFIRMED -> R.string.chat_request_unconfirmed
                         RequestEvidence.WRITE_SEQUENCE_UNKNOWN -> R.string.chat_request_write_position_unknown
                     }
-                    add(CardLine(head.id, head.generation, resources.getString(label), refs.joinToString(", "), summary = listOfNotNull(
+                    val result = request.responseEnd?.let { end ->
+                        val status = resources.getString(when (end.result) {
+                            ProviderResult.COMPLETED -> R.string.recorded_completed
+                            ProviderResult.FAILED -> R.string.recorded_failed
+                            ProviderResult.INCOMPLETE -> R.string.recorded_incomplete
+                        })
+                        resources.getString(R.string.recorded_by_provider, listOfNotNull(status, end.reason).joinToString(" · "))
+                    } ?: if ((request.evidence == RequestEvidence.WRITTEN || request.evidence == RequestEvidence.ENQUEUED) &&
+                        terminals[head.generation]?.outcome == Outcome.INTERRUPTED.name)
+                        resources.getString(R.string.chat_request_unknown_result) else null
+                    val summary = listOfNotNull(
                         request.enqueuedToolSlots.takeIf { it.isNotEmpty() }?.let { slots ->
                             resources.getString(R.string.chat_request_queued_results, slots.sorted().joinToString { "#" + (it.toLong() + 1) })
                         },
                         if (deletedInputs > 0) resources.getString(R.string.timeline_deleted_inputs, deletedInputs) else null
-                    ).joinToString(" · ")))
+                    ).joinToString(" · ")
+                    add(CardLine(head.id, head.generation, resources.getString(label), refs.joinToString(", "),
+                        requestResult = result, summary = summary))
                 }
                 else -> Unit
             }

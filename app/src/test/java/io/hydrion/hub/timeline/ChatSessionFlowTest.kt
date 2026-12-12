@@ -62,7 +62,7 @@ class ChatSessionFlowTest : PlainChatFixture() {
     private fun completedSources(store: ThreadChatStore, thread: String): List<String> = store.database(thread).use { db ->
         db.query("""SELECT e.gen,e.parent,e.turn,e.origin,e.data,g.subject,g.turn
             FROM evt e LEFT JOIN evt g ON g.eid=e.parent AND g.kind='GENERATION'
-            WHERE e.kind='ENTITY_END' ORDER BY e.seq""").use { rows ->
+            WHERE e.kind='ENTITY_END' AND e.parent=e.gen ORDER BY e.seq""").use { rows ->
             buildList {
                 while (rows.moveToNext()) {
                     assertFalse("Every end must belong to a recorded generation", rows.isNull(5))

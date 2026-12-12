@@ -11,6 +11,8 @@ Ordinary chat creates a request before writing. On a confirmed local write the A
 
 A locally accepted WebSocket frame has a separate `REQUEST_ENQUEUED` child. Its parent identifies the request and its optional slots refer to confirmed results in the exact frame for this reply version. A failed enqueue or a missing receipt after interruption leaves the request unconfirmed. The regular WebSocket model still uses one connection per generation and the app offers its interactive question tool on HTTP. Format 1 readers predating this event reject archives containing it.
 
+For Responses HTTP and WebSocket, each observed terminal frame adds one format 1 `ENTITY_END` with `origin=PROVIDER` and the local request ID as its parent. A completed request can still lead to another tool round. Only the separate generation end closes the reply. An explicit `response.incomplete` uses the existing provider `INTERRUPTED` encoding and carries a recognized reason code in `subject`. The reader exposes it as `INCOMPLETE`. An early disconnect leaves the provider result unknown. Local cancellation, failed receipt commits and recovery never synthesize provider evidence.
+
 Existing packages keep their original events. For older requests with a `TOOL_RESULTS_WRITTEN` child, its sequence supplies the write position. Older requests that only recorded the final written flag display an unknown write position. Packages containing `REQUEST_WRITTEN` need a reader that supports it. No SQLite schema migration is required.
 
 ## Inspector handoff

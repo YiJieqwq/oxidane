@@ -178,10 +178,13 @@ private fun StepLine(card: StoredTurnCard, line: CardLine, showRecordedStatus: B
     val target = Modifier.fillMaxWidth().pageSearchTarget(line.id)
     val summary = line.summary ?: line.body
     if (ink == null) {
-        Row(target.padding(start = 32.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(line.label, color = colors.onSurfaceVariant, style = style.labelSmall)
-            if (summary.isNotEmpty()) Text(summary, color = colors.onSurfaceVariant, style = style.bodySmall,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(target.padding(start = 32.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(line.label, color = colors.onSurfaceVariant, style = style.labelSmall)
+                if (summary.isNotEmpty()) Text(summary, color = colors.onSurfaceVariant, style = style.bodySmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            line.requestResult?.let { Text(it, color = colors.onSurfaceVariant, style = style.labelSmall) }
         }
         return
     }

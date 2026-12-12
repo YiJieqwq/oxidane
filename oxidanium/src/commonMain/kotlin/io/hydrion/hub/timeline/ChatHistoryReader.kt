@@ -29,7 +29,9 @@ data class SelectedChatRevision(val messageId: String, val sourceId: String, val
 enum class RequestEvidence { UNCONFIRMED, LOCAL, WRITTEN, WRITE_SEQUENCE_UNKNOWN, ENQUEUED }
 
 data class TimelineRequest(val id: String, val generation: String?, val evidence: RequestEvidence,
-    val enqueuedToolSlots: Set<Int> = emptySet())
+    val enqueuedToolSlots: Set<Int> = emptySet(),
+    /** Null means no provider terminal was observed. Never infer this from delivery or the generation. */
+    val responseEnd: ProviderResponseEnd? = null)
 
 /** Cursor is an event sequence for ordinary threads and a local ordinal in branches.
  * A surviving copy can have a stable turn ID before there is any local TURN event. */

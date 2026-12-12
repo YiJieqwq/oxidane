@@ -2,6 +2,8 @@ package io.hydrion.hub.model
 
 import io.hydrion.hub.R
 import io.hydrion.hub.timeline.PlainChatTurn
+import io.hydrion.hub.timeline.ProviderResponseEnd
+import io.hydrion.hub.timeline.ProviderResult
 import kotlinx.coroutines.currentCoroutineContext
 import java.io.BufferedReader
 import java.io.IOException
@@ -14,6 +16,7 @@ internal suspend fun readResponsesEvents(
     request: Message,
     privacy: ToolRecordText = ToolRecordText(),
     questions: AskWireRound? = null,
+    requestId: String? = null,
     emit: suspend (Message) -> Unit
 ) {
     val turn = ResponsesEventAccumulator(request, privacy, questions)
@@ -26,7 +29,7 @@ internal suspend fun readResponsesEvents(
         val type = (event.opt("type") as? String).orEmpty().ifEmpty { eventName }
         val update = if (capture == null) turn.accept(event, type) else synchronized(turn) { turn.accept(event, type) }
         capture?.frame(type, event, visibleText, questions?.calls?.isNotEmpty() == true)
-        if (update.deliver(emit)) return
+        if (update.deliver(requestId, emit)) return
     }
     throw IOException("连接在收到 Responses 结束事件前中断。")
 }
@@ -38,7 +41,15 @@ private fun parseResponseEvent(data: String): JSONObject = try { JSONObject(data
 /** An explicit response.failed frame for this response, as distinct from a lost stream. */
 internal class ReportedResponseFailure(detail: String) : IOException(detail)
 
-internal data class ResponsesUpdate(val snapshot: Message? = null, val failure: IOException? = null) {
+internal data class ResponsesUpdate(val snapshot: Message? = null, val failure: IOException? = null,
+    val responseEnd: ProviderResponseEnd? = null) {
+    suspend fun deliver(requestId: String?, emit: suspend (Message) -> Unit): Boolean {
+        if (requestId != null && responseEnd != null) {
+            currentCoroutineContext()[ChatDispatch]?.recordResponseEnd(requestId, responseEnd)
+        }
+        return deliver(emit)
+    }
+
     suspend fun deliver(emit: suspend (Message) -> Unit): Boolean {
         snapshot?.let { emit(it) }
         failure?.let { throw it }
@@ -68,6 +79,8 @@ internal class ResponsesEventAccumulator(request: Message, privacy: ToolRecordTe
                 "response.completed", "response.failed", "response.incomplete" -> {
                     val response = event.getJSONObject("response")
                     val declared = response.opt("status") as? String
+                    val end = ProviderResponseEnd.fromFrame(type, declared,
+                        response.optJSONObject("incomplete_details")?.opt("reason") as? String)
                     val status = if (type == "response.completed" && declared != null) declared else type.substringAfter('.')
                     val failure = when (status) {
                         "completed" -> null
@@ -86,10 +99,10 @@ internal class ResponsesEventAccumulator(request: Message, privacy: ToolRecordTe
                             if (asks.any { it.state != ToolCallState.Requested || it.result != null }) throw AskUserFailure(R.string.ask_invalid)
                             wire.responses(response.optJSONArray("output"), parts::slotFor, asks.size)
                         }
-                        return ResponsesUpdate(message.copy(status = Generation.Completed))
+                        return ResponsesUpdate(message.copy(status = Generation.Completed), responseEnd = end)
                     }
-                    val problem = if (type == "response.failed") ReportedResponseFailure(failure) else IOException(failure)
-                    return ResponsesUpdate(message.takeIf { it != before }, problem)
+                    val problem = if (end?.result == ProviderResult.FAILED) ReportedResponseFailure(failure) else IOException(failure)
+                    return ResponsesUpdate(message.takeIf { it != before }, problem, end)
                 }
                 "error" -> return ResponsesUpdate(failure = IOException(
                     responseProblem("响应失败", event.optJSONObject("error") ?: event, "message")

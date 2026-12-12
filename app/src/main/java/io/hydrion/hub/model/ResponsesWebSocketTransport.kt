@@ -123,7 +123,7 @@ internal class ResponsesWebSocketTransport(
         try {
             withTimeoutOrNull(handshakeTimeoutMs) { opened.await() } ?: throw IOException("OpenAI WebSocket 握手超时。")
             currentCoroutineContext().ensureActive()
-            withContext(Dispatchers.IO) {
+            val requestId = withContext(Dispatchers.IO) {
                 // Queue acceptance alone is not evidence of network delivery.
                 val context = currentCoroutineContext()
                 val dispatch = context[ChatDispatch]
@@ -139,6 +139,7 @@ internal class ResponsesWebSocketTransport(
                 val accepted = wire?.enqueue(::enqueue) ?: enqueue()
                 if (!accepted) throw IOException("未能发送 WebSocket 对话请求。")
                 if (requestId != null) dispatch.enqueued(requestId, resultSlots)
+                requestId
             }
             while (true) {
                 val frame = withTimeoutOrNull(idleTimeoutMs) { incoming.receive() }
@@ -148,7 +149,7 @@ internal class ResponsesWebSocketTransport(
                 val safe = if (failure == null) update else update.copy(
                     failure = failure.redactedForChat(prepared.headers, "")
                 )
-                if (safe.deliver {
+                if (safe.deliver(requestId) {
                     wire?.observe(it)
                     emit(it)
                 }) {

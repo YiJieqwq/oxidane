@@ -254,7 +254,7 @@ class ReplyActionContextTest : PlainChatFixture() {
                 assertEquals(edit, saved().first.messages.first { it.id == answer.id }.text)
             }
         } else {
-            until("one completed request") { count("ENTITY_END") == 1L }
+            until("one provider end and one generation end") { count("ENTITY_END") == 2L }
             val wire = body.toString("UTF-8")
             assertEquals(at == At.Written || at == At.Enqueuing, wire.contains(excluded.text))
             assertTrue(wire.contains(keep.text))

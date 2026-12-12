@@ -22,6 +22,8 @@
     <string name="recorded_unavailable">Could not read this thread’s recorded timeline.</string>
     <string name="recorded_search_scope">Search covers the loaded turns.</string>
     <string name="recorded_completed">Completed</string>
+    <string name="recorded_incomplete">Incomplete</string>
+    <string name="chat_request_unknown_result">Provider outcome unknown</string>
     <string name="recorded_interrupted">Interrupted</string>
     <string name="recorded_cancelled">Cancelled</string>
     <string name="recorded_failed">Failed</string>

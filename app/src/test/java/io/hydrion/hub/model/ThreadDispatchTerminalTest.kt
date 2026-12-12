@@ -4,6 +4,9 @@ import io.hydrion.hub.R
 import io.hydrion.hub.timeline.FactKind
 import io.hydrion.hub.timeline.Origin
 import io.hydrion.hub.timeline.Outcome
+import io.hydrion.hub.timeline.ProviderResponseEnd
+import io.hydrion.hub.timeline.ProviderResult
+import io.hydrion.hub.timeline.TurnWindow
 import io.hydrion.hub.timeline.query
 import io.hydrion.hub.timeline.preview.page
 import java.time.ZoneOffset
@@ -130,6 +133,35 @@ class ThreadDispatchTerminalTest {
         assertEquals(recorded, terminals(store))
         assertEquals(3, recorded.size)
         assertEquals(3, eventCount(store, "REQUEST"))
+    }
+
+    @Test fun providerTerminalsRequireTheirOwnReceiptAndCannotCloseTheNextRequest() = runBlocking {
+        val store = ThreadChatStore(temp.newFolder(), "recording")
+        val answer = reply("selected", Generation.Generating)
+        save(store, answer, emptyList())
+        val owner = dispatch(store, answer)
+        val other = dispatch(store, answer)
+        val completed = ProviderResponseEnd(ProviderResult.COMPLETED)
+        val failed = ProviderResponseEnd(ProviderResult.FAILED)
+        val first = owner.beforeWrite()
+        owner.recordResponseEnd(first, failed) // No local receipt.
+        owner.written(first)
+        other.recordResponseEnd(first, failed)
+        assertTrue(terminals(store).isEmpty())
+        owner.recordResponseEnd(first, completed)
+        owner.recordResponseEnd(first, failed)
+        val next = owner.beforeWrite()
+        owner.enqueued(next, emptySet())
+        owner.recordResponseEnd(first, failed)
+        owner.finish(Outcome.CANCELLED)
+        owner.recordResponseEnd(next, completed)
+        val rows = requireNotNull(store.openRecordedThread(thread)).use {
+            it.page(TurnWindow.After(0), 1).turns.single().requests
+        }
+        assertEquals(listOf(first, next), rows.map { it.id })
+        assertEquals(listOf(completed, null), rows.map { it.responseEnd })
+        assertEquals(listOf(Origin.PROVIDER to Outcome.COMPLETED, Origin.CLIENT to Outcome.CANCELLED),
+            terminals(store).map { it.origin to it.outcome })
     }
 
     @Test fun requestWritesSealTheirOwnResultSlotsEvenWhenCallbacksRepeatOrArriveLate() = runBlocking {
