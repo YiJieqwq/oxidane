@@ -248,8 +248,7 @@ private class ResponseParts(private val privacy: ToolRecordText, private val clo
     }
 
     fun update(type: String, event: JSONObject): Boolean {
-        if (type !in partEvents && (type.removePrefix("response.").substringBefore('.') !in hostedToolTypes ||
-                toolState(type.substringAfterLast('.')) == null)) return false
+        if (!isResponsePartEvent(type)) return false
         val itemId = event.opt("item_id") as? String ?: event.optJSONObject("item")?.opt("id") as? String
         val identified = event.has("output_index") || !itemId.isNullOrBlank()
         val index = if (event.has("output_index")) event.getInt("output_index") else indicesById[itemId]
@@ -406,6 +405,10 @@ private fun toolState(status: String): ToolCallState? = when (status) {
     "incomplete" -> ToolCallState.Incomplete
     else -> null
 }
+
+/** The WebSocket ownership check must cover every event consumed by ResponseParts.update. */
+internal fun isResponsePartEvent(type: String) = type in partEvents ||
+    (type.removePrefix("response.").substringBefore('.') in hostedToolTypes && toolState(type.substringAfterLast('.')) != null)
 
 private val partEvents = setOf("response.output_text.delta", "response.output_text.done", "response.refusal.delta",
     "response.refusal.done", "response.reasoning_text.delta", "response.reasoning_text.done",

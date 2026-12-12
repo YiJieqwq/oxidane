@@ -28,10 +28,24 @@ class NormalSocketContinuationTest : PlainChatFixture() {
     private val thread get() = vm.state.value.current.id
     private val store get() = requireNotNull(vm.threadStore)
 
+    private fun ResponsesWebSocketTransportTest.Socket.begin(n: Int) {
+        text("""{"type":"response.created","response":{"id":"resp_$n","status":"in_progress","output":[]}}""")
+        text("""{"type":"response.output_item.added","output_index":0,"item":{"id":"msg_$n","type":"message","role":"assistant","content":[]}}""")
+    }
+
+    private fun ResponsesWebSocketTransportTest.Socket.delta(n: Int, value: String) {
+        text("""{"type":"response.output_text.delta","output_index":0,"item_id":"msg_$n","content_index":0,"delta":"$value"}""")
+    }
+
+    private fun ResponsesWebSocketTransportTest.Socket.complete(n: Int, item: Int = n) {
+        text("""{"type":"response.completed","response":{"id":"resp_$n","status":"completed","output":[
+            {"id":"msg_$item","type":"message","role":"assistant","content":[{"type":"output_text","text":"answer $item"}]}]}}""")
+    }
+
     private fun ResponsesWebSocketTransportTest.Socket.answer(n: Int, withId: Boolean = true) {
-        val id = if (withId) """"id":"resp_$n",""" else ""
-        text("""{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"answer $n"}""")
-        text("""{"type":"response.completed","response":{$id"status":"completed"}}""")
+        if (withId) begin(n)
+        delta(n, "answer $n")
+        if (withId) complete(n) else text("""{"type":"response.completed","response":{"status":"completed"}}""")
     }
 
     private fun start(respond: ResponsesWebSocketTransportTest.Socket.(Int) -> Boolean = { n -> answer(n); true }) {
@@ -59,9 +73,10 @@ class NormalSocketContinuationTest : PlainChatFixture() {
         screen.waitUntil(15_000) {
             shadowOf(Looper.getMainLooper()).idle()
             val rows = vm.state.value.current.messages
-            rows.size >= 2 && rows[rows.lastIndex - 1].text == prompt && rows.last().status == expected &&
+            rows.size >= 2 && rows[rows.lastIndex - 1].text == prompt && !rows.last().status.isActive &&
                 store.database(thread).use { it.readChat(thread).first.messages.last() == rows.last() }
         }
+        assertEquals(expected, vm.state.value.current.messages.last().status)
     }
 
     private fun checkFrame(index: Int, previous: String?, vararg texts: String) {
@@ -106,6 +121,144 @@ class NormalSocketContinuationTest : PlainChatFixture() {
             screen.runOnIdle { owner.viewModelStore.clear() }
         }
         assertEquals(1000, sockets.single().closeCode)
+    }
+
+    @Test fun threeAdjacentResponsesAdvanceOnOneSocketWithoutEchoedParentIds() {
+        start()
+        try {
+            send("one")
+            send("two")
+            send("three")
+            assertEquals(1, sockets.size)
+            assertEquals(3, frames.size)
+            checkFrame(0, null, "one")
+            checkFrame(1, "resp_1", "two")
+            checkFrame(2, "resp_2", "three")
+            val records = requests()
+            assertEquals(3, records.map { it.id }.distinct().size)
+            assertTrue(records.all { it.evidence == RequestEvidence.ENQUEUED &&
+                it.responseEnd == ProviderResponseEnd(ProviderResult.COMPLETED) })
+            assertEquals("answer 3", vm.state.value.current.messages.last().text)
+        } finally {
+            screen.runOnIdle { owner.viewModelStore.clear() }
+        }
+    }
+
+    @Test fun identityBudgetRetiresTheSocketWithoutForgettingOldIds() {
+        start { n ->
+            if (n == 1) {
+                // One response ID and one message item, with the remaining slots in the final output.
+                begin(n)
+                delta(n, "answer 1")
+                val output = org.json.JSONArray().put(JSONObject().put("id", "msg_1").put("type", "message"))
+                repeat(SocketIdentities.MAX_IDS - 2) {
+                    output.put(JSONObject().put("id", "rs_$it").put("type", "reasoning"))
+                }
+                text("""{"type":"response.completed","response":{"id":"resp_1","status":"completed","output":$output}}""")
+            } else answer(n)
+            true
+        }
+        try {
+            send("one")
+            assertEquals(1000, sockets.single().closeCode)
+            assertEquals(1, frames.size)
+            send("two")
+            assertEquals(2, sockets.size)
+            checkFrame(1, null, "one", "answer 1", "two")
+        } finally {
+            screen.runOnIdle { owner.viewModelStore.clear() }
+        }
+    }
+
+    @Test fun grandparentTerminalCannotCompleteTheThirdRequest() = rejectThird("") {
+        complete(1)
+    }
+
+    @Test fun grandparentResponseCannotBeDeclaredAgainWithANewItem() = rejectThird("") {
+        text("""{"type":"response.created","response":{"id":"resp_1","previous_response_id":"resp_2"}}""")
+        complete(1, item = 3)
+    }
+
+    @Test fun grandparentTextDeltaCannotPolluteConfirmedText() = rejectThird("kept") {
+        begin(3)
+        delta(3, "kept")
+        delta(1, "stale")
+        disconnect()
+    }
+
+    @Test fun oldItemCannotBeReboundToTheThirdResponse() = rejectThird("") {
+        text("""{"type":"response.created","response":{"id":"resp_3"}}""")
+        text("""{"type":"response.output_item.added","output_index":0,"item":{"id":"msg_1","type":"message"}}""")
+        delta(1, "stale")
+        complete(3, item = 1)
+    }
+
+    @Test fun terminalOutputMustAlsoBelongToTheCurrentRequest() = rejectThird("kept") {
+        begin(3)
+        delta(3, "kept")
+        complete(3, item = 1)
+    }
+
+    @Test fun reusedSocketRejectsAnonymousTextEvenAfterAValidDelta() = rejectThird("kept") {
+        begin(3)
+        delta(3, "kept")
+        text("""{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"anonymous"}""")
+        disconnect()
+    }
+
+    @Test fun outputItemCannotMoveBetweenIndexes() = rejectThird("kept") {
+        begin(3)
+        delta(3, "kept")
+        text("""{"type":"response.output_text.delta","item_id":"msg_3","output_index":1,"content_index":0,"delta":"wrong slot"}""")
+        disconnect()
+    }
+
+    @Test fun reusedSocketRequiresAResponseBeforeAnItemCanBind() = rejectThird("") {
+        text("""{"type":"response.output_item.added","output_index":0,"item":{"id":"msg_3","type":"message"}}""")
+        delta(3, "unverified")
+        complete(3)
+    }
+
+    @Test fun unknownItemCannotClaimAnOccupiedIndex() = rejectThird("kept") {
+        begin(3)
+        delta(3, "kept")
+        delta(99, "orphan")
+        disconnect()
+    }
+
+    @Test fun noItemDeclarationCannotBeReplacedByAnIndex() = rejectThird("") {
+        text("""{"type":"response.created","response":{"id":"resp_3"}}""")
+        delta(3, "unverified")
+        disconnect()
+    }
+
+    private fun rejectThird(kept: String, inject: ResponsesWebSocketTransportTest.Socket.() -> Unit) {
+        start { n -> if (n == 3) inject() else answer(n); true }
+        try {
+            send("one")
+            send("two")
+            send("three", Generation.Error)
+            assertEquals(kept, vm.state.value.current.messages.last().text)
+            assertEquals(3, frames.size)
+            checkFrame(2, "resp_2", "three")
+            assertTrue(sockets.single().cancelled)
+            val records = requests()
+            assertEquals(3, records.size)
+            assertTrue(records.take(2).all { it.responseEnd == ProviderResponseEnd(ProviderResult.COMPLETED) })
+            assertEquals(RequestEvidence.ENQUEUED, records.last().evidence)
+            assertNull(records.last().responseEnd)
+            val card = runBlocking { store.page(thread, null, Long.MAX_VALUE, screen.activity.resources, ZoneOffset.UTC).cards.last() }
+            assertEquals(Outcome.INTERRUPTED, card.outcome)
+            assertEquals(Origin.CLIENT, card.terminalOrigin)
+            assertEquals(kept, card.labels.lines.singleOrNull { it.stepInk == PhaseInk.TEXT }?.body.orEmpty())
+            // Only a new user action can open another connection, without the failed exchange.
+            send("four")
+            assertEquals(2, sockets.size)
+            assertEquals(4, frames.size)
+            checkFrame(3, null, "one", "answer 1", "two", "answer 2", "four")
+        } finally {
+            screen.runOnIdle { owner.viewModelStore.clear() }
+        }
     }
 
     @Test fun noIdIdleDisconnectKeyRotationAndSwitchingThreadsRequireFreshSockets() {

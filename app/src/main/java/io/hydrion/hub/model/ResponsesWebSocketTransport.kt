@@ -30,7 +30,7 @@ import org.json.JSONObject
 
 private const val OFFICIAL_WS = "wss://api.openai.com/v1/responses"
 
-private val responseIdPattern = Regex("[A-Za-z0-9_-]{1,512}")
+private val socketIdPattern = Regex("[A-Za-z0-9_-]{1,512}")
 
 private val officialClient by lazy {
     OkHttpClient.Builder()
@@ -66,6 +66,8 @@ internal class SingleHandshake : CookieJar {
  * Each send supplies a fresh inbox. Idle traffic is never buffered for the next caller. */
 internal class ResponsesConnection(handshake: Request, open: (Request, WebSocketListener) -> WebSocket) : WebSocketListener() {
     val opened = CompletableDeferred<Unit>()
+    // Only the serial frame consumer accesses the ledger, never the socket callbacks.
+    val identities = SocketIdentities()
     @Volatile var healthy = true
         private set
     @Volatile private var inbox: Channel<String>? = null
@@ -132,32 +134,99 @@ internal class ResponsesConnection(handshake: Request, open: (Request, WebSocket
     }
 }
 
-/** Correlate explicit identifiers before reducing a frame or writing a request outcome. */
-private class SocketResponse(private val previous: String?) {
+private fun unownedFrame(): Nothing =
+    throw IOException("无法确认 WebSocket 响应的归属，提供方结果未知。")
+
+/** Lifetime is exactly one socket. A null output slot identifies a response itself.
+ * Never evict an earlier binding while that connection can still deliver frames. */
+internal class SocketIdentities {
+    private class Owner(val request: String, val slot: Int?)
+    private val owners = mutableMapOf<String, Owner>()
+
+    // Leave room for both a response and a text item before offering another turn.
+    val canContinue: Boolean get() = owners.size <= MAX_IDS - 2
+
+    fun check(id: String, request: String, slot: Int?, declare: Boolean) {
+        val owner = owners[id]
+        if (owner != null) {
+            if (owner.request != request || owner.slot != slot) unownedFrame()
+        } else {
+            if (!declare || owners.size >= MAX_IDS) unownedFrame()
+            owners[id] = Owner(request, slot)
+        }
+    }
+
+    companion object { const val MAX_IDS = 1024 }
+}
+
+/** Validate the whole envelope before the accumulator sees any text or terminal. */
+private class SocketResponse(private val identities: SocketIdentities, private val request: String?, private val previous: String?) {
     private var observed: String? = null
+    private var established = false
+    private var reusable = true
+    private val outputs = mutableMapOf<Int, String>()
     class Next(val responseId: String, val prefix: String)
     var next: Next? = null
         private set
 
-    fun check(event: JSONObject) {
+    fun check(event: JSONObject, type: String) {
         val response = event.optJSONObject("response")
-        if (response != null && !response.isNull("previous_response_id") && response.opt("previous_response_id") != previous)
-            throw IOException("WebSocket 响应与当前请求的上文不匹配。")
-        match(response?.opt("id") as? String)
-        match(event.opt("response_id") as? String)
+        val parent = response?.opt("previous_response_id")
+        if (response != null && !response.isNull("previous_response_id") && parent != previous) unownedFrame()
+        val id = response?.opt("id") as? String
+        match(id)
+        if (!event.isNull("response_id")) match(event.opt("response_id") as? String ?: unownedFrame())
+        if (request == null) return // Unrecorded one-shot transport cannot be reused.
+
+        val start = type == "response.created" || type == "response.in_progress" || type == "response.queued"
+        val terminal = type == "response.completed" || type == "response.failed" || type == "response.incomplete"
+        if (start || terminal) {
+            if (id == null) return ambiguous()
+            if (start || previous != null && parent == previous) established = true
+            if (previous != null && !established) unownedFrame()
+            // Terminal output is also a source of text, including items never streamed as deltas.
+            response.optJSONArray("output")?.let { items ->
+                for (index in 0 until items.length()) {
+                    item(index, items.optJSONObject(index)?.opt("id") as? String, declare = true)
+                }
+            }
+        }
+        if (!isResponsePartEvent(type)) return
+        if (previous != null && !established) unownedFrame()
+        val added = type == "response.output_item.added"
+        val envelope = added || type == "response.output_item.done"
+        val nested = event.optJSONObject("item")?.opt("id") as? String
+        val direct = event.opt("item_id") as? String
+        if (nested != null && direct != null && nested != direct) unownedFrame()
+        item(event.opt("output_index") as? Int, if (envelope) nested else direct, declare = added)
     }
 
     private fun match(id: String?) {
         if (id == null) return
-        if (id == previous || observed != null && observed != id)
-            throw IOException("WebSocket 响应与当前请求不匹配。")
+        if (id == previous || observed != null && observed != id) unownedFrame()
+        if (!socketIdPattern.matches(id)) return ambiguous()
+        if (request != null) identities.check(id, request, null, declare = true)
         observed = id
     }
 
+    private fun item(index: Int?, id: String?, declare: Boolean) {
+        if (index == null || index < 0 || id == null || !socketIdPattern.matches(id)) return ambiguous()
+        val bound = outputs[index]
+        if (bound != null && bound != id) unownedFrame()
+        identities.check(id, checkNotNull(request), index, declare || previous == null)
+        outputs[index] = id
+    }
+
+    private fun ambiguous() {
+        // An initial, dedicated socket has no earlier sender. Do not pool it if identity is missing.
+        if (previous != null) unownedFrame()
+        reusable = false
+    }
+
     fun completed(event: JSONObject, turn: ResponsesSocketSession.Turn?, reply: Message) {
-        // Only an ID on the successful terminal itself can authorize continuation.
+        if (!reusable || !identities.canContinue) return
         val id = event.optJSONObject("response")?.opt("id") as? String ?: return
-        if (responseIdPattern.matches(id)) next = Next(id, turn?.completedPrefix(reply) ?: return)
+        if (socketIdPattern.matches(id)) next = Next(id, turn?.completedPrefix(reply) ?: return)
     }
 }
 
@@ -210,14 +279,14 @@ internal class ResponsesWebSocketTransport(
                 if (requestId != null) dispatch.enqueued(requestId, resultSlots)
                 requestId
             }
-            val identity = SocketResponse(prior?.responseId)
+            val identity = SocketResponse(connection.identities, requestId, prior?.responseId)
             while (true) {
                 val data = withTimeoutOrNull(idleTimeoutMs) { incoming.receive() }
                     ?: throw IOException("等待 OpenAI WebSocket 事件超时。")
                 val update = withContext(Dispatchers.Default) {
                     val event = parseResponseEvent(data)
                     val type = (event.opt("type") as? String).orEmpty()
-                    identity.check(event)
+                    identity.check(event, type)
                     turn.accept(event, type).also { result ->
                         if (type == "response.completed" && result.snapshot?.status == Generation.Completed) {
                             identity.completed(event, continuation, result.snapshot)
