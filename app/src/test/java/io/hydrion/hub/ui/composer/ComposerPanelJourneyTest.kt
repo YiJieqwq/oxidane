@@ -1820,13 +1820,13 @@ class ComposerPanelJourneyTest {
         store.catalog().environments.single { it.name == name }
     }
 
-    private fun selectWorkspace(name: String) {
+    private fun selectWorkspace(choiceLabel: String, expectedName: String = choiceLabel) {
         toolbox.performClick()
         tag("panel-action:Environment").performScrollTo().performClick()
-        val choice = hasText(name) and hasClickAction() and hasAnyAncestor(isDialog())
+        val choice = hasText(choiceLabel) and hasClickAction() and hasAnyAncestor(isDialog())
         ui.waitUntil(5_000) { ui.onAllNodes(choice).fetchSemanticsNodes().isNotEmpty() }
         ui.onNode(choice).performClick()
-        waitForEnvironment(name)
+        waitForEnvironment(expectedName)
     }
 
     private fun waitForEnvironment(name: String) {
@@ -1863,6 +1863,15 @@ class ComposerPanelJourneyTest {
             checkSendColors(false)
             capture("web-narrow-$mode")
         }
+        // Clear through the same menu, including for a draft that has never been sent.
+        ui.runOnIdle { vm.setDraft("Test") }
+        val unbound = ui.activity.getString(R.string.panel_unbound)
+        selectWorkspace(ui.activity.getString(R.string.panel_clear_binding), unbound)
+        back()
+        editor.assertTextEquals("Test")
+        editor.performTextClearance()
+        waitForEnvironment(unbound)
+        assertNull(vm.state.value.current.environmentId)
     }
 
     @Test @Config(qualifiers = "zh-rCN-w393dp-h851dp-night-xxhdpi")
