@@ -34,7 +34,7 @@ internal fun Modifier.keepToolEditorFocus(): Modifier {
 internal fun PanelToolRow(
     title: String, @DrawableRes icon: Int, detail: String? = null, enabled: Boolean, id: String,
     value: String? = null, checked: Boolean? = null, available: Boolean = enabled, highlight: Boolean = checked == true,
-    chevron: Boolean = true, compactActions: Boolean = false, modifier: Modifier = Modifier,
+    chevron: Boolean = true, modifier: Modifier = Modifier,
     controls: (@Composable () -> Unit)? = null, onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -46,7 +46,7 @@ internal fun PanelToolRow(
     val action = if (checked == null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         else Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = { onClick() })
     PanelStep(modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(end = if (compactActions) 6.dp else 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).clip(MaterialTheme.shapes.small).testTag("panel-action:$id").keepToolEditorFocus().then(action)
                 .heightIn(min = if (detail.isNullOrEmpty()) 48.dp else 56.dp).padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -80,11 +80,11 @@ internal fun PanelToolRow(
 
 @Composable
 internal fun InlinePanelAction(title: String, @DrawableRes icon: Int, enabled: Boolean, id: String,
-    modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Box(modifier.size(width = 30.dp, height = 48.dp).testTag("panel-action:$id").keepToolEditorFocus()
+    onClick: () -> Unit) {
+    Box(Modifier.size(30.dp).testTag("panel-action:$id").keepToolEditorFocus()
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(painterResource(icon), title, Modifier.size(18.dp), tint = colors.onSurface.copy(alpha = if (enabled) .7f else .38f))
+        Icon(painterResource(icon), title, Modifier.size(16.dp),
+            tint = LocalContentColor.current.copy(alpha = if (enabled) .7f else .38f))
     }
 }
 

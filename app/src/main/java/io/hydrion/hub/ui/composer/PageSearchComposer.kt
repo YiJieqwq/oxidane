@@ -4,7 +4,6 @@ import androidx.annotation.StringRes
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -25,9 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.*
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -180,40 +177,14 @@ internal fun TimelineSearchField(search: ThreadPageSearch, @StringRes hintRes: I
 }
 
 
-internal val EnvironmentStripHeight = 36.dp
-private val StripOverlap = 10.dp
-
-@Composable
-internal fun ComposerEnvironment(name: String?, modifier: Modifier) {
-    val title = stringResource(R.string.panel_work)
-    val label = name ?: stringResource(R.string.panel_unbound)
-    val colors = MaterialTheme.colorScheme
-    val darkChat = colors.darkChatPanel
-    Surface(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 10.dp),
-        color = if (darkChat) HubStyle.Raised else colors.surfaceContainerHighest,
-        contentColor = if (darkChat) HubStyle.DarkChatInk else colors.onSurface,
-        shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
-    ) {
-        Row(Modifier.padding(bottom = StripOverlap).testTag("composer-environment")
-            .clearAndSetSemantics { contentDescription = "$title, $label" }
-            .heightIn(min = EnvironmentStripHeight).padding(horizontal = 14.dp, vertical = 7.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(painterResource(R.drawable.ic_header_environment), null, Modifier.size(16.dp))
-            Text(label, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
 /** The picker, message fades and insets see one dock, including the exposed part of the strip. */
 @Composable
-internal fun MorphingComposerSurface(modifier: Modifier, environment: @Composable () -> Unit, darkChat: Boolean,
+internal fun MorphingComposerSurface(modifier: Modifier, environment: @Composable (Modifier, @Composable () -> Unit) -> Unit, darkChat: Boolean,
     shape: Shape, color: Color, fraction: Float, searching: Boolean,
     hasSearch: Boolean, search: @Composable () -> Unit, home: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val edge = if (darkChat) Modifier.chatControlEdge(shape) else Modifier.border(.66.dp, HubStyle.ComposerBorder, shape)
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(-StripOverlap)) {
-        environment()
+    environment(modifier) {
         Surface(Modifier.fillMaxWidth().testTag("composer-capsule").then(edge), shape = shape, color = color,
             contentColor = if (darkChat) HubStyle.DarkChatInk else colors.onSurface) {
             if (!hasSearch) {

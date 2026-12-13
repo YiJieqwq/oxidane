@@ -101,7 +101,7 @@ private const val Disabled = "禁用"
 private data class ToolChoice(val value: String, val label: String)
 
 @Composable
-private fun toolPanelScheme(): androidx.compose.material3.ColorScheme {
+internal fun toolPanelScheme(): androidx.compose.material3.ColorScheme {
     val palette = MaterialTheme.colorScheme
     if (palette.onSurface.luminance() <= palette.surfaceContainerHigh.luminance()) return palette
     val darkChat = palette.darkChatPanel
@@ -142,12 +142,6 @@ internal fun ChatToolsPage(
                                 AgentContextRows(configureAgent)
                             }
                             AgentPanelSection(stringResource(R.string.panel_agent_permissions)) {
-                                WorkspaceEnvironmentDetails(vm)
-                                PanelSection("shell", stringResource(R.string.panel_hydrion_shell)) {
-                                    UnavailablePermission(R.string.panel_cross_thread_records)
-                                    UnavailablePermission(R.string.panel_agent_messages)
-                                    UnavailablePermission(R.string.panel_agent_dispatch)
-                                }
                                 HostAgentTools(vm) {
                                     ChatToolModes(search, imageTool, onSearch, onImageTool, modelToolsEnabled, rowWidth)
                                 }
@@ -351,13 +345,15 @@ internal fun PanelSection(id: String, title: String, detail: String? = null, con
 }
 
 @Composable
-internal fun UnavailablePermission(label: Int) {
+internal fun UnavailablePermission(label: Int, compact: Boolean = false) {
     PanelStep {
-        Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.heightIn(min = 40.dp)
+        Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.heightIn(min = if (compact) 36.dp else 40.dp)
             .padding(horizontal = GroupHeadingInset, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(label), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Text(stringResource(R.string.panel_not_available), style = MaterialTheme.typography.bodySmall,
+            val style = MaterialTheme.typography
+            Text(stringResource(label), Modifier.weight(1f),
+                style = if (compact) style.bodyMedium.copy(fontSize = 13.sp) else style.bodyMedium)
+            Text(stringResource(R.string.panel_not_available), style = style.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

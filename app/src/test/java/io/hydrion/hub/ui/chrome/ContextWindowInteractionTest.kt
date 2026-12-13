@@ -43,7 +43,6 @@ import io.hydrion.hub.ui.openConversationTimeline
 import io.hydrion.hub.ui.openInteractionContext
 import io.hydrion.hub.ui.contextBack
 import io.hydrion.hub.ui.closeInteractionContext
-import io.hydrion.hub.ui.openChatTools
 import io.hydrion.hub.ui.assertChatTextStyle
 import io.hydrion.hub.ui.assertTwoPixelChatRim
 import io.hydrion.hub.MainActivity
@@ -1183,9 +1182,13 @@ class ContextWindowInteractionTest {
         awaitText("环境不可用")
         screen.onNodeWithTag("thread-environment").assertTextContains("环境不可用")
         back()
-        screen.openChatTools()
-        screen.onNodeWithTag("panel-action:Files").performScrollTo().assertIsNotEnabled()
-        screen.onNodeWithTag("panel-action:Path").assertIsNotEnabled()
+        screen.onNodeWithTag("composer-environment").performClick()
+        screen.onNodeWithTag("panel-action:Files").assertIsNotEnabled()
+        screen.onNodeWithTag("panel-action:Terminal").assertIsNotEnabled()
+        screen.onNodeWithTag("panel-action:Path").assertDoesNotExist()
+        screen.onNodeWithTag("workspace-status", true).assertIsDisplayed()
+        screen.onNodeWithTag("composer-environment").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "工作区异常"))
     }
 
     @Test fun floatingActionsUseTheStoredThreadAndLeaveUnboundWorkspacesUnbound() {

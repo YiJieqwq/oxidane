@@ -229,7 +229,9 @@ internal fun HubComposer(
     pageSearch: ThreadPageSearch? = null,
     timelineSearch: ThreadPageSearch? = pageSearch,
     timelineFraction: Float = if (pageSearch == null) 0f else 1f,
-    environment: @Composable () -> Unit = { ComposerEnvironment(null, Modifier) },
+    workspacePanel: WorkspacePanelState = rememberWorkspacePanel(state.current.id),
+    environmentName: String? = null,
+    stripInput: Modifier = Modifier,
     chatPicker: ChatModelPickerState? = null,
     modelEditorBridge: ModelEditorComposerBridge? = null,
     chatTools: ToolsPageState? = null,
@@ -617,7 +619,9 @@ internal fun HubComposer(
             modifier = if (chatPicker == null) Modifier else Modifier.pickerCapsuleBounds().onGloballyPositioned {
                 chatPicker.composerBounds = IntRect(it.positionInWindow().round(), it.size)
             },
-            environment = environment,
+            environment = { dock, editor ->
+                WorkspaceDock(vm, workspacePanel, environmentName, dock, stripInput, shape, editor)
+            },
             darkChat = darkChat,
             shape = shape,
             color = fill,

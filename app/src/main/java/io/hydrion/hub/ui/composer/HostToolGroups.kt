@@ -29,7 +29,7 @@ import kotlinx.coroutines.withContext
 
 internal enum class HostToolPage(@StringRes val label: Int, val manualTool: ManualPanelTool? = null) {
     Environment(R.string.panel_environment), Settings(R.string.env_edit), Files(R.string.panel_files),
-    Terminal(R.string.panel_terminal), Path(R.string.panel_path), Info(R.string.panel_info), Permissions(R.string.panel_policy),
+    Terminal(R.string.panel_terminal),
     Time(R.string.panel_time, ManualPanelTool.Time), AskUser(R.string.panel_ask_user, ManualPanelTool.AskUser), Create(R.string.panel_create, ManualPanelTool.CreateEvent),
     Calendar(R.string.panel_calendar, ManualPanelTool.ViewCalendar), Browser(R.string.panel_browser, ManualPanelTool.Browser),
     Skills(R.string.panel_manage_skills), Mcp(R.string.panel_mcp_manage)
@@ -121,6 +121,20 @@ internal fun HostAgentTools(vm: HubViewModel, modes: @Composable () -> Unit) {
             }) { show(entry.page) }
     }
     val calendarPages = setOf(HostToolPage.Create, HostToolPage.Calendar)
+    PanelSection("shell", stringResource(R.string.panel_oxidane_shell)) {
+        // A conversation saved with an explicit denial must not be silently re-enabled
+        // or left with no way to undo it after the old workspace policy row is removed.
+        if (denied) {
+            PanelStep {
+                TextButton({ vm.setPanelActionsDenied(chat.id, false) }, enabled = canUse) {
+                    Text(stringResource(R.string.panel_restore_actions))
+                }
+            }
+        }
+        UnavailablePermission(R.string.panel_cross_thread_records)
+        UnavailablePermission(R.string.panel_agent_messages)
+        UnavailablePermission(R.string.panel_agent_dispatch)
+    }
     PanelSection("agent-tools", stringResource(R.string.panel_agent_tools),
         stringResource(R.string.panel_manual_only, active, localRows.size)) {
         for (entry in localRows.filter { it.page in calendarPages }) manualRow(entry)
@@ -172,77 +186,6 @@ internal fun HostAgentTools(vm: HubViewModel, modes: @Composable () -> Unit) {
                 HostToolDestination(page, vm, chat, null, null, onSettings = null) {
                     destination = null
                     if (page == HostToolPage.Mcp) revision++
-                }
-            }
-        }
-    }
-}
-
-/** The workspace actions share the current binding and existing approval routes. */
-@Composable
-internal fun WorkspaceEnvironmentDetails(vm: HubViewModel) {
-    val state by vm.state.collectAsStateWithLifecycle()
-    val load by vm.workspaceLoad.collectAsStateWithLifecycle()
-    val chat = state.current
-    val canUse = load == WorkspaceLoad.Ready
-    val denied = chat.panelActionsDenied
-    val gate = when {
-        !canUse -> stringResource(R.string.feature_unavailable)
-        denied -> stringResource(R.string.panel_denied)
-        else -> null
-    }
-    var revision by remember { mutableIntStateOf(0) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { revision++ }
-    val environmentRevision by vm.environments.revision.collectAsStateWithLifecycle()
-    val catalog = panelData(vm.environments to environmentRevision, revision) { vm.environments.catalog() }
-    val env = catalog?.getOrNull()?.environments?.find { it.id == chat.environmentId }
-    val selectedName = env?.name?.ifBlank { env.id.take(8) } ?: stringResource(when {
-        catalog == null -> R.string.panel_loading
-        catalog.isFailure -> R.string.runtime_error
-        chat.environmentId != null -> R.string.header_environment_unavailable
-        else -> R.string.panel_unbound
-    })
-    val needsEnv = if (env == null) stringResource(R.string.panel_select_first) else null
-    val envRows = listOf(
-        Entry(HostToolPage.Environment, R.drawable.lucide_folder_code, selectedName, canUse && catalog != null),
-        Entry(HostToolPage.Settings, R.drawable.lucide_settings2, enabled = canUse),
-        Entry(HostToolPage.Files, R.drawable.lucide_folder_open, needsEnv ?: gate, env != null && gate == null),
-        Entry(HostToolPage.Terminal, R.drawable.lucide_terminal, needsEnv ?: stringResource(R.string.panel_terminal_detail), env != null),
-        Entry(HostToolPage.Path, R.drawable.lucide_folder, needsEnv ?: gate ?: env?.guestCwd, env != null && gate == null),
-        Entry(HostToolPage.Info, R.drawable.lucide_hard_drive, needsEnv ?: catalog?.getOrNull()?.containers?.find { it.id == env?.containerId }?.name, env != null),
-        Entry(HostToolPage.Permissions, R.drawable.lucide_shield, stringResource(if (denied) R.string.panel_deny else R.string.panel_ask), canUse)
-    )
-    val permissionHelp = stringResource(if (denied) R.string.panel_permission_deny_detail else R.string.panel_permission_ask_detail)
-    val inlinePages = setOf(HostToolPage.Settings, HostToolPage.Files, HostToolPage.Terminal)
-    var destination by remember(chat.id, chat.assistantId, chat.environmentId) { mutableStateOf<HostToolPage?>(null) }
-    fun show(page: HostToolPage) { destination = page }
-    PanelSection("workspace", stringResource(R.string.panel_workspace)) {
-        for (entry in envRows) {
-            val page = entry.page
-            val title = stringResource(page.label)
-            if (page == HostToolPage.Environment) {
-                PanelToolRow(title, entry.icon, selectedName, enabled = entry.enabled, id = page.name,
-                    chevron = false, compactActions = true, controls = {
-                        for (action in envRows.filter { it.page in inlinePages }) {
-                            InlinePanelAction(stringResource(action.page.label), action.icon, action.enabled, action.page.name) { show(action.page) }
-                        }
-                    }) { show(page) }
-            } else if (page !in inlinePages) {
-                val explanation = permissionHelp.takeIf { page == HostToolPage.Permissions }
-                PanelToolRow(title, entry.icon, explanation, entry.enabled, page.name,
-                    value = entry.detail) { show(page) }
-            }
-        }
-        UnavailablePermission(R.string.panel_network_access)
-        UnavailablePermission(R.string.panel_http_secrets)
-    }
-    destination?.let { page ->
-        key(chat.id, chat.environmentId, page) {
-            MaterialTheme(colorScheme = toolControlScheme()) {
-                HostToolDestination(page, vm, chat, catalog?.getOrNull(), env,
-                    onSettings = { show(HostToolPage.Settings) }) {
-                    destination = null
-                    revision++
                 }
             }
         }

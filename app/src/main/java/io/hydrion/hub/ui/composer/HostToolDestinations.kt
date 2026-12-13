@@ -101,19 +101,7 @@ internal fun HostToolDestination(page: HostToolPage, vm: HubViewModel, chat: Con
                 }
             }
         }
-        HostToolPage.Permissions -> PanelDialog(title, close) {
-            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
-                Text(stringResource(R.string.panel_permission_note), style = MaterialTheme.typography.bodyMedium)
-                for (deny in listOf(false, true)) {
-                    RadioChoice(stringResource(if (deny) R.string.panel_deny else R.string.panel_ask), chat.panelActionsDenied == deny,
-                        detail = stringResource(if (deny) R.string.panel_permission_deny_detail else R.string.panel_permission_ask_detail)) {
-                        if (current()) vm.setPanelActionsDenied(chat.id, deny)
-                        close()
-                    }
-                }
-            }
-        }
-        HostToolPage.Terminal, HostToolPage.Info -> if (env != null) {
+        HostToolPage.Terminal -> if (env != null) {
             val ready = panelData(env) { vm.environments.prepare(env.id) }
             PanelDialog(title, close) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -127,17 +115,14 @@ internal fun HostToolDestination(page: HostToolPage, vm: HubViewModel, chat: Con
                         null -> if (ready == null) R.string.panel_loading else R.string.runtime_error
                     }
                     Text(stringResource(status))
-                    if (page == HostToolPage.Terminal) Text(stringResource(R.string.panel_terminal_unavailable))
+                    Text(stringResource(R.string.panel_terminal_unavailable))
                     if (onSettings != null) TextButton(onSettings) { Text(stringResource(R.string.env_edit)) }
                 }
             }
         }
-        HostToolPage.Files, HostToolPage.Path -> if (env != null && gateOpen) {
-            // Approval is deliberately local to this open page and this binding.
-            var approved by remember(chat.id, env.id, gateOpen) { mutableStateOf(false) }
-            if (!approved) PanelApproval(title, stringResource(R.string.panel_confirm_files), close) {
-                if (permitted()) approved = true else close()
-            } else WorkspaceDirectoryPage(vm, env, selecting = page == HostToolPage.Path, permitted = ::permitted, close = close)
+        HostToolPage.Files -> if (env != null && gateOpen) {
+            // Only an explicit tap can open the bound sandbox. Recheck ownership on each file action.
+            WorkspaceDirectoryPage(vm, env, permitted = ::permitted, close = close)
         }
         HostToolPage.Time -> {
             val locale = LocalConfiguration.current.locales[0]
@@ -193,18 +178,15 @@ internal fun HostToolDestination(page: HostToolPage, vm: HubViewModel, chat: Con
         }
         HostToolPage.AskUser -> PanelDialog(title, close) { Text(stringResource(R.string.ask_panel_help)) }
     }
-    if (!gateOpen && page in listOf(HostToolPage.Files, HostToolPage.Path, HostToolPage.Create, HostToolPage.Calendar, HostToolPage.Browser))
+    if (!gateOpen && page in listOf(HostToolPage.Files, HostToolPage.Create, HostToolPage.Calendar, HostToolPage.Browser))
         LaunchedEffect(page) { close() }
 }
 
 @Composable
-private fun RadioChoice(title: String, selected: Boolean, enabled: Boolean = true, detail: String? = null, select: () -> Unit) {
+private fun RadioChoice(title: String, selected: Boolean, enabled: Boolean = true, select: () -> Unit) {
     Row(Modifier.fillMaxWidth().selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = select)
         .heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         if (selected) Icon(Icons.Outlined.Check, null, tint = MaterialTheme.colorScheme.primary)
     }
 }
@@ -223,36 +205,25 @@ private fun PanelDialog(title: String, close: () -> Unit, content: @Composable (
 }
 
 @Composable
-private fun PanelApproval(title: String, detail: String, close: () -> Unit, allow: () -> Unit) {
-    AlertDialog(onDismissRequest = close, title = { Text(title) }, text = { Text(detail) },
-        confirmButton = { TextButton(allow) { Text(stringResource(R.string.panel_allow_once)) } },
-        dismissButton = { TextButton(close) { Text(stringResource(android.R.string.cancel)) } })
-}
-
-@Composable
-private fun DirectoryRow(name: String, icon: ImageVector, enabled: Boolean, id: String, onClick: () -> Unit) {
+private fun DirectoryRow(name: String, icon: ImageVector, id: String, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).testTag("panel-action:$id").keepToolEditorFocus()
-        .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .clickable(role = Role.Button, onClick = onClick)
         .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Icon(icon, null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
-        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
-            color = if (enabled) colors.onSurface else colors.onSurfaceVariant)
-        if (enabled) Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+        Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun WorkspaceDirectoryPage(vm: HubViewModel, env: ProotEnvironment, selecting: Boolean, permitted: () -> Boolean, close: () -> Unit) {
+private fun WorkspaceDirectoryPage(vm: HubViewModel, env: ProotEnvironment, permitted: () -> Boolean, close: () -> Unit) {
     var path by rememberSaveable(env.id) { mutableStateOf(env.guestCwd) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember(path) { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
     val entries = panelData(env.id to path, revision) { vm.environments.directory(env.id, path) }
-    val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
-    var selected by remember(env.id, env.workspaceId, path, selecting) { mutableStateOf<WorkspaceEntry?>(null) }
+    var selected by remember(env.id, env.workspaceId, path) { mutableStateOf<WorkspaceEntry?>(null) }
     val file = selected
     if (file != null) {
         val target = WorkspaceFileTarget(env.id, env.workspaceId, path + "/" + file.name)
@@ -261,28 +232,26 @@ private fun WorkspaceDirectoryPage(vm: HubViewModel, env: ProotEnvironment, sele
     }
     fun parent() { path = path.substringBeforeLast('/') }
     PanelWindow(close) {
-        ModelSettingsFrame(stringResource(if (selecting) R.string.panel_path else R.string.panel_files), close) {
+        ModelSettingsFrame(stringResource(R.string.panel_files), close) {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Text(path, Modifier.testTag("panel-directory-path"), style = MaterialTheme.typography.titleSmall)
-                if (selecting) Text(stringResource(R.string.panel_path_shared), style = MaterialTheme.typography.bodySmall)
                 if (path != "/workspace") DirectoryRow(stringResource(R.string.panel_parent_folder), Icons.Outlined.ArrowUpward,
-                    !busy, "Parent") { parent() }
-                if (error || entries?.isFailure == true) {
-                    Text(stringResource(if (error) R.string.runtime_error else R.string.panel_directory_failed), color = MaterialTheme.colorScheme.error)
-                    TextButton({ revision++; error = false }) { Text(stringResource(R.string.env_retry)) }
+                    "Parent") { if (permitted()) parent() }
+                if (entries?.isFailure == true) {
+                    Text(stringResource(R.string.panel_directory_failed), color = MaterialTheme.colorScheme.error)
+                    TextButton({ revision++ }) { Text(stringResource(R.string.env_retry)) }
                 }
                 if (entries == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 val items = entries?.getOrNull().orEmpty()
                 if (entries?.isSuccess == true && items.isEmpty()) Text(stringResource(R.string.panel_empty_folder), Modifier.padding(vertical = 12.dp))
                 LazyColumn(Modifier.weight(1f), state = list) {
                     items(items, key = { it.name }) { item ->
-                        if (item.directory) DirectoryRow(item.name, Icons.Outlined.Folder, !busy, "folder:" + item.name) {
+                        if (item.directory) DirectoryRow(item.name, Icons.Outlined.Folder, "folder:" + item.name) {
                             if (permitted()) path += "/" + item.name
-                        } else Row(Modifier.fillMaxWidth().then(if (selecting) Modifier else
-                            Modifier.testTag("panel-action:file:" + item.name).clickable(role = Role.Button,
-                                onClickLabel = stringResource(R.string.workspace_file_preview)) {
+                        } else Row(Modifier.fillMaxWidth().testTag("panel-action:file:" + item.name)
+                            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.workspace_file_preview)) {
                                 if (permitted()) selected = item
-                            }).padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+                            }.padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Icon(Icons.Outlined.Description, null, Modifier.size(20.dp))
                             Text(item.name, Modifier.weight(1f))
@@ -290,17 +259,6 @@ private fun WorkspaceDirectoryPage(vm: HubViewModel, env: ProotEnvironment, sele
                         }
                     }
                 }
-                if (selecting) Button(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    enabled = !busy && entries?.isSuccess == true, onClick = {
-                        if (!permitted() || busy) return@Button
-                        busy = true
-                        scope.launch {
-                            try { vm.environments.setWorkingDirectory(env.id, env.guestCwd, path); close() }
-                            catch (cancel: CancellationException) { throw cancel }
-                            catch (_: Exception) { error = true }
-                            finally { busy = false }
-                        }
-                    }) { Text(stringResource(R.string.panel_use_folder)) }
             }
         }
     }

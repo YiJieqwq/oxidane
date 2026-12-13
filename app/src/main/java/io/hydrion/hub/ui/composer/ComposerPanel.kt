@@ -233,9 +233,10 @@ private val LocalListEdge = compositionLocalOf<ListEdge?> { null }
 
 /** Only scrolling content shares this lower edge. The header, search and provider rail stay stationary. */
 @Composable
-internal fun PanelViewport(modifier: Modifier, surface: Color, scrolledPx: () -> Int, content: @Composable () -> Unit) {
+internal fun PanelViewport(modifier: Modifier, surface: Color, scrolledPx: () -> Int,
+    acceptingInput: Boolean = true, content: @Composable () -> Unit) {
     val edge = remember { ListEdge() }
-    val interactive = LocalPanelPull.current?.acceptingBodyInput() != false
+    val interactive = acceptingInput && LocalPanelPull.current?.acceptingBodyInput() != false
     Box(modifier.onPlaced { edge.viewport = it }.drawWithContent {
         drawContent()
         val depth = 7.dp.toPx()

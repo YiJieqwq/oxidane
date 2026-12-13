@@ -71,7 +71,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import io.hydrion.hub.ui.composer.composerAssistantName
 import io.hydrion.hub.ui.composer.HubComposer
-import io.hydrion.hub.ui.composer.ComposerEnvironment
+import io.hydrion.hub.ui.composer.rememberWorkspacePanel
 import io.hydrion.hub.ui.composer.rememberToolsPageState
 import io.hydrion.hub.ui.composer.ModelEditorComposerBridge
 import io.hydrion.hub.ui.messages.ProvideMessageStyle
@@ -163,6 +163,8 @@ private fun Workspace(vm: HubViewModel) {
     val chatPicker = remember(current.id, current.mode) { ChatModelPickerState() }
     val toolsPage = if (current.mode == Mode.Chat) rememberToolsPageState(current.id) else null
     val toolsActive = toolsPage?.active == true
+    val workspacePanel = rememberWorkspacePanel(current.id)
+    val workspaceActive = workspacePanel.active
     val composerBridge = remember(current.id, current.mode) { ModelEditorComposerBridge() }
     val editTransition = remember { MutableTransitionState(false) }
     var editVisit by remember { mutableStateOf<ModelEditVisit?>(null) }
@@ -233,14 +235,14 @@ private fun Workspace(vm: HubViewModel) {
         vm.newConversation()
     }
     val drawerOpening = drawer.isOpen || (current.mode == Mode.Chat && drawer.targetValue == DrawerValue.Open)
-    val contextCovered = drawerOpening || environmentSettings || settings || toolsActive || chatPicker.page != null || editVisit != null ||
+    val contextCovered = drawerOpening || environmentSettings || settings || workspaceActive || toolsActive || chatPicker.page != null || editVisit != null ||
         assistantEditor != null || renameId != null || deleteId != null || configure
     LaunchedEffect(contextWindow, contextCovered) { if (contextCovered) contextWindow.open = false }
     BackHandler(enabled = !settings && (drawerOpening || find.open)) {
         if (drawerOpening) closeDrawer() else find = ConversationFind()
     }
 
-    if (toolsPage != null && toolsActive && !settings) ChatModelPickerBack(toolsPage::close)
+    if (toolsPage != null && toolsActive && !workspaceActive && !settings) ChatModelPickerBack(toolsPage::close)
 
     if (settings) {
         // The settings screen owns back navigation between its nested editors.
@@ -252,7 +254,7 @@ private fun Workspace(vm: HubViewModel) {
         WorkspaceDrawer(
             mode = current.mode, drawer = drawer, onClose = ::closeDrawer, workspaceCovered = blockEditorFocus,
             modifier = if (current.mode == Mode.Chat) swipeOwner.observe else Modifier,
-            gesturesEnabled = !toolsActive && !modelBrowse.active && swipeOwner.isChat,
+            gesturesEnabled = !workspaceActive && !toolsActive && !modelBrowse.active && swipeOwner.isChat,
             drawerContent = { width, visible ->
                 ConversationDrawer(
                     width = width,
@@ -312,26 +314,32 @@ private fun Workspace(vm: HubViewModel) {
                     modelBrowse.active -> modelBrowse.clock
                     else -> null
                 }
-                val covered = panelClock != null
+                val covered = panelClock != null || workspaceActive
                 val allowSwipe = !contextCovered && !contextWindow.open && !find.open && !modelBrowse.active
                 val changingPage by remember(pager) { derivedStateOf { pager.changingPage } }
                 ChatComposerLayers(
                     modifier = Modifier.fillMaxSize().then(if (changingPage) Modifier.clearAndSetSemantics { } else Modifier),
                     sharePageIme = current.mode == Mode.Chat,
-                    panelEntryImePx = panelClock?.entryImeHeight, dockKey = chatPicker,
+                    panelEntryImePx = if (covered) panelClock?.entryImeHeight ?: 0 else null, dockKey = chatPicker,
                     trackPickerAnchor = { editVisit == null && (chatPicker.page != null || modelBrowse.active || chatPicker.drawingBubble) },
-                    picker = if (current.mode == Mode.Chat && !toolsActive) {
+                    picker = if (current.mode == Mode.Chat && !toolsActive && !workspaceActive) {
                         { ChatModelPicker(providers, chatPicker, chatOverride = current.modelRoutes?.get(Mode.Chat), suspended = editVisit != null, hideForReturn = returning,
                             modelBrowseProgress = { modelBrowse.progress }, modifier = Modifier.fillMaxSize().windowInsetsPadding(hostImeInsets)) }
                     } else null,
                     panelDismissLayer = if (covered) ({
-                        val label = stringResource(R.string.chat_tools_back)
+                        val label = stringResource(if (workspaceActive) R.string.workspace_collapse else R.string.chat_tools_back)
                         Spacer(Modifier.fillMaxSize().drawBehind {
-                            val p = if (toolsActive) toolsPage?.progress ?: 0f else modelBrowse.progress
+                            val p = maxOf(panelClock?.progress ?: 0f, workspacePanel.progress)
                             drawRect(Color.Black.copy(alpha = .45f * p))
                         }.testTag("composer-panel-dismiss").clickable(
                             interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = label
-                        ) { if (toolsActive) toolsPage?.close() else chatPicker.dismiss() })
+                        ) {
+                            when {
+                                workspaceActive -> workspacePanel.close()
+                                toolsActive -> toolsPage?.close()
+                                else -> chatPicker.dismiss()
+                            }
+                        })
                     }) else null,
                     aboveComposer = if (current.mode == Mode.Chat && (state.modeLocked || pager.currentPage != 0) && !contextCovered) ({
                         ContextWindowOverlay(contextWindow, Modifier.fillMaxSize()) { scroll ->
@@ -358,11 +366,10 @@ private fun Workspace(vm: HubViewModel) {
                                         selectedEntry.takeIf { current.mode == Mode.Chat }, selection.label, chatPicker.previewFor(selectedEntry?.route),
                                     )
                                     HubComposer(vm, state, chipLabel, selection.available,
-                                        environment = {
-                                            val drag = if (current.mode == Mode.Chat && allowSwipe && !covered && chatPicker.page == null)
-                                                Modifier.chatPageDrag(pager) else Modifier
-                                            ComposerEnvironment(environmentName, drag)
-                                        },
+                                        workspacePanel = workspacePanel, environmentName = environmentName,
+                                        stripInput = if (current.mode == Mode.Chat)
+                                            Modifier.chatPageDrag(pager, enabled = allowSwipe && !covered && !awayFromChat)
+                                        else Modifier,
                                         fast = remember(selectedEntry, selection.parameters) {
                                             selectedEntry?.let { (model, provider) ->
                                                 model.chatSpeedControls(provider, selection.parameters).selected != null

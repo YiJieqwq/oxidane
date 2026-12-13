@@ -106,7 +106,8 @@ class HostToolPanelTest {
     private fun act(id: String) = screen.onNodeWithTag("panel-action:" + id)
     private fun tap(id: String) {
         awaitUi { screen.onAllNodes(hasTestTag("panel-action:" + id) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        act(id).performScrollTo().performClick()
+        if (id in listOf("Environment", "Settings", "Files", "Terminal")) act(id).assertIsDisplayed().performTouchInput { click() }
+        else act(id).performScrollTo().performClick()
     }
     private fun enable(id: String) {
         val tag = "panel-switch:" + id
@@ -125,6 +126,30 @@ class HostToolPanelTest {
         val page = screen.onNodeWithTag("chat-tools-page")
         awaitUi { page.isDisplayed() }
         page.assertIsDisplayed()
+        screen.onNodeWithTag("chat-tools-section:workspace", true).assertDoesNotExist()
+    }
+
+    private fun workspace() {
+        screen.onNodeWithTag("composer-environment").assertHasClickAction().performClick()
+        screen.onNodeWithTag("workspace-page", true).assertIsDisplayed()
+        screen.onNodeWithTag("chat-tools-page").assertDoesNotExist()
+    }
+
+    private fun seedLegacyDenial() = screen.runOnIdle {
+        vm.setPanelActionsDenied(vm.state.value.current.id, true)
+        check(vm.state.value.current.panelActionsDenied)
+    }
+
+    private fun restoreActions() {
+        val restore = screen.onNodeWithText(label(R.string.panel_restore_actions))
+        restore.performScrollTo().assertIsDisplayed().performClick()
+        restore.assertDoesNotExist()
+        assertFalse(vm.state.value.current.panelActionsDenied)
+    }
+
+    private fun closeWorkspace() {
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        screen.onNodeWithTag("workspace-page", true).assertDoesNotExist()
     }
 
     private fun saveRuntimeName(name: String) {
@@ -250,13 +275,23 @@ class HostToolPanelTest {
             hasAnyAncestor(isDialog())).performClick()
         val noClick = !hasClickAction()
         val noSwitch = SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState)
-        val sections = listOf("workspace", "shell", "agent-tools", "web", "image")
+        workspace()
+        screen.onNodeWithTag("chat-tools-group:workspace").assertDoesNotExist()
+        screen.onNodeWithTag("chat-tools-group:shell").assertDoesNotExist()
+        for (res in listOf(R.string.panel_network_access, R.string.panel_http_secrets)) {
+            screen.onNode(hasText(label(res)) and hasAnyAncestor(hasTestTag("chat-tools-section:workspace")))
+                .performScrollTo().assertIsDisplayed().assertTextContains(label(R.string.panel_not_available)).assert(noClick and noSwitch)
+        }
+        for (id in listOf("Environment", "Settings", "Files", "Terminal")) act(id).assertIsDisplayed()
+        for (id in listOf("Path", "Info", "Permissions")) act(id).assertDoesNotExist()
+        closeWorkspace()
+        screen.onNodeWithTag("chat-tools-group:shell").performScrollTo().assertTextEquals("Oxidane Shell")
+        val sections = listOf("shell", "agent-tools", "web", "image")
         for (id in sections) {
             screen.onNodeWithTag("chat-tools-group:$id").performScrollTo().assertIsDisplayed().assert(heading and noClick)
         }
         for (old in listOf("local", "mcp", "environment")) screen.onNodeWithTag("chat-tools-section:$old").assertDoesNotExist()
         for ((section, labels) in mapOf(
-            "workspace" to listOf(R.string.panel_network_access, R.string.panel_http_secrets),
             "shell" to listOf(R.string.panel_cross_thread_records, R.string.panel_agent_messages, R.string.panel_agent_dispatch),
             "agent-tools" to listOf(R.string.panel_phone_use)
         )) {
@@ -265,8 +300,7 @@ class HostToolPanelTest {
                     .performScrollTo().assertIsDisplayed().assertTextContains(label(R.string.panel_not_available)).assert(noClick and noSwitch)
             }
         }
-        for (id in listOf("Environment", "Settings", "Files", "Terminal", "Path", "Info", "Permissions",
-            "Create", "Calendar", "Mcp", "Skills", "Time", "AskUser", "Browser")) {
+        for (id in listOf("Create", "Calendar", "Mcp", "Skills", "Time", "AskUser", "Browser")) {
             act(id).performScrollTo().assertIsDisplayed()
         }
         val toolGroup = hasAnyAncestor(hasTestTag("chat-tools-section:agent-tools"))
@@ -303,7 +337,7 @@ class HostToolPanelTest {
         screen.onNodeWithText("Other fixture note").assertDoesNotExist()
         leaveAgent()
         val list = screen.onNodeWithTag("chat-tools-page")
-        act("Permissions").performScrollTo().assertIsDisplayed()
+        act("Browser").performScrollTo().assertIsDisplayed()
         assertTrue(list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value() > 0f)
         act("InteractionContext").performScrollTo().assertTextContains(label(R.string.panel_interaction_context_detail))
         tap("InteractionContext")
@@ -327,15 +361,17 @@ class HostToolPanelTest {
         assertEquals(initial.assistants, vm.state.value.assistants)
     }
 
-    @Test fun emptyEnvironmentCanBeBoundThenBrowsedFromTheSamePanelWithConsent() {
+    @Test fun boundWorkspaceOpensItsOwnFilesDirectlyAndHonorsLegacyDenials() {
         open()
-        act("Terminal").assertIsNotEnabled()
-        act("Files").assertIsNotEnabled()
         waitForText(label(R.string.panel_missing_app))
         for (id in listOf("Create", "Browser")) {
             screen.onNodeWithTag("panel-switch:" + id).assertIsNotEnabled()
             act(id).assertIsNotEnabled().assertTextContains(label(R.string.panel_missing_app))
         }
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        workspace()
+        act("Terminal").assertIsNotEnabled()
+        act("Files").assertIsNotEnabled()
         tap("Environment")
         screen.onNodeWithText(label(R.string.env_none)).assertIsDisplayed()
         screen.onNode(hasText(label(R.string.env_edit)) and hasAnyAncestor(isDialog())).assertHasClickAction()
@@ -356,7 +392,7 @@ class HostToolPanelTest {
         screen.activityRule.scenario.onActivity { owner.viewModelStore.clear() }
         screen.activityRule.scenario.recreate()
         mountPanelHost()
-        open()
+        workspace()
         tap("Environment")
         waitForText("Fixture environment")
         val store = vm.environments
@@ -370,30 +406,21 @@ class HostToolPanelTest {
         screen.onNode(strip, useUnmergedTree = true).assertIsDisplayed()
 
         tap("Files")
-        dialogButton(android.R.string.cancel)
-        screen.onNodeWithTag("panel-directory-path").assertDoesNotExist()
-        tap("Files")
-        dialogButton(R.string.panel_allow_once)
+        screen.onNodeWithTag("panel-directory-path").assertIsDisplayed().assertTextEquals("/workspace")
         waitForText("docs")
         act("folder:docs").performClick()
         waitForText("guide.txt")
         screen.onNodeWithTag("panel-directory-path").assertTextEquals("/workspace/docs")
         screen.onNodeWithContentDescription(label(R.string.settings_back)).performClick()
-        tap("Path")
-        dialogButton(R.string.panel_allow_once)
-        waitForText("docs")
-        act("folder:docs").performClick()
-        waitForText("guide.txt")
-        dialogButton(R.string.panel_use_folder)
-        awaitUi { runBlocking { store.catalog().environments.single().guestCwd == "/workspace/docs" } }
+        act("Path").assertDoesNotExist()
+        assertEquals("/workspace", runBlocking { store.catalog().environments.single().guestCwd })
         tap("Terminal")
         waitForText(label(R.string.env_missing_tools))
         screen.onNodeWithText(label(R.string.panel_terminal_unavailable)).assertIsDisplayed()
         dialogButton(android.R.string.ok)
-        tap("Permissions")
-        dialogButton(R.string.panel_deny)
+        act("Permissions").assertDoesNotExist()
+        seedLegacyDenial()
         act("Files").assertIsNotEnabled()
-        act("Path").assertIsNotEnabled()
         val saved = screen.runOnIdle { decodeWorkspace(encodeWorkspace(vm.backupSnapshot())) }
         val unsent = requireNotNull(saved.unsent)
         assertTrue(unsent.panelActionsDenied)
@@ -416,15 +443,12 @@ class HostToolPanelTest {
         val readOnly = Files.write(root.resolve("read-only.txt"), "Readable only".toByteArray())
         Files.setPosixFilePermissions(readOnly, PosixFilePermissions.fromString("r--------"))
 
-        open()
+        workspace()
         tap("Environment")
         waitForText("Text workspace")
         screen.onNode(hasText("Text workspace") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
         tap("Files")
-        dialogButton(android.R.string.cancel)
-        screen.onNodeWithTag("panel-directory-path").assertDoesNotExist()
-        tap("Files")
-        dialogButton(R.string.panel_allow_once)
+        screen.onNodeWithTag("panel-directory-path").assertIsDisplayed().assertTextEquals("/workspace")
         waitForText("note.md")
         screen.onNodeWithTag("workspace-file-text").assertDoesNotExist()
         tap("file:note.md")
@@ -496,9 +520,7 @@ class HostToolPanelTest {
         screen.onNodeWithText(label(R.string.workspace_file_edit)).assertDoesNotExist()
         back()
         back()
-        tap("Path")
-        dialogButton(R.string.panel_allow_once)
-        waitForText("note.md")
+        act("Path").assertDoesNotExist()
         act("file:note.md").assertDoesNotExist()
     }
 
@@ -526,25 +548,35 @@ class HostToolPanelTest {
             val added = catalog.update { it.add(listOf(McpDefinition("Panel local", null))) }.servers.single()
             catalog.update { it.trust(added.id, true) }.servers.single()
         }
-        open()
+        workspace()
         tap("Environment")
         screen.onNode(hasText("Panel environment") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
         awaitUi { screen.onAllNodes(hasTestTag("panel-action:Environment") and hasText("Panel environment")).fetchSemanticsNodes().isNotEmpty() }
         assertNotNull(vm.state.value.current.environmentId)
-        val group = screen.onNodeWithTag("chat-tools-group:workspace")
-        group.assertTextEquals(label(R.string.panel_workspace))
-        act("Path").assertTextContains("/workspace")
-        act("Permissions").assertTextContains(label(R.string.panel_permission_ask_detail)).assertTextContains(label(R.string.panel_ask))
+        for (id in listOf("Path", "Info", "Permissions")) act(id).assertDoesNotExist()
+        screen.onNodeWithTag("workspace-status", true).assertIsDisplayed()
 
         fun bounds(tag: String) = screen.onNodeWithTag(tag, useUnmergedTree = true).getUnclippedBoundsInRoot()
         fun near(expected: Float, actual: Dp) = assertEquals(expected, actual.value, .8f)
         act("Settings").assertIsEnabled()
         val files = bounds("panel-action:Files")
         val terminal = bounds("panel-action:Terminal")
+        near(30f, files.left - bounds("panel-action:Settings").left)
         near(30f, terminal.left - files.left)
         near(0f, terminal.top - files.top)
+        for (id in listOf("Settings", "Files", "Terminal")) {
+            val target = bounds("panel-action:$id")
+            near(30f, target.right - target.left)
+            near(30f, target.bottom - target.top)
+            val icon = screen.onNode(hasAnyAncestor(hasTestTag("panel-action:$id")) and
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription), true).getUnclippedBoundsInRoot()
+            near(16f, icon.right - icon.left)
+            near(16f, icon.bottom - icon.top)
+        }
 
         act("Environment").assertTextContains("Panel environment")
+        closeWorkspace()
+        open()
         val page = bounds("chat-tools-page")
         val heading = bounds("chat-tools-heading")
         val title = bounds("chat-tools-title")
@@ -639,7 +671,19 @@ class HostToolPanelTest {
         val darkFill = composerFill()
         assertEquals("Tools panel backing", 0xFF202020.toInt(), darkFill)
         screen.onNodeWithTag("chat-tools-card:environment", true).assertDoesNotExist()
-        screen.onNodeWithTag("chat-tools-group:workspace").performScrollTo().assertIsDisplayed()
+        fun workspaceInk(expectedFill: Int): Int {
+            workspace()
+            val header = screen.onNodeWithTag("chat-tools-section:workspace", true)
+            header.assert(hasAnyAncestor(hasTestTag("workspace-page")))
+            val at = header.fetchSemanticsNode().boundsInWindow
+            val actualFill = screen.runOnIdle {
+                screen.activity.window.decorView.drawToBitmap().getPixel(at.right.roundToInt() - 6, at.center.y.roundToInt())
+            }
+            assertEquals(expectedFill, actualFill)
+            val ink = textInk(R.string.panel_network_access)
+            closeWorkspace()
+            return ink
+        }
         fun sectionFill(id: String): Int {
             val header = screen.onNodeWithTag("chat-tools-group:$id", true).performScrollTo()
             header.assert(hasAnyAncestor(hasTestTag("chat-tools-section:$id")))
@@ -686,13 +730,13 @@ class HostToolPanelTest {
                     differenceAt(y) < inside)
             }
         }
-        for (id in listOf("workspace", "shell", "agent-tools", "web", "image")) assertEquals(darkFill, sectionFill(id))
+        for (id in listOf("shell", "agent-tools", "web", "image")) assertEquals(darkFill, sectionFill(id))
         screen.onNodeWithTag("panel-switch:Time", true).assert(hasAnyAncestor(hasTestTag("chat-tools-section:agent-tools")))
         val darkPlain = textInk(R.string.panel_time)
         val darkHeading = textInk(R.string.panel_agent_tools)
         enable("Time")
         val darkSelected = textInk(R.string.panel_time)
-        for (color in listOf(darkPlain, darkHeading, darkSelected, textInk(R.string.panel_path))) {
+        for (color in listOf(darkPlain, darkHeading, darkSelected, workspaceInk(darkFill))) {
             assertTrue("Tool panel text contrast against the dark editor fill", ColorUtils.calculateContrast(color, darkFill) >= 4.5)
         }
         enable("Create")
@@ -706,7 +750,7 @@ class HostToolPanelTest {
             screen.runOnIdle { styles.update { it.copy(tone = MessageTone.Light) } }
             val lightFill = sectionFill("image")
             assertEquals("Tools panel retains the light-message backing", 0xFF303030.toInt(), lightFill)
-            for (id in listOf("web", "shell", "workspace", "agent-tools")) assertEquals(lightFill, sectionFill(id))
+            for (id in listOf("web", "shell", "agent-tools")) assertEquals(lightFill, sectionFill(id))
             checkScrolledFeather(lightFill)
             val selectedInk = textInk(R.string.panel_time)
             screen.onNodeWithTag("panel-switch:Time").performScrollTo().assertIsOn().performClick().assertIsOff()
@@ -718,7 +762,7 @@ class HostToolPanelTest {
             assertEquals(0xFFF5F5F5.toInt(), plainInk)
             assertEquals(0xFFADADAD.toInt(), secondaryInk)
             assertEquals(darkSelected, selectedInk)
-            val contrast = listOf(plainInk, secondaryInk, selectedInk, textInk(R.string.panel_path))
+            val contrast = listOf(plainInk, secondaryInk, selectedInk, workspaceInk(lightFill))
                 .map { ColorUtils.calculateContrast(it, lightFill) }
             assertTrue("Plain, secondary, selected and unavailable text contrast: $contrast", contrast.all { it >= 4.5 })
             val row = act("Time").performScrollTo().fetchSemanticsNode().boundsInWindow
@@ -947,13 +991,13 @@ class HostToolPanelTest {
         assertEquals(listOf(ReplyStep.Thought(0, 0, 0, 6), ReplyStep.Tool(0), ReplyStep.Thought(1, 0, 6, 11)), continued.replySteps)
 
         send("Revoke"); expectQuestion("Revoke"); option("Blue").performClick()
-        openFromComposer(); tap("Permissions"); dialogButton(R.string.panel_deny); back()
+        seedLegacyDenial()
         expectError("Revoke")
         assertEquals(label(R.string.ask_disabled), vm.state.value.current.messages.last().error)
         assertEquals(1, peer.sent.count { it.prompt == "Revoke" })
         send("Denied"); expectError("Denied")
         assertFalse(peer.sent.single { it.prompt == "Denied" }.body.has("tools"))
-        openFromComposer(); tap("Permissions"); dialogButton(R.string.panel_ask); back()
+        openFromComposer(); restoreActions(); back()
         localPanel(); localSwitch().performScrollTo().assertIsOn().performClick(); back()
         send("Off"); expectError("Off")
         assertFalse(peer.sent.single { it.prompt == "Off" }.body.has("tools"))
@@ -1007,12 +1051,10 @@ class HostToolPanelTest {
         assertNull(host.nextStartedActivity)
         dialogButton(R.string.panel_open_app)
         assertEquals("https://fixture.invalid/guide", host.nextStartedActivity.dataString)
-        tap("Permissions")
-        dialogButton(R.string.panel_deny)
+        seedLegacyDenial()
         for (id in listOf("Create", "Calendar", "Browser")) act(id).assertIsNotEnabled()
         assertNull(host.nextStartedActivity)
-        tap("Permissions")
-        dialogButton(R.string.panel_ask)
+        restoreActions()
         act("Create").assertIsEnabled()
         assertNull(host.nextStartedActivity)
     }

@@ -3,6 +3,7 @@ package io.hydrion.hub.ui
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
@@ -19,6 +20,7 @@ import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -94,13 +96,20 @@ internal fun Modifier.chatPageSwipe(pager: PagerState, enabled: Boolean): Modifi
 // The narrow environment strip covers part of the page. Keep the release threshold relative
 // to the page, and leave the page's accessibility action on the scaffold only.
 @Composable
-internal fun Modifier.chatPageDrag(pager: PagerState): Modifier {
+internal fun Modifier.chatPageDrag(pager: PagerState, enabled: Boolean = true): Modifier {
+    // Removing this parent node mid-drag would also cancel the strip's vertical gesture.
+    val canStart by rememberUpdatedState(enabled)
     val sign = if (LocalLayoutDirection.current == LayoutDirection.Ltr) -1f else 1f
     return pointerInput(pager, sign) {
         coroutineScope {
             val motion = this
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
+                if (!canStart) {
+                    // A horizontal stroke on a covered strip should not turn into a click.
+                    awaitHorizontalTouchSlopOrCancellation(down.id) { pointer, _ -> pointer.consume() }
+                    return@awaitEachGesture
+                }
                 if (pager.currentPage != 0 || pager.isScrollInProgress) return@awaitEachGesture
                 var travel = Offset.Zero
                 val tracker = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
