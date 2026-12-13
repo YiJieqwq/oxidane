@@ -2616,6 +2616,89 @@ class ComposerPanelJourneyTest {
         for ((model, tools) in cornerInsets[0].zip(cornerInsets[1])) assertEquals("Same painted corners", model, tools, 1f / dp)
     }
 
+    @Test fun toolsSameFrameSlowReleaseRestoresBodyAndDrag() = checkSameFrameToolsRelease(3f * ui.density.density) { up() }
+
+    @Test fun toolsSameFrameCancelRestoresBodyAndDrag() = checkSameFrameToolsRelease(75f * ui.density.density) { cancel(0) }
+
+    @Test fun toolsSameFrameSecondPointerRestoresBodyAndDrag() = checkSameFrameToolsRelease(75f * ui.density.density) {
+        down(1, center)
+        up(1)
+        up(0)
+    }
+
+    @Test fun toolsSameFrameHalfHeightStillReopens() = checkSameFrameToolsRelease(null) { up() }
+
+    private fun checkSameFrameToolsRelease(depthPx: Float?, finish: TouchInjectionScope.() -> Unit) {
+        val parked = shell
+        openPanel("tools")
+        val open = shell
+        val root = chatRoot
+        val dp = ui.density.density
+        val edge = Offset(open.left + open.width * .26f, open.top)
+        val depth = depthPx ?: open.height * .5f
+        val clock = ui.mainClock
+        clock.autoAdvance = false
+        try {
+            // Cross touch slop above the panel. Contact and termination must then be
+            // delivered together, with no Compose frame observing the held state.
+            root.performTouchInput {
+                down(edge - Offset(0f, 54f * dp))
+                moveTo(edge - Offset(0f, 2f * dp), 160)
+            }
+            val before = clock.currentTime
+            root.performTouchInput {
+                moveTo(edge + Offset(0f, depth), 0)
+                finish()
+            }
+            assertEquals("No intervening frame", before, clock.currentTime)
+            clock.advanceTimeByFrame()
+            ui.waitForIdle()
+            assertEquals("The gesture actually moved the rim", edge.y + depth, shell.top, 1f)
+            repeat(25) { clock.advanceTimeByFrame(); ui.waitForIdle() }
+            assertEquals("The panel must finish reopening after same-frame release", open, shell)
+        } finally { clock.autoAdvance = true }
+        checkEnvironmentHidden()
+        tag("chat-tools-page").assertIsDisplayed()
+        val toggle = tag("panel-switch:Time").performScrollTo().assertIsOff()
+        toggle.performTouchInput { click() }
+        toggle.assertIsOn()
+        // The same panel must accept a fresh drag without closing and reopening it first.
+        root.performTouchInput {
+            down(edge - Offset(0f, 54f * dp))
+            moveTo(edge + Offset(0f, open.height * .5f + 1f), 800)
+            up()
+        }
+        tag("chat-tools-page").assertDoesNotExist()
+        assertEquals(parked, shell)
+        checkEnvironmentDock()
+        editor.assertTextEquals(draft)
+    }
+
+    @Test fun toolsSameFrameShortFlingStillCloses() {
+        val parked = shell
+        openPanel("tools")
+        val open = shell
+        val dp = ui.density.density
+        val root = chatRoot
+        val clock = ui.mainClock
+        clock.autoAdvance = false
+        try {
+            root.performTouchInput {
+                down(Offset(open.center.x, open.top - 47f * dp))
+                for (i in 1..5) moveTo(Offset(open.center.x, open.top + (i * 10 - 47) * dp), 8)
+                up()
+            }
+            clock.advanceTimeByFrame()
+            ui.waitForIdle()
+            assertEquals("The last sample penetrated only 3 dp", open.top + 3 * dp, shell.top, 1f)
+            repeat(25) { clock.advanceTimeByFrame(); ui.waitForIdle() }
+            assertEquals(parked, shell)
+            tag("chat-tools-page").assertDoesNotExist()
+        } finally { clock.autoAdvance = true }
+        checkEnvironmentDock()
+        editor.assertTextEquals(draft)
+    }
+
     @Test fun toolsEdgeTracksOnlyContactAndUsesTheSameHalfHeightThreshold() {
         val parked = shell
         val before = vm.state.value.draft

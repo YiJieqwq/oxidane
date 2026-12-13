@@ -10,6 +10,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -31,6 +32,8 @@ internal class PanelTravelClock {
     private var heldProgress by mutableStateOf<Float?>(null)
     val progress: Float get() = heldProgress ?: ToolsTravelEasing.transform(timeline)
     val held get() = heldProgress != null
+    var releaseRevision by mutableIntStateOf(0)
+        private set
     val atStart by derivedStateOf { timeline == 0f }
     val atEnd by derivedStateOf { !held && timeline == 1f }
     // Measured shell travel, shared by the grip, the backdrop and the workspace strip.
@@ -76,6 +79,9 @@ internal class PanelTravelClock {
             else -> (low + high) / 2f
         }
         heldProgress = null
+        // Contact and release can both happen between frames, leaving held and
+        // the open target unchanged even though the panel still needs to settle.
+        releaseRevision++
     }
 
     suspend fun animateTo(open: Boolean, stillRequested: () -> Boolean) {
@@ -154,6 +160,8 @@ internal class ToolsPageState {
 internal fun rememberToolsPageState(conversationId: String): ToolsPageState {
     val state = remember(conversationId) { ToolsPageState() }
     val open = state.targetOpen
-    LaunchedEffect(state, open, state.clock.held) { if (!state.clock.held) state.animateToTarget(open) }
+    LaunchedEffect(state, open, state.clock.held, state.clock.releaseRevision) {
+        if (!state.clock.held) state.animateToTarget(open)
+    }
     return state
 }
