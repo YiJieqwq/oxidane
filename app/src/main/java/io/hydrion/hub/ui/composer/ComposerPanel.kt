@@ -45,6 +45,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -83,8 +85,6 @@ internal val ColorScheme.chatPanelSurface: Color
 private class PanelPull(val clock: () -> PanelTravelClock?, val requested: () -> Boolean) {
     fun progress() = clock()?.contentProgress ?: 0f
     fun acceptingBodyInput() = requested() && clock()?.atEnd == true
-    var expandedHeight = 0
-    var dragTravel = 1f
     var editorHeight = 0
     var root: LayoutCoordinates? = null
     var hiddenHeight by mutableIntStateOf(0)
@@ -120,7 +120,7 @@ internal fun ComposerPanelBody(
                 if (panel != null) BlockPanelTouches(Modifier.matchParentSize())
             }
             if (panel != null) {
-                Box(Modifier.fillMaxWidth().onPlaced { pull.root = it }.panelHandleDrag(handleId, pull, dismiss),
+                Box(Modifier.fillMaxWidth().onPlaced { pull.root = it }.panelDrag(clock, requested, dismiss),
                     propagateMinConstraints = true) {
                     CompositionLocalProvider(LocalPanelPull provides pull, content = panel)
                 }
@@ -136,11 +136,10 @@ internal fun ComposerPanelBody(
             }
             val p = clock?.progress ?: 0f
             val inset = bottom.getBottom(this)
-            val roomBelowStrip = limits.maxHeight + inset + bottomGap.roundToPx()
+            val room = limits.maxHeight + inset + bottomGap.roundToPx()
             val keyboardHeight = (inset - navigation.getBottom(this)).coerceAtLeast(0)
-            // Leave the same fifth of the window above the entire dock, including the strip.
-            // Its measured height (including font scaling) is already excluded from limits.
-            val windowCap = (roomBelowStrip - (window.containerSize.height * .2f).roundToInt()).coerceAtLeast(0)
+            // Only the attachment picker still shares the cap with the workspace strip.
+            val windowCap = (room - (window.containerSize.height * .2f).roundToInt()).coerceAtLeast(0)
             val available = (limits.maxHeight - bars.getTop(this)).coerceAtLeast(0)
             val cap = (windowCap - keyboardHeight).coerceIn(available / 2, available).coerceAtMost(windowCap)
             val targetWidth = (limits.maxWidth + 2 * (sideInset.roundToPx() - expandedSide.roundToPx())).coerceAtLeast(0)
@@ -150,8 +149,7 @@ internal fun ComposerPanelBody(
             val entryHeight = pull.editorHeight.takeIf { it > 0 } ?: editor.height
             // A fast picker may deliver a photo before its panel finishes closing.
             val sourceHeight = if (returningWithAttachment) maxOf(entryHeight, editor.height) else entryHeight
-            pull.expandedHeight = sheet.height
-            pull.dragTravel = (sheet.height - sourceHeight - dockGapChange.toPx()).coerceAtLeast(1f)
+            clock?.dragTravel = (sheet.height - sourceHeight - dockGapChange.toPx()).coerceAtLeast(1f)
             val height = (sourceHeight + (sheet.height - sourceHeight) * p).roundToInt().coerceIn(0, limits.maxHeight)
             // After the shell-only overlap, the prompt travels with the upper rim.
             // The actual editable draft remains attached to the bottom throughout.
@@ -254,7 +252,7 @@ internal fun PanelViewport(modifier: Modifier, surface: Color, scrolledPx: () ->
 }
 
 @Composable
-private fun BlockPanelTouches(modifier: Modifier) {
+internal fun BlockPanelTouches(modifier: Modifier) {
     Spacer(modifier.pointerInput(Unit) {
         awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
     })
@@ -325,39 +323,59 @@ internal fun PanelStep(modifier: Modifier = Modifier, inheritGroupPull: Boolean 
 internal fun Density.shouldDismissPanel(distance: Float, expanded: Float, velocityY: Float): Boolean =
     distance > expanded * .5f || velocityY > 700.dp.toPx()
 
-/** Observe the original handle rectangle before its children. A tap in the shared
- * strip reaches the search field; only an actual handle drag consumes motion. */
 @Composable
-private fun Modifier.panelHandleDrag(id: String, pull: PanelPull, onDismiss: () -> Unit): Modifier {
+internal fun Modifier.pushToolsOnContact(tools: ToolsPageState?, bounds: () -> IntRect?): Modifier =
+    if (tools?.page == ComposerActionsPage.Tools) panelDrag(tools.clock, tools.targetOpen, tools::close, bounds)
+    else this
+
+/** Both gestures drive the same travel. Freeze the open edge on DOWN so the
+ * distance travelled above it never counts towards dismissal. */
+@Composable
+private fun Modifier.panelDrag(clock: PanelTravelClock?, requested: Boolean, onDismiss: () -> Unit,
+    edge: (() -> IntRect?)? = null): Modifier {
     val close by rememberUpdatedState(onDismiss)
-    return pointerInput(pull, id) {
+    val isRequested by rememberUpdatedState(requested)
+    val bounds by rememberUpdatedState(edge)
+    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    return onPlaced { coordinates = it }.pointerInput(clock, edge != null) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            if (down.position.y !in 0f..HandleHeight.toPx() ||
+            val motion = clock ?: return@awaitEachGesture
+            if (!isRequested || !motion.atEnd) return@awaitEachGesture
+            val anchor = coordinates?.takeIf { it.isAttached } ?: return@awaitEachGesture
+            val start = anchor.localToWindow(down.position)
+            val panel = bounds?.let { it() ?: return@awaitEachGesture }
+            if (panel != null) {
+                if (down.type != PointerType.Touch || start.y >= panel.top) return@awaitEachGesture
+            } else if (down.position.y !in 0f..HandleHeight.toPx() ||
                 abs(down.position.x - size.width * .5f) > HandleWidth.toPx() / 2) return@awaitEachGesture
-            val motion = pull.clock() ?: return@awaitEachGesture
-            if (!pull.requested() || !motion.atEnd) return@awaitEachGesture
-            val anchor = pull.root ?: return@awaitEachGesture
-            val start = anchor.localToRoot(down.position)
-            val expanded = pull.expandedHeight.toFloat()
-            val travel = pull.dragTravel
+            val top = panel?.top?.toFloat() ?: start.y
+            val expanded = (panel?.height ?: size.height).toFloat()
+            val travel = motion.dragTravel
             val velocity = VelocityTracker()
             velocity.addPosition(down.uptimeMillis, start)
             var captured = false
             try {
                 while (true) {
-                    val point = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
-                    if (point.isConsumed || !anchor.isAttached || !pull.requested()) break
-                    val position = anchor.localToRoot(point.position)
+                    val point = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
+                    if (point.id != down.id || point.isConsumed || !anchor.isAttached || !isRequested) break
+                    val position = anchor.localToWindow(point.position)
                     val delta = position - start
                     velocity.addPosition(point.uptimeMillis, position)
+                    val distance = (position.y - top).coerceAtLeast(0f)
                     if (!captured) {
+                        // Cancel the backdrop click even if a swipe stops short. A genuine tap
+                        // still dismisses, and a tap inside the handle can still focus search.
+                        if (panel != null && delta.getDistance() > viewConfiguration.touchSlop) point.consume()
                         if (!point.pressed || abs(delta.x) > viewConfiguration.touchSlop && abs(delta.x) >= abs(delta.y)) break
                         if (delta.y <= viewConfiguration.touchSlop) continue
+                        if (panel != null) {
+                            if (distance <= 0f) continue
+                            if (position.x < panel.left || position.x >= panel.right) break
+                        }
                         motion.hold()
                         captured = true
                     }
-                    val distance = delta.y.coerceAtLeast(0f)
                     motion.seek(1f - distance / travel)
                     point.consume()
                     if (!point.pressed) {
@@ -382,7 +400,7 @@ internal fun PanelGrip(id: String, onDismiss: () -> Unit) {
         val light = MaterialTheme.colorScheme.surface.luminance() > .5f
         val shape = RoundedCornerShape(2.dp)
         val grip = if (MaterialTheme.colorScheme.darkChatPanel) HubStyle.ComposerHint else Color.White
-        Spacer(Modifier.size(40.dp, 4.dp).testTag("chat-$id-grip").background(grip, shape)
+        Spacer(Modifier.composerGrip(40.dp, 4.dp).testTag("chat-$id-grip").background(grip, shape)
             .then(if (light) Modifier.border(1.dp, MaterialTheme.colorScheme.outline, shape) else Modifier))
     }
 }

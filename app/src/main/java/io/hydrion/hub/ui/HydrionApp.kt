@@ -72,6 +72,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import io.hydrion.hub.ui.composer.composerAssistantName
 import io.hydrion.hub.ui.composer.ComposerImePush
 import io.hydrion.hub.ui.composer.pushComposerOnContact
+import io.hydrion.hub.ui.composer.pushToolsOnContact
 import io.hydrion.hub.ui.composer.HubComposer
 import io.hydrion.hub.ui.composer.rememberWorkspacePanel
 import io.hydrion.hub.ui.composer.rememberToolsPageState
@@ -331,10 +332,12 @@ private fun Workspace(vm: HubViewModel) {
                     } else null,
                     panelDismissLayer = if (covered) ({
                         val label = stringResource(if (workspaceActive) R.string.workspace_collapse else R.string.chat_tools_back)
-                        Spacer(Modifier.fillMaxSize().drawBehind {
+                        val backdrop = Modifier.fillMaxSize().drawBehind {
                             val p = maxOf(panelClock?.progress ?: 0f, workspacePanel.progress)
                             drawRect(Color.Black.copy(alpha = .45f * p))
-                        }.testTag("composer-panel-dismiss").clickable(
+                        }.testTag("composer-panel-dismiss")
+                            .pushToolsOnContact(toolsPage.takeIf { toolsActive && !workspaceActive }) { chatPicker.composerBounds }
+                        Spacer(backdrop.clickable(
                             interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = label
                         ) {
                             when {

@@ -625,7 +625,8 @@ internal fun HubComposer(
                 chatPicker.composerBounds = IntRect(it.positionInWindow().round(), it.size)
             },
             environment = { dock, editor ->
-                WorkspaceDock(vm, workspacePanel, environmentName, dock, stripInput, shape, editor)
+                WorkspaceDock(vm, workspacePanel, environmentName, dock, stripInput, shape,
+                    if (panelContent != null) panelClock else null, sideInset - expandedSide, editor)
             },
             darkChat = darkChat,
             shape = shape,

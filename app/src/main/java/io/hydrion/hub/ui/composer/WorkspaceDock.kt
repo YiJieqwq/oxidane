@@ -29,6 +29,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -47,6 +48,15 @@ import kotlin.math.roundToInt
 internal val EnvironmentStripHeight = 36.dp
 private val StripOverlap = 10.dp
 private val StripInset = 10.dp
+
+private val LocalGripScale = staticCompositionLocalOf<State<Float>?> { null }
+
+/** Scale just the ink. A narrow editor keeps the same tap and drag targets. */
+@Composable
+internal fun Modifier.composerGrip(width: Dp, height: Dp): Modifier {
+    val scale = LocalGripScale.current
+    return size(width, height).graphicsLayer { scaleX = scale?.value ?: 1f }
+}
 
 /** The strip can be pulled from either end of the existing panel animation.
  * Keep the finger's travel in pixels until the lazily opened settings have a measured height. */
@@ -123,26 +133,40 @@ internal fun rememberWorkspacePanel(conversationId: String): WorkspacePanelState
  * A short window can move it down behind the keyboard instead of crushing the settings list. */
 @Composable
 internal fun WorkspaceDock(vm: HubViewModel, panel: WorkspacePanelState, name: String?,
-    modifier: Modifier, stripInput: Modifier, editorShape: Shape, editor: @Composable () -> Unit) {
+    modifier: Modifier, stripInput: Modifier, editorShape: Shape, coveringPanel: PanelTravelClock?,
+    extraInset: Dp, editor: @Composable () -> Unit) {
     val active = panel.active
+    val gripScale = remember { mutableFloatStateOf(1f) }
     val top = WindowInsets.statusBars
     val window = LocalWindowInfo.current
     val colors = MaterialTheme.colorScheme
     val fill = if (colors.darkChatPanel) HubStyle.DarkChatInset else colors.surfaceContainerHighest
     if (active) ChatModelPickerBack(panel::close)
     Layout(modifier = modifier.fillMaxWidth(), content = {
-        EnvironmentStrip(vm, name, panel, fill, stripInput)
-        Box(Modifier.behindToolsPage(active)) {
-            editor()
-            if (active) Spacer(Modifier.matchParentSize().graphicsLayer { alpha = .45f * panel.progress }
-                .background(Color.Black, editorShape).clickable(remember { MutableInteractionSource() }, null) { panel.close() })
+        CompositionLocalProvider(LocalGripScale provides gripScale) {
+            Box(Modifier.behindToolsPage(coveringPanel != null)) {
+                EnvironmentStrip(vm, name, panel, fill, stripInput)
+                if (coveringPanel != null) BlockPanelTouches(Modifier.matchParentSize())
+            }
+            Box(Modifier.behindToolsPage(active)) {
+                editor()
+                if (active) Spacer(Modifier.matchParentSize().graphicsLayer { alpha = .45f * panel.progress }
+                    .background(Color.Black, editorShape).clickable(remember { MutableInteractionSource() }, null) { panel.close() })
+            }
         }
         if (active) WorkspaceSettings(panel, fill)
     }) { children, limits ->
+        val expandedWidth = limits.maxWidth + 2 * extraInset.roundToPx().coerceAtLeast(0)
+        gripScale.floatValue = limits.maxWidth.toFloat() / expandedWidth.coerceAtLeast(1)
         val overlap = StripOverlap.roundToPx()
         val handle = children[0].measure(limits)
-        val strip = (handle.height - overlap).coerceAtLeast(0)
-        val capsule = children[1].measure(limits.copy(maxHeight = (limits.maxHeight - strip).coerceAtLeast(0)))
+        val fullStrip = (handle.height - overlap).coerceAtLeast(0)
+        // Tools and models cover the strip as the shell grows. Measure their final
+        // height without a reservation, so the travel stays constant during a drag.
+        val reserved = if (coveringPanel == null) fullStrip else 0
+        val capsule = children[1].measure(limits.copy(maxHeight = (limits.maxHeight - reserved).coerceAtLeast(0)))
+        val covered = coveringPanel?.let { (maxOf(fullStrip.toFloat(), it.dragTravel) * it.progress).roundToInt() } ?: 0
+        val strip = (fullStrip - covered).coerceIn(0, (limits.maxHeight - capsule.height).coerceAtLeast(0))
         val base = strip + capsule.height
         val topInset = maxOf(top.getTop(this) + 8.dp.roundToPx(), window.containerSize.height / 8)
         val available = (limits.maxHeight - topInset).coerceAtLeast(base)
@@ -154,7 +178,7 @@ internal fun WorkspaceDock(vm: HubViewModel, panel: WorkspacePanelState, name: S
         val slide = ((settings?.height ?: 0) - overlap).coerceAtLeast(0)
         val height = (base + slide).coerceAtMost(available)
         layout(limits.maxWidth, height) {
-            handle.place(0, 0)
+            if (strip > 0) handle.placeWithLayer(0, 0) { alpha = strip.toFloat() / fullStrip }
             settings?.place(0, strip)
             capsule.place(0, strip + slide)
         }
@@ -244,7 +268,7 @@ private fun EnvironmentStrip(vm: HubViewModel, name: String?, panel: WorkspacePa
                 .clearAndSetSemantics { }
                 .clickable(remember { MutableInteractionSource() }, null) { panel.toggle() },
                 contentAlignment = Alignment.Center) {
-                Spacer(Modifier.size(30.dp, 3.dp).testTag("workspace-grip")
+                Spacer(Modifier.composerGrip(30.dp, 3.dp).testTag("workspace-grip")
                     .background(LocalContentColor.current.copy(alpha = .5f), RoundedCornerShape(2.dp)))
             }
         }

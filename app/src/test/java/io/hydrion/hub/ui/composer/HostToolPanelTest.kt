@@ -127,6 +127,13 @@ class HostToolPanelTest {
         awaitUi { page.isDisplayed() }
         page.assertIsDisplayed()
         screen.onNodeWithTag("chat-tools-section:workspace", true).assertDoesNotExist()
+        screen.onNodeWithTag("composer-environment").assertDoesNotExist()
+    }
+
+    private fun closeTools() {
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        screen.onNodeWithTag("chat-tools-page").assertDoesNotExist()
+        screen.onNodeWithTag("composer-environment").assertIsDisplayed()
     }
 
     private fun workspace() {
@@ -275,6 +282,7 @@ class HostToolPanelTest {
             hasAnyAncestor(isDialog())).performClick()
         val noClick = !hasClickAction()
         val noSwitch = SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState)
+        closeTools()
         workspace()
         screen.onNodeWithTag("chat-tools-group:workspace").assertDoesNotExist()
         screen.onNodeWithTag("chat-tools-group:shell").assertDoesNotExist()
@@ -285,6 +293,7 @@ class HostToolPanelTest {
         for (id in listOf("Environment", "Settings", "Files", "Terminal")) act(id).assertIsDisplayed()
         for (id in listOf("Path", "Info", "Permissions")) act(id).assertDoesNotExist()
         closeWorkspace()
+        open()
         screen.onNodeWithTag("chat-tools-group:shell").performScrollTo().assertTextEquals("Oxidane Shell")
         val sections = listOf("shell", "agent-tools", "web", "image")
         for (id in sections) {
@@ -672,6 +681,7 @@ class HostToolPanelTest {
         assertEquals("Tools panel backing", 0xFF353535.toInt(), darkFill)
         screen.onNodeWithTag("chat-tools-card:environment", true).assertDoesNotExist()
         fun workspaceInk(expectedFill: Int): Int {
+            closeTools()
             workspace()
             val header = screen.onNodeWithTag("chat-tools-section:workspace", true)
             header.assert(hasAnyAncestor(hasTestTag("workspace-page")))
@@ -682,6 +692,7 @@ class HostToolPanelTest {
             assertEquals(expectedFill, actualFill)
             val ink = textInk(R.string.panel_network_access)
             closeWorkspace()
+            open()
             return ink
         }
         fun sectionFill(id: String): Int {

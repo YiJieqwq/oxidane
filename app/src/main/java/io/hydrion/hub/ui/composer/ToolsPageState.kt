@@ -33,6 +33,8 @@ internal class PanelTravelClock {
     val held get() = heldProgress != null
     val atStart by derivedStateOf { timeline == 0f }
     val atEnd by derivedStateOf { !held && timeline == 1f }
+    // Measured shell travel, shared by the grip, the backdrop and the workspace strip.
+    var dragTravel = 1f
 
     // Only the first few percent of shell height overlap the final IME travel.
     // Insets are sampled from the originating editor. The model search has its own IME.
