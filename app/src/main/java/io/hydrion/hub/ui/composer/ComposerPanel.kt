@@ -59,6 +59,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -320,6 +321,10 @@ internal fun PanelStep(modifier: Modifier = Modifier, inheritGroupPull: Boolean 
     }
 }
 
+/** Mirror the panel handle's release rule for a chat stroke that has reached the editor. */
+internal fun Density.shouldDismissPanel(distance: Float, expanded: Float, velocityY: Float): Boolean =
+    distance > expanded * .5f || velocityY > 700.dp.toPx()
+
 /** Observe the original handle rectangle before its children. A tap in the shared
  * strip reaches the search field; only an actual handle drag consumes motion. */
 @Composable
@@ -356,7 +361,7 @@ private fun Modifier.panelHandleDrag(id: String, pull: PanelPull, onDismiss: () 
                     motion.seek(1f - distance / travel)
                     point.consume()
                     if (!point.pressed) {
-                        if (distance > expanded * .5f || velocity.calculateVelocity().y > 700.dp.toPx()) close()
+                        if (shouldDismissPanel(distance, expanded, velocity.calculateVelocity().y)) close()
                         break
                     }
                 }

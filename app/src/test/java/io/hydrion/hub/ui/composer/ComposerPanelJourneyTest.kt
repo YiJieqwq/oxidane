@@ -1987,6 +1987,32 @@ class ComposerPanelJourneyTest {
     }
 
     @Test @Config(shadows = [InteractiveKeyboard::class])
+    fun chatPushReturnsAtHalfAndHidesOnePixelBeyondIt() {
+        val system = interactiveKeyboard()
+        val strip = checkEnvironmentDock()
+        val dp = ui.density.density
+        val half = (system.height - 24 * dp) / 2f
+        val edge = Offset(strip.center.x, strip.top)
+        val root = chatRoot
+        for (extra in -1..1) {
+            root.performTouchInput {
+                down(edge - Offset(0f, 60 * dp))
+                moveTo(edge + Offset(0f, half + extra), 240)
+            }
+            assertEquals(strip.top + half + extra, checkEnvironmentDock().top, .01f)
+            root.performTouchInput { advanceEventTime(200); up() }
+            ui.waitForIdle()
+            assertEquals("Released at half plus $extra px", extra <= 0, system.finishes.last())
+            if (extra <= 0) {
+                editor.assertIsFocused()
+                assertEquals(strip, checkEnvironmentDock())
+            }
+        }
+        assertEquals(listOf(true, true, false), system.finishes)
+        editor.assertIsNotFocused().assertTextEquals(draft)
+    }
+
+    @Test @Config(shadows = [InteractiveKeyboard::class])
     fun chatPushWithoutControlHidesOnlyOnCommittedRelease() {
         val system = interactiveKeyboard()
         system.deferControl = true
@@ -2014,7 +2040,7 @@ class ComposerPanelJourneyTest {
     }
 
     @Test @Config(shadows = [InteractiveKeyboard::class], qualifiers = "zh-rCN-w320dp-h760dp-night-xxhdpi")
-    fun chatPushFlickFollowsTheReleaseDirectionAndKeepsMultilineText() {
+    fun chatPushFastDownwardFlickClosesEarlyAndKeepsMultilineText() {
         val text = "一段没有发出去的草稿\n草稿的第二行"
         ui.runOnIdle { vm.setDraft(text) }
         val system = interactiveKeyboard()
@@ -2028,7 +2054,7 @@ class ComposerPanelJourneyTest {
             advanceEventTime(160)
             moveTo(at(224), 16)
             moveTo(at(200), 16)
-            moveTo(at(170), 16)
+            moveTo(at(110), 16)
             up()
         }
         assertEquals(strip, checkEnvironmentDock())

@@ -28,7 +28,6 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsAnimationControlListenerCompat
@@ -86,10 +85,7 @@ internal fun Modifier.pushComposerOnContact(
                         val distance = (position.y - top).coerceIn(0f, travel.toFloat())
                         if (!change.pressed) {
                             val active = press ?: break
-                            val speed = tracker.calculateVelocity().y
-                            val fling = 700.dp.toPx()
-                            val hide = if (abs(speed) >= fling) speed > 0 && distance >= viewConfiguration.touchSlop
-                                else distance >= travel / 2f
+                            val hide = shouldDismissPanel(distance, travel.toFloat(), tracker.calculateVelocity().y)
                             settling = motion.launch(start = CoroutineStart.UNDISPATCHED) {
                                 active.settle(hide) { keyboard?.hide() }
                             }

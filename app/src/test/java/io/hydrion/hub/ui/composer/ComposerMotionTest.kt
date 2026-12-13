@@ -1,9 +1,22 @@
 package io.hydrion.hub.ui.composer
 
+import androidx.compose.ui.unit.Density
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ComposerMotionTest {
+    @Test fun panelAndKeyboardUseStrictDistanceAndDownwardSpeedThresholds() {
+        for (scale in listOf(1f, 2.75f, 3f)) with(Density(scale)) {
+            val fling = 700f * scale
+            assertFalse(shouldDismissPanel(150f, 300f, fling))
+            assertTrue(shouldDismissPanel(150f, 300f, fling + 1f))
+            assertFalse(shouldDismissPanel(149f, 300f, -fling - 1f))
+            assertTrue(shouldDismissPanel(151f, 300f, -fling - 1f))
+        }
+    }
+
     private val motion = ComposerMotion()
     private val open = ComposerMorph.Tween.Open
     private val zero = ComposerMorph.At(0f)
