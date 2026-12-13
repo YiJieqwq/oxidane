@@ -76,12 +76,25 @@ internal class WorkspacePanelState {
         return (px * progress).roundToInt()
     }
 
+    private fun hold() {
+        origin = progress
+        distance = 0f
+        clock.hold()
+    }
+
+    // Only interrupt an existing close. A settled strip keeps its normal click/drag arbitration.
+    fun catchClose(): Boolean {
+        if (expanded || clock.held || clock.atStart) return false
+        hold()
+        return true
+    }
+
+    val catchingClose get() = clock.held && !expanded && !clock.atStart
+
     fun pull(delta: Float) {
         if (!clock.held) {
             if (progress == 0f && delta <= 0f || progress == 1f && delta >= 0f) return
-            origin = progress
-            distance = 0f
-            clock.hold()
+            hold()
         }
         distance += delta
         if (height > 0f) {
@@ -94,6 +107,9 @@ internal class WorkspacePanelState {
         val travel = if (height > 0f) minOf(threshold, height / 2) else threshold
         val open = when {
             abs(speed) >= fling -> speed > 0f
+            // A short remaining path can clamp distance below the normal threshold.
+            // Test the displayed endpoint, so reversing away from it still counts.
+            catchingClose && height > 0f && (height * progress).roundToInt() == height.toInt() -> true
             abs(distance) >= travel -> distance > 0f
             else -> expanded
         }
@@ -117,8 +133,9 @@ internal class WorkspacePanelState {
     @Composable
     fun Animate() {
         val target = expanded
-        LaunchedEffect(this, revision, clock.held) {
-            if (!clock.held) clock.animateTo(target) { expanded == target }
+        val request = revision
+        LaunchedEffect(this, request, clock.held) {
+            if (!clock.held) clock.animateTo(target) { expanded == target && revision == request }
         }
     }
 }
@@ -168,7 +185,7 @@ internal fun WorkspaceDock(vm: HubViewModel, panel: WorkspacePanelState, name: S
     Layout(modifier = modifier.fillMaxWidth(), content = {
         CompositionLocalProvider(LocalGripScale provides gripScale) {
             Box(Modifier.behindToolsPage(stripCovered)) {
-                StatusStrip(name, ready, connection, panel, pager, fill, if (active) panel.touches.card(stripInput) else stripInput)
+                StatusStrip(name, ready, connection, panel, pager, fill, if (active) panel.statusSurface(stripInput) else stripInput)
                 if (stripCovered) BlockPanelTouches(Modifier.matchParentSize())
             }
             Box { editor() }
@@ -225,7 +242,7 @@ private fun WorkspaceSettings(panel: WorkspacePanelState, pager: PagerState, con
     val title = stringResource(if (pager.currentPage == 0) R.string.panel_workspace else R.string.status_connection)
     val interactive = panel.interactive
     MaterialTheme(colorScheme = toolPanelScheme()) {
-        Box(panel.touches.card(Modifier.fillMaxWidth().padding(horizontal = StripInset)).clipToBounds().background(fill)
+        Box(panel.statusSurface(Modifier.fillMaxWidth().padding(horizontal = StripInset)).clipToBounds().background(fill)
             .layout { child, limits ->
                 val overlap = StripOverlap.roundToPx()
                 val content = child.measure(limits.copy(maxHeight = (limits.maxHeight - overlap).coerceAtLeast(0)))

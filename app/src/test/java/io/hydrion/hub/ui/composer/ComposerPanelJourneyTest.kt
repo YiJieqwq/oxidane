@@ -3004,6 +3004,167 @@ class ComposerPanelJourneyTest {
         assertEquals(40f * dp, drawn("chat-attachments-grip").width, 1f)
     }
 
+    // Exercise real root touches during a running close. The 120 dp page moves 360 px
+    // on this fixture, leaving about 17 dp after four animation ticks and 60 dp at half.
+    private inner class StatusRegrab(private val page: String) {
+        private val root = chatRoot
+        private val clock = ui.mainClock
+        private val dp = ui.density.density
+        private val editorBefore = shell
+        private val closed = bounds("composer-environment").top
+        val top get() = bounds("composer-environment").top
+        val open: Float
+
+        init {
+            tag("status-$page").performTouchInput { click() }
+            open = checkEnvironmentDock().top
+            assertEquals(120f * dp, closed - open, 1f)
+        }
+
+        fun frame(count: Int = 1) = repeat(count) { clock.advanceTimeByFrame(); ui.waitForIdle() }
+
+        fun move(upDp: Float) {
+            touch { moveBy(Offset(0f, -upDp * dp), 16) }
+        }
+
+        fun touch(action: TouchInjectionScope.() -> Unit) { root.performTouchInput(action); frame() }
+
+        private fun shot(name: String) = capture("regrab-$name", directory = "REGRAB_PREVIEW_DIR")
+
+        fun interrupt(early: Boolean = true, keepOpen: Boolean = true, cancel: Boolean = false,
+            body: Boolean = false, trace: Boolean = false, pause: Long = 240, drag: StatusRegrab.(Float) -> Unit) {
+            clock.autoAdvance = false
+            try {
+                if (trace) shot("01-open")
+                tag("status-back").performTouchInput { click() }
+                val target = open + if (early) 51f else 180f
+                var count = 0
+                while (top < target - 1f && count++ < 20) frame()
+                val at = top
+                assertEquals("Take over a closing panel", target, at, 1f)
+                val strip = bounds("composer-environment")
+                val point = if (body) Offset(strip.center.x, strip.bottom + 18 * dp) else strip.center
+                root.performTouchInput { down(point) }
+                if (trace) shot("02-contact")
+                drag(at)
+                val held = top
+                if (trace) shot("03-held")
+                root.performTouchInput {
+                    if (pause > 0) advanceEventTime(pause)
+                    if (cancel) cancel(0) else up()
+                }
+                frame(24)
+                if (trace) shot("04-released")
+                println("regrab $page open=$open down=$at held=$held cancel=$cancel final=$top")
+                assertEquals("Settle after re-grab at $at, held at $held", if (keepOpen) open else closed, top, 1f)
+            } finally { clock.autoAdvance = true }
+            if (keepOpen) {
+                tag(if (page == "network") "connection-page" else "panel-action:Environment").assertIsDisplayed()
+                tag("status-back").assertIsEnabled()
+            } else tag("workspace-page").assertDoesNotExist()
+            assertEquals(editorBefore, shell)
+            editor.assertTextEquals(draft)
+        }
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabEarlyCloseReachingTheTopStaysOpenTwice() {
+        val panel = StatusRegrab("network")
+        repeat(2) {
+            panel.interrupt(trace = it == 0) {
+                move(100f)
+                assertEquals(open, top, 1f)
+            }
+        }
+        tag("status-back").performTouchInput { click() }
+        tag("workspace-page").assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabMidCloseStillOpens() = StatusRegrab("network").interrupt(early = false) {
+        move(100f)
+        assertEquals(open, top, 1f)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabHoldsBeforeSlopThenFollowsBothDirections() = StatusRegrab("network").interrupt { at ->
+        frame(3)
+        move(2f)
+        assertEquals("Down pins the visible edge before slop", at, top, 1f)
+        move(100f)
+        assertEquals(open, top, 1f)
+        move(-12f)
+        assertEquals("Reversing from the clamped edge is immediate", open + 36f, top, 1f)
+        move(14f)
+        assertEquals(open, top, 1f)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabShortPullNotAtTheTopContinuesClosing() =
+        StatusRegrab("network").interrupt(early = false, keepOpen = false) { at ->
+            frame()
+            move(24f)
+            assertEquals("An upward pull cannot lose ground to the close", at - 72f, top, 1f)
+        }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabShortPullDoesNotMoveTheWrongWay() = StatusRegrab("network").interrupt(keepOpen = false) { at ->
+        frame()
+        move(12f)
+        assertEquals("Below touch slop the panel must stay pinned", at, top, 1f)
+        move(14f / 3f)
+        assertEquals("One pixel short of full travel", open + 1f, top, 0f)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabReversingAwayFromTheTopDoesNotLatchIt() =
+        StatusRegrab("network").interrupt(keepOpen = false) {
+            move(100f)
+            assertEquals(open, top, 1f)
+            move(-12f)
+            assertEquals(open + 36f, top, 1f)
+        }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabPartialTravelStillAcceptsAShortFling() {
+        val panel = StatusRegrab("network")
+        panel.interrupt(early = false, pause = 0) { at ->
+            touch { repeat(3) { moveBy(Offset(0f, -24f), 8) } }
+            assertTrue(top in (open + 1f)..(at - 1f))
+        }
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabPartialTravelStillRequiresTheNormalThreshold() {
+        val panel = StatusRegrab("network")
+        panel.interrupt(early = false) { move(42f) }
+        panel.interrupt(early = false, keepOpen = false) { move(41f) }
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabTapAloneResumesTheOriginalClose() = StatusRegrab("network").interrupt(keepOpen = false) { frame() }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabCancelEvenAtTheTopResumesTheOriginalClose() =
+        StatusRegrab("network").interrupt(keepOpen = false, cancel = true) {
+            move(100f)
+            assertEquals(open, top, 1f)
+        }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabSecondPointerInterruptsThePull() = StatusRegrab("network").interrupt(keepOpen = false) {
+        move(100f)
+        val second = bounds("composer-environment").center
+        touch { down(1, second); up(1) }
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabEnvironmentFromItsBodyAlsoKeepsTheEndpoint() =
+        StatusRegrab("environment").interrupt(body = true) {
+            move(100f)
+            assertEquals(open, top, 1f)
+        }
+
     @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
     fun statusPanelOpensEitherHalfAndPagesIndependentlyOfTheThread() {
         fun preview(name: String) = capture(name, directory = "OXIDANE_STATUS_PREVIEW_DIR")

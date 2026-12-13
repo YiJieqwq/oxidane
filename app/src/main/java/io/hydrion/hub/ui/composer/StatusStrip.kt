@@ -2,6 +2,8 @@ package io.hydrion.hub.ui.composer
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
@@ -16,8 +18,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -25,6 +34,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
@@ -38,13 +48,56 @@ import kotlin.math.roundToInt
 
 private const val EnvironmentShare = .55f
 
+private fun Density.releasePanel(panel: WorkspacePanelState, velocityY: Float) {
+    panel.settle(-velocityY, 700.dp.toPx(), 42.dp.toPx())
+}
+
+// During close the controls are inert. Pin the surface on down, before touch slop,
+// and let a tap, cancellation or a second finger resume the interrupted close.
+internal fun WorkspacePanelState.statusSurface(modifier: Modifier): Modifier = touches.card(modifier).pointerInput(this) {
+    awaitEachGesture {
+        val down = awaitFirstDown(pass = PointerEventPass.Initial)
+        if (!catchClose()) return@awaitEachGesture
+        down.consume()
+        var motion = Offset.Zero
+        val velocity = VelocityTracker()
+        velocity.addPointerInputChange(down)
+        var dragging = false
+        try {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val point = event.changes.singleOrNull() ?: break
+                if (!catchingClose || point.id != down.id || point.isConsumed) break
+                // Both points use this frame's local coordinates, even as the strip moves.
+                val delta = point.positionChange()
+                motion += delta
+                velocity.addPointerInputChange(point)
+                point.consume()
+                if (!point.pressed) {
+                    if (dragging && event.type == PointerEventType.Release)
+                        releasePanel(this@statusSurface, velocity.calculateVelocity().y)
+                    break
+                }
+                if (!dragging) {
+                    if (motion.getDistance() <= viewConfiguration.touchSlop) continue
+                    if (abs(motion.x) >= abs(motion.y)) break
+                    dragging = true
+                    pull(-motion.y)
+                } else pull(-delta.y)
+            }
+        } finally {
+            if (catchingClose) close()
+        }
+    }
+}
+
 @Composable
 internal fun Modifier.pullStatusPanel(panel: WorkspacePanelState, enabled: Boolean = true,
     onStart: (Float) -> Unit = {}): Modifier {
     val density = LocalDensity.current
     return draggable(rememberDraggableState { panel.pull(-it) }, Orientation.Vertical, enabled = enabled,
         onDragStarted = { onStart(it.x) },
-        onDragStopped = { velocity -> with(density) { panel.settle(-velocity, 700.dp.toPx(), 42.dp.toPx()) } })
+        onDragStopped = { velocity -> density.releasePanel(panel, velocity) })
 }
 
 @Composable
