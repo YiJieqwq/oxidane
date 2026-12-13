@@ -57,7 +57,13 @@ private fun Density.releasePanel(panel: WorkspacePanelState, velocityY: Float) {
 internal fun WorkspacePanelState.statusSurface(modifier: Modifier): Modifier = touches.card(modifier).pointerInput(this) {
     awaitEachGesture {
         val down = awaitFirstDown(pass = PointerEventPass.Initial)
-        if (!catchClose()) return@awaitEachGesture
+        // Compose routes a second finger on the other surface as a separate first down.
+        if (closingPointer != null) {
+            down.consume()
+            close()
+            return@awaitEachGesture
+        }
+        if (!catchClose(down.id)) return@awaitEachGesture
         down.consume()
         var motion = Offset.Zero
         val velocity = VelocityTracker()
@@ -67,7 +73,7 @@ internal fun WorkspacePanelState.statusSurface(modifier: Modifier): Modifier = t
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val point = event.changes.singleOrNull() ?: break
-                if (!catchingClose || point.id != down.id || point.isConsumed) break
+                if (closingPointer != down.id || point.id != down.id || point.isConsumed) break
                 // Both points use this frame's local coordinates, even as the strip moves.
                 val delta = point.positionChange()
                 motion += delta
@@ -86,7 +92,7 @@ internal fun WorkspacePanelState.statusSurface(modifier: Modifier): Modifier = t
                 } else pull(-delta.y)
             }
         } finally {
-            if (catchingClose) close()
+            if (closingPointer == down.id) close()
         }
     }
 }

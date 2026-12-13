@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -82,14 +83,17 @@ internal class WorkspacePanelState {
         clock.hold()
     }
 
+    // Both hit paths share the same drag owner. A cancelled pointer can outlive the close.
+    var closingPointer: PointerId? = null
+        private set
+
     // Only interrupt an existing close. A settled strip keeps its normal click/drag arbitration.
-    fun catchClose(): Boolean {
+    fun catchClose(pointer: PointerId): Boolean {
         if (expanded || clock.held || clock.atStart) return false
+        closingPointer = pointer
         hold()
         return true
     }
-
-    val catchingClose get() = clock.held && !expanded && !clock.atStart
 
     fun pull(delta: Float) {
         if (!clock.held) {
@@ -109,7 +113,7 @@ internal class WorkspacePanelState {
             abs(speed) >= fling -> speed > 0f
             // A short remaining path can clamp distance below the normal threshold.
             // Test the displayed endpoint, so reversing away from it still counts.
-            catchingClose && height > 0f && (height * progress).roundToInt() == height.toInt() -> true
+            closingPointer != null && height > 0f && (height * progress).roundToInt() == height.toInt() -> true
             abs(distance) >= travel -> distance > 0f
             else -> expanded
         }
@@ -117,6 +121,7 @@ internal class WorkspacePanelState {
     }
 
     private fun request(open: Boolean) {
+        closingPointer = null
         if (clock.held) clock.seek(progress)
         clock.release()
         expanded = open

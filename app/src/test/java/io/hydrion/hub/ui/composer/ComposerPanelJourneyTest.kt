@@ -3031,6 +3031,32 @@ class ComposerPanelJourneyTest {
 
         private fun shot(name: String) = capture("regrab-$name", directory = "REGRAB_PREVIEW_DIR")
 
+        private fun contact(body: Boolean, second: Boolean = false): Offset {
+            val strip = bounds("composer-environment")
+            val content = bounds("workspace-page")
+            val point = Offset(strip.center.x + if (second) 24 * dp else 0f,
+                if (body) strip.bottom + 18 * dp else strip.center.y)
+            assertEquals("Strip hit at $point", !body, strip.contains(point))
+            assertEquals("Content hit at $point", body, content.contains(point))
+            return point
+        }
+
+        fun secondFinger(upDp: Float, fromBody: Boolean, toBody: Boolean, beforeUp: StatusRegrab.() -> Unit = {}) {
+            interrupt(body = fromBody, keepOpen = false) {
+                move(upDp)
+                assertEquals(open, top, 1f)
+                val second = contact(toBody, second = true)
+                // Release the new finger before the original one. No intermediate frame is required.
+                touch { down(1, second); advanceEventTime(32); up(1) }
+                beforeUp()
+            }
+            // A cancelled gesture must leave both the next tap and a normal close usable.
+            tag("status-$page").performTouchInput { click() }
+            assertEquals(open, top, 1f)
+            tag("status-back").performTouchInput { click() }
+            tag("workspace-page").assertDoesNotExist()
+        }
+
         fun interrupt(early: Boolean = true, keepOpen: Boolean = true, cancel: Boolean = false,
             body: Boolean = false, trace: Boolean = false, pause: Long = 240, drag: StatusRegrab.(Float) -> Unit) {
             clock.autoAdvance = false
@@ -3042,8 +3068,7 @@ class ComposerPanelJourneyTest {
                 while (top < target - 1f && count++ < 20) frame()
                 val at = top
                 assertEquals("Take over a closing panel", target, at, 1f)
-                val strip = bounds("composer-environment")
-                val point = if (body) Offset(strip.center.x, strip.bottom + 18 * dp) else strip.center
+                val point = contact(body)
                 root.performTouchInput { down(point) }
                 if (trace) shot("02-contact")
                 drag(at)
@@ -3156,6 +3181,108 @@ class ComposerPanelJourneyTest {
         move(100f)
         val second = bounds("composer-environment").center
         touch { down(1, second); up(1) }
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabPairNetworkStripToStrip18() =
+        StatusRegrab("network").secondFinger(18f, fromBody = false, toBody = false)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabPairNetworkStripToStrip70() =
+        StatusRegrab("network").secondFinger(70f, fromBody = false, toBody = false)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabPairNetworkStripToBody18() =
+        StatusRegrab("network").secondFinger(18f, fromBody = false, toBody = true)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabPairNetworkStripToBody70() =
+        StatusRegrab("network").secondFinger(70f, fromBody = false, toBody = true)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabPairNetworkBodyToStrip18() =
+        StatusRegrab("network").secondFinger(18f, fromBody = true, toBody = false)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabPairNetworkBodyToStrip70() =
+        StatusRegrab("network").secondFinger(70f, fromBody = true, toBody = false)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabPairNetworkBodyToBody18() =
+        StatusRegrab("network").secondFinger(18f, fromBody = true, toBody = true)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabPairNetworkBodyToBody70() =
+        StatusRegrab("network").secondFinger(70f, fromBody = true, toBody = true)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabPairEnvironmentStripToStrip18() =
+        StatusRegrab("environment").secondFinger(18f, fromBody = false, toBody = false)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabPairEnvironmentStripToStrip70() =
+        StatusRegrab("environment").secondFinger(70f, fromBody = false, toBody = false)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabPairEnvironmentStripToBody18() =
+        StatusRegrab("environment").secondFinger(18f, fromBody = false, toBody = true)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabPairEnvironmentStripToBody70() =
+        StatusRegrab("environment").secondFinger(70f, fromBody = false, toBody = true)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabPairEnvironmentBodyToStrip18() =
+        StatusRegrab("environment").secondFinger(18f, fromBody = true, toBody = false)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabPairEnvironmentBodyToStrip70() =
+        StatusRegrab("environment").secondFinger(70f, fromBody = true, toBody = false)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabPairEnvironmentBodyToBody18() =
+        StatusRegrab("environment").secondFinger(18f, fromBody = true, toBody = true)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabPairEnvironmentBodyToBody70() =
+        StatusRegrab("environment").secondFinger(70f, fromBody = true, toBody = true)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun regrabPairLatePrimaryMotionKeepsTheEditorAndOutsideClick() {
+        editor.performClick().performTextInputSelection(selection)
+        keyboard(260)
+        val closed = checkEnvironmentDock()
+        StatusRegrab("network").secondFinger(18f, fromBody = true, toBody = false) {
+            frame(24)
+            assertEquals("Cancellation settles without waiting for the first up", closed.top, top, 1f)
+            move(70f)
+            assertEquals("The original finger no longer owns the panel", closed.top, top, 1f)
+        }
+        editor.assertIsFocused().assertTextEquals(draft)
+        assertEquals(selection, editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        tag("status-network").performTouchInput { click() }
+        tag("chat-model-trigger").performTouchInput { click() }
+        tag("connection-page").assertDoesNotExist()
+        tag("chat-model-card").assertIsDisplayed()
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h560dp-night-xxhdpi")
+    fun statusContentScrollAndPagingStayIndependentInAShortWindow() {
+        editor.performClick().performTextInputSelection(selection)
+        keyboard(285)
+        tag("status-environment").performTouchInput { click() }
+        val rows = tag("chat-tools-section:workspace")
+        val range = rows.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue(ui.runOnIdle { range.maxValue() } > 0f)
+        val strip = bounds("composer-environment")
+        rows.performTouchInput { swipeUp() }
+        assertTrue(ui.runOnIdle { range.value() } > 0f)
+        assertEquals(strip, bounds("composer-environment"))
+        tag("workspace-page").performTouchInput { swipeLeft() }
+        tag("connection-page").assertIsDisplayed()
+        tag("status-back").performTouchInput { click() }
+        editor.assertIsFocused().assertTextEquals(draft)
+        assertEquals(selection, editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
     }
 
     @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
