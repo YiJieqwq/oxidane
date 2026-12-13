@@ -1823,6 +1823,140 @@ class ComposerPanelJourneyTest {
         }
     }
 
+    private enum class PushEnd { Release, Cancel, SecondPointer, LostControl, Fling }
+    private enum class ShownLayout { Immediate, Delayed, Missing, AfterBack }
+
+    @Test @Config(shadows = [InteractiveKeyboard::class], qualifiers = "en-rUS-w407dp-h900dp-night-xxhdpi")
+    fun chatPushLateInsetsAtNineteenPercent() = checkLateInsetsPush(189)
+
+    @Test @Config(shadows = [InteractiveKeyboard::class], qualifiers = "en-rUS-w407dp-h900dp-night-xxhdpi")
+    fun chatPushImmediateInsetsAtNineteenPercent() = checkLateInsetsPush(189, layout = ShownLayout.Immediate)
+
+    @Test @Config(shadows = [InteractiveKeyboard::class], qualifiers = "en-rUS-w407dp-h900dp-night-xxhdpi")
+    fun chatPushLateInsetsJustBeforeHalf() = checkLateInsetsPush(497)
+
+    @Test @Config(shadows = [InteractiveKeyboard::class], qualifiers = "en-rUS-w407dp-h900dp-night-xxhdpi")
+    fun chatPushLateInsetsAtExactHalf() = checkLateInsetsPush(498, travel = 996)
+
+    @Test @Config(shadows = [InteractiveKeyboard::class], qualifiers = "en-rUS-w407dp-h900dp-night-xxhdpi")
+    fun chatPushLateInsetsJustOverHalf() = checkLateInsetsPush(498, hide = true)
+
+    @Test @Config(shadows = [InteractiveKeyboard::class], qualifiers = "en-rUS-w407dp-h900dp-night-xxhdpi")
+    fun chatPushLateInsetsOnCancel() = checkLateInsetsPush(600, PushEnd.Cancel)
+
+    @Test @Config(shadows = [InteractiveKeyboard::class], qualifiers = "en-rUS-w407dp-h900dp-night-xxhdpi")
+    fun chatPushLateInsetsOnSecondPointer() = checkLateInsetsPush(600, PushEnd.SecondPointer)
+
+    @Test @Config(shadows = [InteractiveKeyboard::class], qualifiers = "en-rUS-w407dp-h900dp-night-xxhdpi")
+    fun chatPushLateInsetsOnLostControl() = checkLateInsetsPush(600, PushEnd.LostControl)
+
+    @Test @Config(shadows = [InteractiveKeyboard::class], qualifiers = "en-rUS-w407dp-h900dp-night-xxhdpi")
+    fun chatPushLateInsetsOnShortFling() = checkLateInsetsPush(60, PushEnd.Fling, hide = true)
+
+    @Test @Config(shadows = [InteractiveKeyboard::class], qualifiers = "en-rUS-w407dp-h900dp-night-xxhdpi")
+    fun chatPushLateInsetsRespectAnExplicitBack() = checkLateInsetsPush(189, layout = ShownLayout.AfterBack)
+
+    @Test @Config(shadows = [InteractiveKeyboard::class], qualifiers = "en-rUS-w407dp-h900dp-night-xxhdpi")
+    fun chatPushLateInsetsGiveWayWhenTheSystemKeepsTheImeHidden() =
+        checkLateInsetsPush(600, PushEnd.LostControl, layout = ShownLayout.Missing)
+
+    private fun checkLateInsetsPush(
+        depth: Int, end: PushEnd = PushEnd.Release, travel: Int = 995, hide: Boolean = false,
+        layout: ShownLayout = ShownLayout.Delayed,
+    ) {
+        val text = "Synthetic draft\nSecond line"
+        ui.runOnIdle { vm.setDraft(text) }
+        keyboard(0, 24)
+        val closedPageBottom = bounds("conversation-pages").bottom
+        val system = interactiveKeyboard()
+        val dp = ui.density.density
+        ui.runOnIdle {
+            system.height = travel + (24 * dp).roundToInt()
+            system.deferShownInsets = layout != ShownLayout.Immediate
+            ViewCompat.dispatchApplyWindowInsets(host, system.insets(system.height))
+        }
+        editor.performTextInputSelection(selection)
+        val original = vm.state.value.draft
+        val strip = checkEnvironmentDock()
+        val pageBottom = bounds("conversation-pages").bottom
+        val hideCount = hides
+        val showCount = shows
+        val edge = Offset(strip.center.x, strip.top)
+        val root = chatRoot
+        fun at(px: Int) = edge + Offset(0f, px.toFloat())
+        root.performTouchInput {
+            if (end == PushEnd.Fling) {
+                // Keep the UP contiguous with the velocity samples (60 px per 16 ms at 3x).
+                down(at(depth - 6 * 60))
+                for (i in 5 downTo 0) moveTo(at(depth - i * 60), 16)
+                up()
+            } else {
+                down(at(-281))
+                // The device trace for 19% travels 281 px above + 189 px below the edge in 970 ms.
+                for (i in 1..97) moveTo(at(-281 + ((281 + depth) * i / 97f).roundToInt()), 10)
+            }
+        }
+        assertEquals(1, system.requests)
+        if (end != PushEnd.Fling) {
+            assertEquals(strip.top + depth, checkEnvironmentDock().top, 1f)
+            editor.assertIsFocused()
+        }
+        val clock = ui.mainClock
+        clock.autoAdvance = false
+        try {
+            if (end == PushEnd.LostControl) ui.runOnUiThread { requireNotNull(system.interrupt).invoke() }
+            if (end != PushEnd.Fling) root.performTouchInput {
+                when (end) {
+                    PushEnd.Cancel -> cancel()
+                    PushEnd.SecondPointer -> { down(1, edge); up(1); up(0) }
+                    else -> { if (depth != 189) advanceEventTime(200); up() }
+                }
+            }
+            fun frame() { clock.advanceTimeByFrame(); ui.waitForIdle() }
+            for (i in 0..20) {
+                if (system.applyShownInsets != null || system.finishes.isNotEmpty()) break
+                frame()
+            }
+            val expected = if (end == PushEnd.LostControl) emptyList() else listOf(!hide)
+            assertEquals("Native IME finish requests", expected, system.finishes)
+            if (!hide && layout != ShownLayout.Immediate) {
+                val restore = requireNotNull(system.applyShownInsets)
+                repeat(2) {
+                    frame()
+                    editor.assertIsFocused()
+                    assertEquals(selection, editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+                    assertEquals(strip, checkEnvironmentDock())
+                    assertEquals(pageBottom, bounds("conversation-pages").bottom, 1f)
+                }
+                if (layout == ShownLayout.AfterBack) {
+                    back()
+                    repeat(2) { frame() }
+                    editor.assertIsNotFocused()
+                }
+                if (layout == ShownLayout.Missing) {
+                    clock.advanceTimeBy(500)
+                    frame()
+                    assertEquals(closedPageBottom, bounds("conversation-pages").bottom, 1f)
+                } else ui.runOnUiThread(restore)
+            }
+        } finally { clock.autoAdvance = true }
+        ui.waitForIdle()
+        assertEquals(hideCount + (if (layout == ShownLayout.AfterBack) 1 else 0), hides)
+        assertEquals(showCount, shows)
+        editor.assertTextEquals(text)
+        assertEquals(original, vm.state.value.draft)
+        if (hide || layout == ShownLayout.Missing || layout == ShownLayout.AfterBack) {
+            editor.assertIsNotFocused()
+            if (hide) assertNull(system.applyShownInsets)
+        } else {
+            editor.assertIsFocused()
+            assertEquals(strip, checkEnvironmentDock())
+            assertEquals(selection, editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+            keyboard(0, 24)
+            editor.assertIsNotFocused()
+        }
+    }
+
     @Test @Config(shadows = [InteractiveKeyboard::class])
     fun chatPushFollowsOnlyAfterContactAndReversesWithTheDraftAndSelection() {
         fillTimeline()

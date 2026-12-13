@@ -164,7 +164,9 @@ private fun Workspace(vm: HubViewModel) {
     }
     val selection = remember(catalog, current.mode) { catalog.selection(current.mode) }
     val chatPicker = remember(current.id, current.mode) { ChatModelPickerState() }
-    val imePush = remember(chatPicker) { ComposerImePush() }
+    val ime = WindowInsets.ime
+    val imePush = remember(chatPicker, ime) { ComposerImePush(ime) }
+    imePush.ObserveReturn()
     val toolsPage = if (current.mode == Mode.Chat) rememberToolsPageState(current.id) else null
     val toolsActive = toolsPage?.active == true
     val workspacePanel = rememberWorkspacePanel(current.id)
@@ -175,7 +177,6 @@ private fun Workspace(vm: HubViewModel) {
     val page = rememberTransition(editTransition, label = "Model configuration")
     val pageCover = page.animateFloat({ tween(ModelEditorMotionMillis, easing = ChatPickerEasing) },
         label = "Page travel and fade") { if (it) 1f else 0f }
-    val ime = WindowInsets.ime
     val navigation = WindowInsets.navigationBars
     val density = LocalDensity.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -300,7 +301,7 @@ private fun Workspace(vm: HubViewModel) {
             val manageContext = threadAgent?.let { owner -> { configureAgent(owner.id, atLimit = true) } }
             // Legacy IMEs can remove the entire inset between composition and layout.
             // Place the host using the same inset frame that determines the composer shape.
-            val imeInsets = WindowInsets.ime
+            val imeInsets = imePush.layoutInsets
             val hostImeInsets = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
                 WindowInsets(bottom = imeInsets.getBottom(LocalDensity.current)) else imeInsets
             val workspaceInput = if (chatPicker.page == ChatModelPickerState.Page.Controls)
@@ -322,6 +323,7 @@ private fun Workspace(vm: HubViewModel) {
                 val allowSwipe = !contextCovered && !contextWindow.open && !find.open && !modelBrowse.active
                 val changingPage by remember(pager) { derivedStateOf { pager.changingPage } }
                 ChatComposerLayers(
+                    ime = imeInsets,
                     modifier = Modifier.fillMaxSize().then(if (changingPage) Modifier.clearAndSetSemantics { } else Modifier),
                     sharePageIme = current.mode == Mode.Chat,
                     panelEntryImePx = if (covered) panelClock?.entryImeHeight ?: 0 else null, dockKey = chatPicker,

@@ -7,16 +7,20 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -25,8 +29,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntRect
 import androidx.core.graphics.Insets
 import androidx.core.view.WindowCompat
@@ -36,15 +42,56 @@ import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Shared only by the message surface and its own live editor. */
 @Stable
-internal class ComposerImePush {
+internal class ComposerImePush(private val ime: WindowInsets) {
     var editorReady by mutableStateOf(false)
-    var expansion by mutableStateOf<Float?>(null)
+    var dragExpansion by mutableStateOf<Float?>(null)
+    val expansion: Float? get() = if (returning != null && editorReady) 1f else dragExpansion
+
+    private class PendingLayout(val bottom: Int)
+    private var returning by mutableStateOf<PendingLayout?>(null)
+
+    fun keepShown(bottom: Int) {
+        if (editorReady) returning = PendingLayout(bottom)
+    }
+
+    // finish(true) can end the animation while Compose still has its original hidden
+    // layout target. Keep the editor, its focus and the reading edge on the same inset
+    // until the shown layout arrives. Never request focus or reopen a revoked keyboard.
+    val layoutInsets = object : WindowInsets by ime {
+        override fun getBottom(density: Density): Int {
+            val bottom = ime.getBottom(density)
+            val hold = returning ?: return bottom
+            return if (editorReady) maxOf(bottom, hold.bottom) else bottom
+        }
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    fun ObserveReturn() {
+        val pending = returning ?: return
+        val target = WindowInsets.imeAnimationTarget
+        val navigation = WindowInsets.navigationBars
+        val density = LocalDensity.current
+        val ready = editorReady
+        LaunchedEffect(pending, ready) {
+            // Bound the handoff if the system actually keeps the IME hidden.
+            if (ready) withTimeoutOrNull(250) {
+                snapshotFlow {
+                    val nav = navigation.getBottom(density)
+                    ime.getBottom(density) > nav && target.getBottom(density) > nav
+                }.first { it }
+            }
+            if (returning === pending) returning = null
+        }
+    }
 }
 
 /** Observe the original chat stroke without taking scroll deltas from the list. The dock moves
@@ -102,7 +149,7 @@ internal fun Modifier.pushComposerOnContact(
                             if (distance <= 0f) continue
                             val x = position.x + origin.x
                             if (x < edge.left || x >= edge.right || ime.getBottom(this) != travel + nav) break
-                            press = ImePress(state, nav, distance)
+                            press = ImePress(state, nav, travel + nav, distance)
                             window?.let {
                                 WindowCompat.getInsetsController(it, view).controlWindowInsetsAnimation(
                                     WindowInsetsCompat.Type.ime(), -1L, null, press.signal, press)
@@ -121,7 +168,8 @@ internal fun Modifier.pushComposerOnContact(
 /** One native control request per contact. Insets drive the existing layout, including the strip.
  * While held, keep a positive keyboard inset so hitting the bottom is still reversible. */
 private class ImePress(
-    private val state: ComposerImePush, private val navigation: Int, private var distance: Float,
+    private val state: ComposerImePush, private val navigation: Int, private val shownBottom: Int,
+    private var distance: Float,
 ) : WindowInsetsAnimationControlListenerCompat {
     val signal = CancellationSignal()
     private var control: WindowInsetsAnimationControllerCompat? = null
@@ -136,7 +184,10 @@ private class ImePress(
     }
 
     override fun onCancelled(controller: WindowInsetsAnimationControllerCompat?) {
-        if (controller != null && controller === control) state.expansion = null
+        if (controller != null && controller === control) {
+            state.keepShown(shownBottom)
+            state.dragExpansion = null
+        }
     }
 
     override fun onFinished(controller: WindowInsetsAnimationControllerCompat) = Unit
@@ -144,7 +195,7 @@ private class ImePress(
     fun move(depth: Float) {
         distance = depth
         val owner = control?.takeIf { it.isReady } ?: return
-        state.expansion = 1f
+        state.dragExpansion = 1f
         owner.position(owner.heldBottom())
     }
 
@@ -174,11 +225,13 @@ private class ImePress(
             val end = if (hide) owner.hiddenStateInsets.bottom else owner.shownStateInsets.bottom
             if (start != end) animate(0f, 1f, animationSpec = tween(170, easing = LinearOutSlowInEasing)) { fraction, _ ->
                 if (owner.isReady) {
-                    if (hide) state.expansion = 1f - fraction
+                    if (hide) state.dragExpansion = 1f - fraction
                     owner.position((start + (end - start) * fraction).roundToInt())
                 }
             }
-            if (owner.isReady) owner.finish(!hide)
+            // Only a completed dismissal can commit a hide. Every other owned exit
+            // (including cancellation during the tween) returns to the shown layout.
+            if (hide && owner.isReady) owner.finish(false)
         } finally {
             cancel()
         }
@@ -186,7 +239,10 @@ private class ImePress(
 
     fun cancel() {
         val owner = control
-        if (owner == null) signal.cancel() else if (owner.isReady) owner.finish(true)
-        state.expansion = null
+        if (owner == null) signal.cancel() else if (owner.isReady) {
+            state.keepShown(shownBottom)
+            owner.finish(true)
+        }
+        state.dragExpansion = null
     }
 }

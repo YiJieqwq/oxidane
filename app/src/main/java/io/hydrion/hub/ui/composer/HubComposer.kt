@@ -258,7 +258,7 @@ internal fun HubComposer(
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val imeVisible = WindowInsets.isImeVisible
     val nav = WindowInsets.navigationBars.getBottom(density)
-    val current = WindowInsets.ime
+    val current = imePush?.layoutInsets ?: WindowInsets.ime
     val source = WindowInsets.imeAnimationSource
     val target = WindowInsets.imeAnimationTarget
     val hasImeHeight by remember(current, density, nav) { derivedStateOf { current.getBottom(density) > nav } }

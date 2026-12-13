@@ -27,6 +27,8 @@ internal class InteractiveKeyboard : ShadowInsetsController() {
     var interrupt: (() -> Unit)? = null
     var holdFrame = false
     var applyFrame: (() -> Unit)? = null
+    var deferShownInsets = false
+    var applyShownInsets: (() -> Unit)? = null
 
     @Implementation
     protected fun controlWindowInsetsAnimation(
@@ -46,7 +48,10 @@ internal class InteractiveKeyboard : ShadowInsetsController() {
         ViewCompat.dispatchApplyWindowInsets(content, insets(0))
         content.dispatchWindowInsetsAnimationStart(animation, WindowInsetsAnimation.Bounds(Insets.NONE, full))
         fun end(bottom: Int) {
-            ViewCompat.dispatchApplyWindowInsets(content, insets(bottom))
+            // The controller can finish before the next layout delivers the restored IME.
+            // Until then Compose's last onApplyWindowInsets still describes a hidden target.
+            val apply = { ViewCompat.dispatchApplyWindowInsets(content, insets(bottom)); Unit }
+            if (bottom > 0 && deferShownInsets) applyShownInsets = apply else apply()
             content.dispatchWindowInsetsAnimationEnd(animation)
         }
         val control = object : WindowInsetsAnimationController {

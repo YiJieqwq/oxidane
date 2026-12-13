@@ -95,6 +95,7 @@ private class WorkspacePageSlot {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChatComposerLayers(
+    ime: WindowInsets,
     modifier: Modifier, composer: @Composable () -> Unit, picker: (@Composable () -> Unit)?,
     trackPickerAnchor: () -> Boolean,
     panelDismissLayer: (@Composable () -> Unit)? = null,
@@ -107,7 +108,6 @@ internal fun ChatComposerLayers(
     val pageSlot = remember(dockKey) { WorkspacePageSlot() }
     val covered = panelEntryImePx != null
     var dockReturn by remember(pageSlot) { mutableStateOf<TimelineDockReturn?>(null) }
-    val ime = WindowInsets.ime
     val source = WindowInsets.imeAnimationSource
     val target = WindowInsets.imeAnimationTarget
     val navigation = WindowInsets.navigationBars
