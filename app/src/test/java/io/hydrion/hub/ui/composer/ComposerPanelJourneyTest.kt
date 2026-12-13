@@ -69,6 +69,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowDialog
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -150,15 +151,34 @@ class ComposerPanelJourneyTest {
     }
 
     private fun keyboard(heightDp: Int, navigationDp: Int? = null) = ui.runOnUiThread {
+        val height = (heightDp * host.resources.displayMetrics.density).roundToInt()
+        ViewCompat.dispatchApplyWindowInsets(host, keyboardInsets(height, navigationDp))
+    }
+
+    private fun keyboardInsets(height: Int, navigationDp: Int?): WindowInsetsCompat {
         val density = host.resources.displayMetrics.density
-        val height = (heightDp * density).roundToInt()
         val base = ViewCompat.getRootWindowInsets(host) ?: WindowInsetsCompat.CONSUMED
         val frame = WindowInsetsCompat.Builder(base)
             .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, height))
             .setVisible(WindowInsetsCompat.Type.ime(), height > 0)
         if (navigationDp != null) frame.setInsets(WindowInsetsCompat.Type.navigationBars(),
             Insets.of(0, 0, 0, (navigationDp * density).roundToInt())).setVisible(WindowInsetsCompat.Type.navigationBars(), true)
-        ViewCompat.dispatchApplyWindowInsets(host, frame.build())
+        return frame.build()
+    }
+
+    // Editor selection handles can have a separate popup root.
+    private val chatRoot get() = ui.onNode(isRoot() and hasAnyDescendant(hasTestTag("composer-capsule")), true)
+
+    private fun interactiveKeyboard(): InteractiveKeyboard {
+        editor.performClick()
+        keyboard(300, 24)
+        return ui.runOnIdle {
+            Shadow.extract<InteractiveKeyboard>(ui.activity.window.insetsController).apply {
+                height = (300 * ui.density.density).roundToInt()
+                content = ui.activity.findViewById(android.R.id.content)
+                insets = { keyboardInsets(it, 24) }
+            }
+        }
     }
 
     private var pixels: Bitmap? = null
@@ -1801,6 +1821,230 @@ class ComposerPanelJourneyTest {
             } finally { clock.autoAdvance = true }
             editor.assertTextEquals(draft)
         }
+    }
+
+    @Test @Config(shadows = [InteractiveKeyboard::class])
+    fun chatPushFollowsOnlyAfterContactAndReversesWithTheDraftAndSelection() {
+        fillTimeline()
+        val system = interactiveKeyboard()
+        editor.performTextInputSelection(selection)
+        val root = chatRoot
+        val dp = ui.density.density
+        val strip = checkEnvironmentDock()
+        val raised = shell
+        val finger = Offset(strip.center.x, strip.top)
+        val before = vm.state.value.draft
+        val initialHides = hides
+        val range = tag("message-timeline").fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        val start = ui.runOnIdle { range.value() }
+        fun move(depth: Int) {
+            root.performTouchInput { moveTo(finger + Offset(0f, depth * dp), 80) }
+            val offset = depth.coerceAtLeast(0) * dp
+            assertEquals(strip.top + offset, checkEnvironmentDock().top, 1f)
+            assertEquals(raised.top + offset, shell.top, 1f)
+            assertEquals(raised.height, shell.height, 1f)
+        }
+        root.performTouchInput { down(finger - Offset(0f, 104 * dp)) }
+        move(-16)
+        assertEquals(0, system.requests)
+        val atEdge = ui.runOnIdle { range.value() }
+        assertTrue(atEdge < start)
+        move(40)
+        move(184)
+        assertTrue("List keeps scrolling past contact", ui.runOnIdle { range.value() } < atEdge)
+        move(72)
+        root.performTouchInput { advanceEventTime(200); up() }
+        assertEquals(strip, checkEnvironmentDock())
+        assertEquals(1, system.requests)
+        assertEquals(listOf(true), system.finishes)
+        assertEquals(initialHides, hides)
+        editor.assertIsFocused().assertTextEquals(draft)
+        assertEquals(selection, editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        assertEquals(before, vm.state.value.draft)
+        tag("workspace-page").assertDoesNotExist()
+    }
+
+    @Test @Config(shadows = [InteractiveKeyboard::class])
+    fun chatPushHoldsEmptyEditorOpenAtBottomAndFoldsOnlyOnRelease() {
+        ui.runOnIdle { vm.newConversation(); vm.setDraft("") }
+        keyboard(0, 24)
+        val folded = shell
+        val system = interactiveKeyboard()
+        val strip = checkEnvironmentDock()
+        val raised = shell
+        val dp = ui.density.density
+        val finger = Offset(strip.center.x, strip.top)
+        val root = chatRoot
+        assertTrue(raised.height > folded.height)
+        root.performTouchInput {
+            down(finger - Offset(0f, 100 * dp))
+            moveTo(finger + Offset(0f, 285 * dp), 140)
+        }
+        assertEquals(strip.top + 276 * dp, checkEnvironmentDock().top, 1f)
+        assertEquals(raised.height, shell.height, 1f)
+        editor.assertIsFocused()
+        assertTrue(system.finishes.isEmpty())
+        val heights = mutableListOf<Float>()
+        ui.mainClock.autoAdvance = false
+        try {
+            root.performTouchInput { advanceEventTime(200); up() }
+            repeat(18) {
+                ui.mainClock.advanceTimeByFrame()
+                heights += shell.height
+            }
+        } finally { ui.mainClock.autoAdvance = true }
+        assertTrue("Intermediate editor heights: $heights", heights.any { it > folded.height && it < raised.height })
+        assertTrue("No rebound: $heights", heights.zipWithNext().all { (a, b) -> b <= a + 1f })
+        assertEquals(listOf(false), system.finishes)
+        editor.assertIsNotFocused()
+        assertEquals(folded, shell)
+    }
+
+    @Test @Config(shadows = [InteractiveKeyboard::class])
+    fun chatPushReleasesFromTheLastMoveWhenItsInsetIsStillPending() {
+        val system = interactiveKeyboard()
+        val strip = checkEnvironmentDock()
+        val dp = ui.density.density
+        val full = bounds("conversation-pages").bottom
+        fun at(depth: Int) = Offset(strip.center.x, strip.top + depth * dp)
+        val root = chatRoot
+        val positions = mutableListOf<Float>()
+        root.performTouchInput { down(at(-40)); moveTo(at(65), 120) }
+        assertEquals(strip.top + 65 * dp, checkEnvironmentDock().top, 1f)
+        ui.mainClock.autoAdvance = false
+        try {
+            system.holdFrame = true
+            root.performTouchInput { moveTo(at(200), 130); up() }
+            ui.runOnUiThread {
+                system.holdFrame = false
+                requireNotNull(system.applyFrame).invoke()
+            }
+            repeat(18) {
+                ui.mainClock.advanceTimeByFrame()
+                positions += bounds("conversation-pages").bottom
+            }
+        } finally { ui.mainClock.autoAdvance = true }
+        assertTrue("Start from the finger, not the previous frame: $positions", positions.first() >= full + 200 * dp - 1f)
+        assertTrue("No backtracking after release: $positions", positions.zipWithNext().all { (a, b) -> b >= a })
+        assertEquals(listOf(false), system.finishes)
+        editor.assertIsNotFocused().assertTextEquals(draft)
+    }
+
+    @Test @Config(shadows = [InteractiveKeyboard::class])
+    fun chatPushCancelSecondPointerAndSystemInterruptionNeverDismiss() {
+        val system = interactiveKeyboard()
+        val strip = checkEnvironmentDock()
+        val dp = ui.density.density
+        val edge = Offset(strip.center.x, strip.top)
+        val root = chatRoot
+        val original = hides
+        repeat(3) { pass ->
+            root.performTouchInput {
+                down(edge - Offset(0f, 60 * dp))
+                moveTo(edge + Offset(0f, 210 * dp), 120)
+            }
+            assertEquals(strip.top + 210 * dp, checkEnvironmentDock().top, 1f)
+            when (pass) {
+                0 -> root.performTouchInput { cancel() }
+                1 -> root.performTouchInput { down(1, edge); up(1); up(0) }
+                else -> {
+                    ui.runOnIdle { requireNotNull(system.interrupt).invoke() }
+                    root.performTouchInput { up() }
+                }
+            }
+            assertEquals(strip, checkEnvironmentDock())
+            editor.assertIsFocused().assertTextEquals(draft)
+            assertEquals(original, hides)
+        }
+        assertEquals(listOf(true, true), system.finishes)
+    }
+
+    @Test @Config(shadows = [InteractiveKeyboard::class])
+    fun chatPushIgnoresAHorizontallyStartedStrokeAndLeavesTheStripInCharge() {
+        val system = interactiveKeyboard()
+        val strip = checkEnvironmentDock()
+        val dp = ui.density.density
+        val start = Offset(strip.center.x, strip.top - 80 * dp)
+        chatRoot.performTouchInput {
+            down(start)
+            moveTo(start - Offset(34 * dp, 0f), 80)
+            moveTo(start + Offset(-36 * dp, 248 * dp), 180)
+            advanceEventTime(200)
+            up()
+        }
+        assertEquals(strip, checkEnvironmentDock())
+        tag("composer-environment").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -96 * dp), 160)
+            advanceEventTime(200)
+            up()
+        }
+        tag("workspace-page").assertIsDisplayed()
+        assertEquals(0, system.requests)
+        back()
+        editor.assertIsFocused().assertTextEquals(draft)
+        assertEquals(strip, checkEnvironmentDock())
+    }
+
+    @Test @Config(shadows = [InteractiveKeyboard::class])
+    fun chatPushWithoutControlHidesOnlyOnCommittedRelease() {
+        val system = interactiveKeyboard()
+        system.deferControl = true
+        val strip = checkEnvironmentDock()
+        val dp = ui.density.density
+        val edge = Offset(strip.center.x, strip.top)
+        val root = chatRoot
+        val original = hides
+        for (depth in listOf(44, 190)) {
+            root.performTouchInput {
+                down(edge - Offset(0f, 60 * dp))
+                moveTo(edge + Offset(0f, depth * dp), 120)
+            }
+            assertEquals(strip, checkEnvironmentDock())
+            assertEquals(original, hides)
+            assertFalse(requireNotNull(system.pending).isCanceled)
+            root.performTouchInput { advanceEventTime(200); up() }
+            ui.waitForIdle()
+            assertTrue(requireNotNull(system.pending).isCanceled)
+            assertEquals(original + if (depth == 190) 1 else 0, hides)
+        }
+        keyboard(0, 24)
+        editor.assertIsNotFocused().assertTextEquals(draft)
+        assertEquals(draft, vm.state.value.draft.text)
+    }
+
+    @Test @Config(shadows = [InteractiveKeyboard::class], qualifiers = "zh-rCN-w320dp-h760dp-night-xxhdpi")
+    fun chatPushFlickFollowsTheReleaseDirectionAndKeepsMultilineText() {
+        val text = "一段没有发出去的草稿\n草稿的第二行"
+        ui.runOnIdle { vm.setDraft(text) }
+        val system = interactiveKeyboard()
+        val strip = checkEnvironmentDock()
+        val dp = ui.density.density
+        fun at(depth: Int) = Offset(strip.center.x, strip.top + depth * dp)
+        val root = chatRoot
+        root.performTouchInput {
+            down(at(-70))
+            moveTo(at(246), 150)
+            advanceEventTime(160)
+            moveTo(at(224), 16)
+            moveTo(at(200), 16)
+            moveTo(at(170), 16)
+            up()
+        }
+        assertEquals(strip, checkEnvironmentDock())
+        assertEquals(listOf(true), system.finishes)
+        root.performTouchInput {
+            down(at(-80))
+            moveTo(at(-50), 16)
+            moveTo(at(-14), 16)
+            moveTo(at(24), 16)
+            moveTo(at(54), 16)
+            up()
+        }
+        editor.assertIsNotFocused().assertTextEquals(text)
+        assertEquals(listOf(true, false), system.finishes)
+        assertEquals(text, vm.state.value.draft.text)
+        tag("workspace-page").assertDoesNotExist()
     }
 
     @Test @Config(qualifiers = "zh-rCN-w393dp-h851dp-night-xxhdpi")

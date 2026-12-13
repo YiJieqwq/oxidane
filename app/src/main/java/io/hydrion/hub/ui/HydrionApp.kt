@@ -70,6 +70,8 @@ import io.hydrion.hub.ui.composer.ComposerActionsPage
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import io.hydrion.hub.ui.composer.composerAssistantName
+import io.hydrion.hub.ui.composer.ComposerImePush
+import io.hydrion.hub.ui.composer.pushComposerOnContact
 import io.hydrion.hub.ui.composer.HubComposer
 import io.hydrion.hub.ui.composer.rememberWorkspacePanel
 import io.hydrion.hub.ui.composer.rememberToolsPageState
@@ -161,6 +163,7 @@ private fun Workspace(vm: HubViewModel) {
     }
     val selection = remember(catalog, current.mode) { catalog.selection(current.mode) }
     val chatPicker = remember(current.id, current.mode) { ChatModelPickerState() }
+    val imePush = remember(chatPicker) { ComposerImePush() }
     val toolsPage = if (current.mode == Mode.Chat) rememberToolsPageState(current.id) else null
     val toolsActive = toolsPage?.active == true
     val workspacePanel = rememberWorkspacePanel(current.id)
@@ -366,6 +369,7 @@ private fun Workspace(vm: HubViewModel) {
                                         selectedEntry.takeIf { current.mode == Mode.Chat }, selection.label, chatPicker.previewFor(selectedEntry?.route),
                                     )
                                     HubComposer(vm, state, chipLabel, selection.available,
+                                        imePush = imePush,
                                         workspacePanel = workspacePanel, environmentName = environmentName,
                                         stripInput = if (current.mode == Mode.Chat)
                                             Modifier.chatPageDrag(pager, enabled = allowSwipe && !covered && !awayFromChat)
@@ -466,11 +470,17 @@ private fun Workspace(vm: HubViewModel) {
                                 ConversationTimelinePage(current, assistant, vm)
                             }
                         }) {
+                            val chatTouch = Modifier.pushComposerOnContact(imePush, bars,
+                                enabled = allowSwipe && !changingPage && pager.settledPage == 0,
+                                dock = { chatPicker.composerBounds })
                             if (current.messages.isNotEmpty()) {
                                 timelines.SaveableStateProvider(current.id) {
                                     MessageList(vm, state, find.query, hits.getOrNull(index), find.jump, floatingBars = bars,
+                                        modifier = chatTouch,
                                         composerBoundsInWindow = { chatPicker.composerBounds.takeUnless { covered } })
                                 }
+                            } else if (current.mode == Mode.Chat) {
+                                Spacer(chatTouch.fillMaxSize())
                             } else if (current.mode == Mode.Image && !state.modeLocked &&
                                 state.draft.text.isBlank() && state.draft.attachments.isEmpty()) {
                                 RecentImageConversations(

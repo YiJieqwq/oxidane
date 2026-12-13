@@ -230,6 +230,7 @@ internal fun HubComposer(
     timelineSearch: ThreadPageSearch? = pageSearch,
     timelineFraction: Float = if (pageSearch == null) 0f else 1f,
     workspacePanel: WorkspacePanelState = rememberWorkspacePanel(state.current.id),
+    imePush: ComposerImePush? = null,
     environmentName: String? = null,
     stripInput: Modifier = Modifier,
     chatPicker: ChatModelPickerState? = null,
@@ -425,11 +426,15 @@ internal fun HubComposer(
         )
     }
     val dictating = dictation.isActive
+    SideEffect {
+        imePush?.editorReady = chat && focused && windowFocused && allowImeReturn && pageSearch == null &&
+            !morphingEditor && !toolsRequested && !pickerOpen && !dictating
+    }
     ComposerImeReturnEffect(
         controller = imeReturn,
         enabled = allowImeReturn && !toolsRequested && !hardwareKeyboardOnly && !morphingEditor,
         editorFocused = focused, windowFocused = windowFocused && !dictation.prompting,
-        imeShown = imeVisible || hasImeHeight, dismissing = hiding, opening = opening,
+        imeShown = imeVisible || hasImeHeight, dismissing = hiding && imePush?.expansion != 1f, opening = opening,
         clearAfterDismissal = hiddenAfterEditing && !toolsRequested && !morphingEditor,
         selection = ComposerEditorSelection(editorValue.text, editorValue.selection.start, editorValue.selection.end),
         onRestore = {
@@ -467,7 +472,7 @@ internal fun HubComposer(
         )
     }
     // Legacy keyboards may jump straight to zero before the flow collector sees the final inset.
-    val expansion = if ((hasImeHeight || hasImeTarget || hardwareOnly)) shapeProgress.value else 0f
+    val expansion = imePush?.expansion ?: if (hasImeHeight || hasImeTarget || hardwareOnly) shapeProgress.value else 0f
     if (chatPicker != null) {
         // The floating panel belongs to this composer even while its toolbar trigger is folded away.
         DisposableEffect(chatPicker) {
