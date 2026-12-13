@@ -1,13 +1,9 @@
 package io.hydrion.hub.provider
 
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -16,7 +12,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.hydrion.hub.model.Conversation
@@ -26,7 +21,6 @@ import io.hydrion.hub.model.LocalAssistant
 import io.hydrion.hub.model.Mode
 import io.hydrion.hub.model.RemoteModel
 import io.hydrion.hub.model.SavedWorkspace
-import io.hydrion.hub.ui.LocalPickerComposerBounds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -85,12 +79,8 @@ class ChatModelInheritancePickerTest {
                     if (picker.modelListNavigation) {
                         ChatModelBrowsePage(store, picker, pin, suspended = false, hideForReturn = false,
                             composerPadding = 0.dp, onEditModel = { _, _ -> })
-                    } else BoxWithConstraints(Modifier.fillMaxSize()) {
-                        val anchor = IntRect(0, constraints.maxHeight * 3 / 4, constraints.maxWidth, constraints.maxHeight)
-                        CompositionLocalProvider(LocalPickerComposerBounds provides anchor) {
-                            ChatModelPicker(store, picker, pin, suspended = false, hideForReturn = false,
-                                modelBrowseProgress = { 0f }, modifier = Modifier.fillMaxSize())
-                        }
+                    } else if (picker.page == ChatModelPickerState.Page.Controls) {
+                        ComposerModelControls(store, picker, pin)
                     }
                 }
             }

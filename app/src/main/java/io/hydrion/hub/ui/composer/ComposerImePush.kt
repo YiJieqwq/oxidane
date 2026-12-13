@@ -19,6 +19,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -34,6 +35,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsAnimationControlListenerCompat
@@ -94,29 +96,69 @@ internal class ComposerImePush(private val ime: WindowInsets) {
     }
 }
 
+/** Let the usual click handlers own taps. Once an upward drag wins on a folded, empty
+ * composer, suppress the trailing up even if the keyboard arrives under the finger. */
+@Composable
+internal fun Modifier.pullUpToEdit(enabled: Boolean, onRaise: () -> Unit): Modifier {
+    val canBegin by rememberUpdatedState(enabled)
+    val raise by rememberUpdatedState(onRaise)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (!canBegin || down.type != PointerType.Touch) return@awaitEachGesture
+            var claimed = false
+            var raised = false
+            while (true) {
+                val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
+                if (change.id != down.id || change.isConsumed) break
+                val delta = change.position - down.position
+                if (!claimed) {
+                    if (!change.pressed) break
+                    if (delta.getDistance() <= viewConfiguration.touchSlop) continue
+                    if (delta.y >= 0f || abs(delta.x) > -delta.y) break
+                    claimed = true
+                }
+                change.consume()
+                if (!raised && canBegin && -delta.y >= maxOf(viewConfiguration.touchSlop, 20.dp.toPx())) {
+                    raised = true
+                    raise()
+                }
+                if (!change.pressed) break
+            }
+        }
+    }
+}
+
 /** Observe the original chat stroke without taking scroll deltas from the list. The dock moves
  * during the stroke, so measure penetration from its stationary edge, never from the last frame. */
 @Composable
 internal fun Modifier.pushComposerOnContact(
-    state: ComposerImePush, bars: PaddingValues, enabled: Boolean, dock: () -> IntRect?,
+    state: ComposerImePush, bars: PaddingValues, enabled: Boolean, direct: Boolean = false,
+    toolbarOnly: Boolean = false, dock: () -> IntRect?,
 ): Modifier {
-    if (!enabled || !state.editorReady) return this
+    // Focus can arrive halfway through a long press on the folded field. Keep the direct
+    // gesture chain installed until the stroke (including any controlled settle) ends.
+    if (!enabled || !direct && !state.editorReady) return this
     val ime = WindowInsets.ime
     val navigation = WindowInsets.navigationBars
     val view = LocalView.current
     val window = LocalActivity.current?.window
     val keyboard = LocalSoftwareKeyboardController.current
     var origin by remember { mutableStateOf(Offset.Zero) }
-    return onGloballyPositioned { origin = it.positionInWindow() }.pointerInput(state, view, window, bars) {
+    return onGloballyPositioned { origin = it.positionInWindow() }.pointerInput(state, view, window, bars, direct, toolbarOnly) {
         coroutineScope {
             val motion = this
             var settling: Job? = null
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                if (down.type != PointerType.Touch || settling?.isActive == true) return@awaitEachGesture
+                if (!state.editorReady || down.type != PointerType.Touch || settling?.isActive == true) return@awaitEachGesture
                 val edge = dock() ?: return@awaitEachGesture
-                val top = edge.top - origin.y
-                if (down.position.y < bars.calculateTopPadding().toPx() || down.position.y >= top) return@awaitEachGesture
+                val initialOrigin = origin
+                val top = if (direct) down.position.y else edge.top - initialOrigin.y
+                if (direct) {
+                    // Don't compete with selection, scrolling or attachment gestures in a draft.
+                    if (toolbarOnly && down.position.y < size.height - 48.dp.toPx()) return@awaitEachGesture
+                } else if (down.position.y < bars.calculateTopPadding().toPx() || down.position.y >= top) return@awaitEachGesture
                 val nav = navigation.getBottom(this)
                 val travel = ime.getBottom(this) - nav
                 if (travel <= 0) return@awaitEachGesture
@@ -127,11 +169,12 @@ internal fun Modifier.pushComposerOnContact(
                     while (true) {
                         val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
                         if (change.id != down.id || change.isConsumed) break
-                        val position = change.position
+                        val position = if (direct) change.position + (origin - initialOrigin) else change.position
                         tracker.addPosition(change.uptimeMillis, position)
                         val distance = (position.y - top).coerceIn(0f, travel.toFloat())
                         if (!change.pressed) {
                             val active = press ?: break
+                            if (direct) change.consume()
                             val hide = shouldDismissPanel(distance, travel.toFloat(), tracker.calculateVelocity().y)
                             settling = motion.launch(start = CoroutineStart.UNDISPATCHED) {
                                 active.settle(hide) { keyboard?.hide() }
@@ -142,12 +185,12 @@ internal fun Modifier.pushComposerOnContact(
                         if (!vertical) {
                             val delta = position - down.position
                             if (delta.getDistance() <= viewConfiguration.touchSlop) continue
-                            if (abs(delta.x) > abs(delta.y)) break
+                            if (abs(delta.x) > abs(delta.y) || direct && delta.y <= 0f) break
                             vertical = true
                         }
                         if (press == null) {
                             if (distance <= 0f) continue
-                            val x = position.x + origin.x
+                            val x = position.x + initialOrigin.x
                             if (x < edge.left || x >= edge.right || ime.getBottom(this) != travel + nav) break
                             press = ImePress(state, nav, travel + nav, distance)
                             window?.let {
@@ -155,6 +198,7 @@ internal fun Modifier.pushComposerOnContact(
                                     WindowInsetsCompat.Type.ime(), -1L, null, press.signal, press)
                             }
                         } else press.move(distance)
+                        if (direct) change.consume()
                     }
                 } finally {
                     // Cancellation, another pointer or navigation cannot commit a dismissal.

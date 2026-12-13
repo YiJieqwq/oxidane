@@ -102,6 +102,7 @@ internal fun ChatComposerLayers(
     aboveComposer: (@Composable () -> Unit)? = null,
     panelEntryImePx: Int? = null,
     sharePageIme: Boolean = false,
+    holdReadingPosition: Boolean = false,
     dockKey: Any? = null,
     pages: @Composable (timelineDock: Dp) -> Unit,
 ) {
@@ -131,7 +132,10 @@ internal fun ChatComposerLayers(
         val bar = subcompose(WorkspaceLayer.Composer, composer).single()
             .measure(contentLimits.copy(minWidth = 0, minHeight = 0))
         val editorTop = limits.maxHeight - bar.height
-        val timelineBottom = if (covered) pageSlot.lastTimelineBottomPx ?: editorTop else dockReturn?.measure(editorTop) ?: editorTop
+        // An embedded effort tray can change the shell height without changing the reading viewport.
+        // Keep using the original dock on the way into the full browser and through the last exit frame.
+        val timelineBottom = if (covered || holdReadingPosition) pageSlot.lastTimelineBottomPx ?: editorTop
+            else dockReturn?.measure(editorTop) ?: editorTop
         val timelineDock = (limits.maxHeight - timelineBottom).coerceIn(0, limits.maxHeight)
         pageSlot.lastTimelineBottomPx = timelineBottom
         val keyboard = if (sharePageIme && !covered && dockReturn == null)

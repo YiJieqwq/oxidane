@@ -86,6 +86,8 @@ private class PanelPull(val clock: () -> PanelTravelClock?, val requested: () ->
     fun progress() = clock()?.contentProgress ?: 0f
     fun acceptingBodyInput() = requested() && clock()?.atEnd == true
     var editorHeight = 0
+    var fromTray = false
+    var lastOpeningFraction = 0f
     var root: LayoutCoordinates? = null
     var hiddenHeight by mutableIntStateOf(0)
     var sourceScale by mutableFloatStateOf(1f)
@@ -101,7 +103,7 @@ private val HandleHeight = 40.dp
 internal fun ComposerPanelBody(
     clock: PanelTravelClock?, requested: Boolean, returningDraft: Boolean,
     sideInset: Dp, expandedSide: Dp, bottomGap: Dp, dockGapChange: Dp, foldedInset: Dp,
-    returningWithAttachment: Boolean, handleId: String, dismiss: () -> Unit,
+    returningWithAttachment: Boolean, inlineTray: Boolean, handleId: String, dismiss: () -> Unit,
     panel: (@Composable () -> Unit)?, draft: @Composable () -> Unit,
 ) {
     val currentClock by rememberUpdatedState(clock)
@@ -132,6 +134,8 @@ internal fun ComposerPanelBody(
             val editor = children.first().measure(limits.copy(minHeight = 0))
             if (children.size == 1) {
                 pull.editorHeight = editor.height
+                pull.fromTray = inlineTray
+                pull.lastOpeningFraction = 0f
                 return@Layout layout(editor.width, editor.height) { editor.place(0, 0) }
             }
             val p = clock?.progress ?: 0f
@@ -147,8 +151,19 @@ internal fun ComposerPanelBody(
             val handle = children[2].measure(Constraints(maxWidth = limits.maxWidth, maxHeight = sheet.height))
             pull.sourceScale = (1f - 2f * (foldedInset - expandedSide).toPx() / targetWidth.coerceAtLeast(1)).coerceIn(.65f, 1f)
             val entryHeight = pull.editorHeight.takeIf { it > 0 } ?: editor.height
-            // A fast picker may deliver a photo before its panel finishes closing.
-            val sourceHeight = if (returningWithAttachment) maxOf(entryHeight, editor.height) else entryHeight
+            // A fast picker may deliver a photo before its panel finishes closing. From an
+            // inline tray, Back returns to the draft but a model pick returns to controls.
+            // Retarget from the exact reversal frame instead of dropping the tray height at p=0.
+            if (requested) pull.lastOpeningFraction = p
+            val sourceHeight = when {
+                returningWithAttachment -> maxOf(entryHeight, editor.height)
+                pull.fromTray && !requested -> {
+                    val start = pull.lastOpeningFraction
+                    val weight = if (start <= 0f || start == 1f) 0f else (p / start).coerceIn(0f, 1f)
+                    (editor.height + (entryHeight - editor.height) * weight).roundToInt()
+                }
+                else -> entryHeight
+            }
             clock?.dragTravel = (sheet.height - sourceHeight - dockGapChange.toPx()).coerceAtLeast(1f)
             val height = (sourceHeight + (sheet.height - sourceHeight) * p).roundToInt().coerceIn(0, limits.maxHeight)
             // After the shell-only overlap, the prompt travels with the upper rim.

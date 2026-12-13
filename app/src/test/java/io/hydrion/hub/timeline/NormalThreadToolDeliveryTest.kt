@@ -44,9 +44,7 @@ class NormalThreadToolDeliveryTest : PlainChatFixture() {
     }
 
     private fun choose(value: String) {
-        screen.onNode(hasText(value) and hasClickAction() and hasAnyAncestor(hasTestTag("ask-form")))
-            .performScrollTo().performClick()
-        screen.onNodeWithTag("ask-submit").performScrollTo().assertIsEnabled().performClick()
+        answerQuestion(value)
     }
 
     @Test fun failedFollowupTerminalSaveKeepsFinalTextAndNeverReplaysTheTool() {
@@ -302,7 +300,7 @@ class NormalThreadToolDeliveryTest : PlainChatFixture() {
             }
             val saved = submit("First fixture question", "Green")
             assertEquals(0, written.size())
-            screen.onNodeWithContentDescription("New conversation").performClick()
+            newChatFromHeader()
             val sent = submit("Second fixture question", "Blue")
             assertNotEquals(saved, sent)
             val input = JSONObject(written.toString("UTF-8")).getJSONArray("input")

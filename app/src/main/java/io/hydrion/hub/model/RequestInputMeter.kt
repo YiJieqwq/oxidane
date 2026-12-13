@@ -4,6 +4,7 @@ import io.hydrion.hub.provider.ChatProtocol
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -12,8 +13,12 @@ import java.lang.ref.WeakReference
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
+internal enum class SocketPhase { Connecting, Connected, Closed }
+
 internal data class RequestInput(val model: String, val estimate: RequestInputEstimate? = null,
-    val reported: TokenUsage? = null, val number: Int = 1, val timeline: List<RequestTimeline> = emptyList())
+    val reported: TokenUsage? = null, val number: Int = 1, val timeline: List<RequestTimeline> = emptyList(),
+    // A process-local signal only. Never retain the listener, request or handshake in a reading.
+    val socket: StateFlow<SocketPhase>? = null)
 
 /** Counts belong to the latest wire request. Only its ordinal and observed event times go into local history. */
 internal class RequestInputMeter(reply: Message, private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L }) :
@@ -52,7 +57,8 @@ internal class RequestInputMeter(reply: Message, private val clockMs: () -> Long
 
     @Synchronized fun record(input: RequestInput) {
         val current = mutable.value ?: return
-        if (!sealed && current.number == input.number) mutable.value = input.copy(timeline = current.timeline)
+        if (!sealed && current.number == input.number)
+            mutable.value = input.copy(timeline = current.timeline, socket = current.socket)
     }
 
     @Synchronized fun finishTimeline(): List<RequestTimeline> {
@@ -64,6 +70,11 @@ internal class RequestInputMeter(reply: Message, private val clockMs: () -> Long
     /** Captured once at the transport boundary. Late events cannot move into a continuation or retry. */
     inner class Wire(private val number: Int) {
         private val seenSlots = mutableSetOf<Int>()
+
+        fun observeSocket(phase: StateFlow<SocketPhase>) = synchronized(this@RequestInputMeter) {
+            val current = mutable.value
+            if (!sealed && wire === this && current != null) mutable.value = current.copy(socket = phase)
+        }
 
         fun start() = update { it ?: RequestTimeline(number, clockMs()) }
 

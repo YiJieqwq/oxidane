@@ -1,0 +1,164 @@
+package io.hydrion.hub.ui.composer
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
+import io.hydrion.hub.R
+import io.hydrion.hub.ui.PageIndicator
+import io.hydrion.hub.ui.behindToolsPage
+import io.hydrion.hub.ui.theme.HubStyle
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private const val EnvironmentShare = .55f
+
+@Composable
+internal fun Modifier.pullStatusPanel(panel: WorkspacePanelState, enabled: Boolean = true,
+    onStart: (Float) -> Unit = {}): Modifier {
+    val density = LocalDensity.current
+    return draggable(rememberDraggableState { panel.pull(-it) }, Orientation.Vertical, enabled = enabled,
+        onDragStarted = { onStart(it.x) },
+        onDragStopped = { velocity -> with(density) { panel.settle(-velocity, 700.dp.toPx(), 42.dp.toPx()) } })
+}
+
+@Composable
+internal fun StatusStrip(name: String?, ready: Boolean?, connection: ConnectionInfo,
+    panel: WorkspacePanelState, pager: PagerState?, fill: Color, input: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val label = name ?: stringResource(R.string.panel_unbound)
+    val work = stringResource(R.string.panel_work)
+    val status = ready?.let { stringResource(if (it) R.string.workspace_ready else R.string.workspace_error) }
+    val network = stringResource(R.string.status_connection)
+    val link = stringResource(connection.state.label)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val direction = if (rtl) 1f else -1f
+    val scope = rememberCoroutineScope()
+    val open = panel.interactive
+    val density = LocalDensity.current
+    val width = remember { mutableIntStateOf(0) }
+    val page = pager?.currentPage ?: 0
+    val fraction = pager?.let { (-it.getOffsetDistanceInPages(0)).coerceIn(0f, 1f) } ?: 0f
+    // Keep the initial contact, the live drag and the tap boundary on the same split.
+    val horizontal = rememberDraggableState { pager?.dispatchRawDelta(it * direction) }
+    Surface(modifier = Modifier.fillMaxWidth().padding(horizontal = StripInset).then(input),
+        color = fill, contentColor = if (colors.darkChatPanel) HubStyle.DarkChatInk else colors.onSurface,
+        shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp)) {
+        Box(Modifier.padding(bottom = StripOverlap).fillMaxWidth().heightIn(min = EnvironmentStripHeight)
+            .testTag("composer-environment").keepToolEditorFocus()
+            .onSizeChanged { width.intValue = it.width }
+            .pullStatusPanel(panel) { x ->
+                val origin = if (rtl) width.intValue - x else x
+                panel.startAt(if (origin < width.intValue * EnvironmentShare) 0 else 1)
+            }
+            .draggable(horizontal, Orientation.Horizontal, enabled = open, onDragStopped = { velocity ->
+                if (pager != null) {
+                    val target = if (abs(velocity) > with(density) { 700.dp.toPx() })
+                        (if (velocity * direction > 0f) 1 else 0) else pager.currentPage
+                    pager.animateScrollToPage(target)
+                }
+            })
+            .semantics {
+                if (page == 0) {
+                    contentDescription = "$work, $label"
+                    if (status != null) stateDescription = status
+                } else {
+                    contentDescription = "$network, ${connection.mode}"
+                    stateDescription = link
+                }
+                if (panel.expanded) collapse { panel.close(); true }
+                else expand { panel.open(); true }
+            }, contentAlignment = Alignment.Center) {
+            SlidingLabels(panel, fraction, label, ready, connection)
+            if (pager == null) {
+                Row(Modifier.matchParentSize()) {
+                    Box(Modifier.weight(EnvironmentShare).fillMaxHeight().testTag("status-environment")
+                        .keepToolEditorFocus().clickable(role = Role.Button) { panel.open(0) }
+                        .semantics {
+                            contentDescription = "$work, $label"
+                            if (status != null) stateDescription = status
+                        })
+                    Box(Modifier.weight(1f - EnvironmentShare).fillMaxHeight().testTag("status-network")
+                        .keepToolEditorFocus().clickable(role = Role.Button) { panel.open(1) }
+                        .semantics { contentDescription = "$network, ${connection.mode}"; stateDescription = link })
+                }
+            } else {
+                Row(Modifier.matchParentSize().behindToolsPage(!open).graphicsLayer {
+                    alpha = ((panel.progress - .45f) / .55f).coerceIn(0f, 1f)
+                }, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(44.dp, EnvironmentStripHeight).testTag("status-back").keepToolEditorFocus()
+                        .clip(CircleShape).clickable(enabled = open, role = Role.Button) { panel.close() },
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.status_close), Modifier.size(18.dp))
+                    }
+                    PageIndicator("status-indicator", if (page == 0) network else work, fraction,
+                        Modifier.size(46.dp, EnvironmentStripHeight)) {
+                        if (panel.interactive) scope.launch { pager.animateScrollToPage(1 - page) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Reposition the actual label as a single unit. A long name can grow into the centre,
+ * but never into the back button or the page switch. Hidden labels have no hit boxes. */
+@Composable
+private fun SlidingLabels(panel: WorkspacePanelState, page: Float, label: String, ready: Boolean?, info: ConnectionInfo) {
+    Layout(content = {
+        WorkspaceLabel(label, ready, Modifier.testTag("workspace-label"))
+        ConnectionLabel(info, Modifier.testTag("connection-label"))
+    }, modifier = Modifier.fillMaxWidth().clipToBounds().clearAndSetSemantics { }) { children, limits ->
+        val width = limits.maxWidth
+        val reveal = panel.progress
+        // Vacate the opposite side before expanding a long name into that space.
+        val travel = ((reveal - .22f) / .78f).coerceIn(0f, 1f)
+        val split = (width * EnvironmentShare).roundToInt()
+        val inset = 12.dp.roundToPx()
+        val safeWidth = (width - 2 * 48.dp.roundToPx()).coerceAtLeast(0)
+        val content = children.mapIndexed { index, child ->
+            val room = (if (index == 0) split else width - split) - inset - 3.dp.roundToPx()
+            child.measure(limits.copy(minWidth = 0, maxWidth = lerp(room.coerceAtLeast(0), safeWidth, travel)))
+        }
+        val height = content.maxOf { it.height }
+        layout(width, height) {
+            content.forEachIndexed { index, child ->
+                // Move the outgoing caption clear before the next one occupies the centre.
+                val offPage = (abs(index - page) * 2f).coerceAtMost(1f)
+                val opacity = 1f - offPage * (reveal * 4.55f).coerceAtMost(1f)
+                if (opacity > 0f) {
+                    val side = if (index == 0) inset else width - inset - child.width
+                    val middle = (width - child.width) / 2
+                    val drift = (index - page) * 22.dp.toPx() * reveal
+                    val x = lerp(side, middle, travel) + drift.roundToInt()
+                    child.placeRelativeWithLayer(x, (height - child.height) / 2) { alpha = opacity }
+                }
+            }
+        }
+    }
+}

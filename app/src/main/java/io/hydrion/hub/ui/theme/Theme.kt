@@ -38,7 +38,7 @@ object HubStyle {
     val ComposerBorder = Color(0xFF4F4F4F)
     internal val DarkChatControl = Raised
     internal val DarkChatInset = Color(0xFF1B1B1B)
-    internal val DarkChatControlRim = Color(0xFF252525)
+    internal val DarkChatControlRim = Border
     // Each options surface is five gray levels lighter than its own dock.
     internal val DarkChatTools = Color(0xFF353535)
     internal val DarkWorkspaceOptions = Color(0xFF202020)

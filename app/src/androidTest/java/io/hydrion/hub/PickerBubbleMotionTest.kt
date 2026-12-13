@@ -32,7 +32,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.hydrion.hub.model.HubViewModel
 import io.hydrion.hub.model.Mode
 import io.hydrion.hub.model.RemoteModel
-import io.hydrion.hub.provider.PickerBubbleMotionMillis
 import io.hydrion.hub.provider.deepSeekProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -42,7 +41,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
 import kotlin.math.abs
-import kotlin.math.roundToLong
 
 @RunWith(AndroidJUnit4::class)
 class PickerBubbleMotionTest {
@@ -51,11 +49,6 @@ class PickerBubbleMotionTest {
     private fun node(tag: String) = screen.onNodeWithTag(tag, useUnmergedTree = true)
     private fun bounds(tag: String) = node(tag).fetchSemanticsNode().boundsInRoot
     private fun shell() = bounds("chat-picker-bubble")
-
-    // Retargeted tweens cover only the distance still visible on screen.
-    private fun advanceIntoLeg(remainingDistance: Float = 1f) {
-        clock.advanceTimeBy((PickerBubbleMotionMillis * remainingDistance * 0.4f).roundToLong())
-    }
 
     private fun withParkedComposer(test: () -> Unit) {
         assumeTrue("The intermediate-frame checks need animations enabled", ValueAnimator.areAnimatorsEnabled())
@@ -99,34 +92,33 @@ class PickerBubbleMotionTest {
         return fraction
     }
 
-    @Test fun reversingTheOpeningRetargetsTheVisibleBubbleWithoutReopeningTheOldControls() = withParkedComposer {
-        val source = bounds("chat-model-source-label")
+    @Test fun reversingInlineControlsKeepsTheComposerAnchoredAndTheToolbarLive() = withParkedComposer {
+        val source = bounds("composer-capsule")
+        val row = bounds("composer-action-row")
         val trigger = node("chat-model-trigger")
         trigger.performClick()
-        val card = shell()
+        val card = bounds("composer-capsule")
+        assertTrue(card.height > source.height)
         trigger.performClick()
-        node("chat-picker-bubble").assertDoesNotExist()
+        node("composer-model-tray").assertDoesNotExist()
         clock.autoAdvance = false
         trigger.performClick()
         clock.advanceTimeByFrame()
-        val first = shell()
-        assertEquals(source.left, first.left, 2f)
-        assertEquals(source.top, first.top, 2f)
-        assertEquals(source.right, first.right, 2f)
-        assertEquals(source.bottom, first.bottom, 2f)
-        advanceIntoLeg()
-        val opening = progressAlong(source, shell(), card)
+        clock.advanceTimeBy(64)
+        val opening = progressAlong(source, bounds("composer-capsule"), card)
+        assertEquals(row, bounds("composer-action-row"))
         trigger.performClick()
-        advanceIntoLeg(remainingDistance = opening)
-        val closing = progressAlong(source, shell(), card)
-        assertTrue("Reversed from the drawn opening frame", closing < opening)
-        node("chat-model-select").assertDoesNotExist()
+        clock.advanceTimeBy(48)
+        val closing = progressAlong(source, bounds("composer-capsule"), card)
+        assertTrue("The rim reverses from the opening frame", closing < opening)
+        screen.onNodeWithTag("chat-model-select").assertDoesNotExist()
         trigger.performClick()
-        advanceIntoLeg(remainingDistance = 1f - closing)
-        assertTrue(progressAlong(source, shell(), card) > closing)
+        clock.advanceTimeBy(80)
+        assertTrue(progressAlong(source, bounds("composer-capsule"), card) > closing)
         clock.autoAdvance = true
         screen.waitForIdle()
-        assertEquals(card, shell())
+        assertEquals(card, bounds("composer-capsule"))
+        assertEquals(row, bounds("composer-action-row"))
     }
 
     @Test fun effortHandoffUsesTheSamePlacedToolbarTravelAtQuarterFramesAndAfterInterrupting() {
@@ -189,13 +181,12 @@ class PickerBubbleMotionTest {
 
     @Test fun openingTheFullModelsPageDismissesTheEffortShellAndAppBackLeavesNoHiddenPicker() = withParkedComposer {
         node("chat-model-trigger").performClick()
-        val open = shell()
+        val open = bounds("composer-model-tray")
         clock.autoAdvance = false
         node("chat-model-select").performClick()
-        advanceIntoLeg()
-        val closing = shell()
-        assertTrue("Effort leaves from its visible state", closing.width > 0f && closing.width < open.width)
-        node("chat-model-card").assertDoesNotExist()
+        clock.advanceTimeBy(48)
+        assertTrue("The full picker uses the existing composer", bounds("composer-capsule").width >= open.width - 2f)
+        screen.onNodeWithTag("chat-model-card").assertDoesNotExist()
         clock.autoAdvance = true
         screen.waitForIdle()
         node("chat-model-list").assertIsDisplayed()
@@ -205,7 +196,7 @@ class PickerBubbleMotionTest {
         }
         node("chat-model-option:${selected.providerId}/${selected.modelId}").performClick()
         node("chat-model-card").assertIsDisplayed()
-        assertEquals(open.width, shell().width, 2f)
+        assertEquals(open.width, bounds("composer-model-tray").width, 2f)
         node("chat-model-select").performClick()
         node("chat-model-list").assertIsDisplayed()
         node("chat-picker-bubble").assertDoesNotExist()

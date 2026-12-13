@@ -473,9 +473,7 @@ class ChatOwnerTest : PlainChatFixture() {
             screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement("Owner B question")
             screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performClick()
             until("B receives its tool proposal") { peer.questions.pending.value.keys.singleOrNull()?.callId == "shared-call" }
-            screen.onNode(hasText("Blue") and hasClickAction() and hasAnyAncestor(hasTestTag("ask-form")))
-                .performScrollTo().performClick()
-            screen.onNodeWithTag("ask-submit").performScrollTo().assertIsEnabled().performClick()
+            answerQuestion("Blue")
             until("B has written its tool continuation") { bWaiting.count == 0L }
             val bSource = peer.state.value.current.messages.last().sourceId
             fun awaitBEnd() {

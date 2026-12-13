@@ -370,8 +370,10 @@ class ChatTimelineViewportTest : PlainChatFixture() {
             assertEquals(rect("composer-environment").top - lag, axis.bottom, 1f)
             assertEquals(list.top, rows.top, 1f)
             // The capsule narrows into its dock as the keyboard closes. With no navigation inset
-            // its bottom clearance follows the same interpolation as its horizontal inset (within 1 px).
-            assertEquals(list.bottom - inset - bar.left, bar.bottom, 1f)
+            // the footer space contracts to the normal margin above the IME.
+            val parkedShare = ((bar.left - 12f) / (parked.left - 12f)).coerceIn(0f, 1f)
+            val gap = 12.25f + (parked.left + 6f - 12.25f) * parkedShare
+            assertEquals(list.bottom - inset - gap, bar.bottom, 1.5f)
             if (checkRim()) paintedBehindSearch = true
         }
         assertTrue("Timeline content should be visible through the fade above the search capsule", paintedBehindSearch)
@@ -402,7 +404,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         val left = rect("header-drawer-capsule")
         val title = rect("conversation-chip")
         val right = rect("header-actions-capsule")
-        val initialNewCenter = rect("header-new-icon").center
+        val initialMore = rect("header-more-icon").center
         val dock = rect("composer-capsule")
         frame("parked-00")
         val y = rect("conversation-pages").height * .32f
@@ -422,17 +424,13 @@ class ChatTimelineViewportTest : PlainChatFixture() {
             val h = rect("composer-capsule")
             assertEquals(left.left, l.left, 0f)
             assertEquals(left.width + 12f * f, l.width, 1f)
-            assertEquals(right.right, r.right, 0f)
-            assertEquals(right.width - 57f * f, r.width, 1f)
-            val newCenter = rect("header-new-icon").center
-            assertEquals("New icon rides the moving leading edge", initialNewCenter.x + r.left - right.left, newCenter.x, 1f)
-            if (f > 0f) {
-                val diskCenter = rect("header-data-icon").center
-                // A 21dp icon and a 22dp icon can round their centers half a pixel apart.
-                assertEquals("The disk crossfades on the new icon's moving center", newCenter.x, diskCenter.x, 1f)
-                assertEquals(newCenter.y, diskCenter.y, 1f)
-            } else tag("header-data-icon").assertDoesNotExist()
-            assertEquals(title.left + 12f * f, rect("conversation-chip").left, 1f)
+            assertEquals("More stays in the same place on both pages", right, r)
+            assertEquals(initialMore, rect("header-more-icon").center)
+            tag("header-data-icon").assertDoesNotExist()
+            tag("header-new-icon").assertDoesNotExist()
+            assertEquals("Identity stays centred while the back arrow grows", title, rect("conversation-chip"))
+            assertEquals(width / 2f, title.center.x, 1f)
+            assertEquals(title.center.x, rect("thread-indicator").center.x, 1f)
             assertEquals(dock.width, h.width, 0f)
             assertEquals(dock.bottom, h.bottom, 0f)
             assertEquals(dock.height + (48f - dock.height) * f, h.height, 1f)
@@ -462,8 +460,8 @@ class ChatTimelineViewportTest : PlainChatFixture() {
                 }
                 frame("parked-${n + 1}-${(target * 100).roundToInt()}")
                 if (target == .84f) {
-                    val diskCenter = rect("header-data-icon").center
-                    root.performTouchInput { down(1, diskCenter); up(1) }
+                    val moreCenter = rect("header-more-icon").center
+                    root.performTouchInput { down(1, moreCenter); up(1) }
                     clock.advanceTimeByFrame()
                     screen.onNodeWithText(screen.activity.getString(R.string.thread_export_current)).assertDoesNotExist()
                 }
@@ -504,9 +502,8 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         rail()
         assertEquals("", tag("page-search-editor").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
         tag("context-window").assertDoesNotExist()
-        screen.onNodeWithContentDescription("Thread data management").assertIsEnabled().assertHasClickAction()
-        val settledDisk = rect("header-data-icon").center
-        assertEquals(rect("header-thread-data").center.x, settledDisk.x, 1f)
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_actions)).assertIsEnabled().assertHasClickAction()
+        assertEquals(initialMore, rect("header-more-icon").center)
         tag("header-new-icon").assertDoesNotExist()
         frame("parked-7-settled")
         tag("conversation-chip").performClick()
@@ -519,8 +516,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         root.performTouchInput { swipe(Offset(start, y), Offset(start - width * .24f, y), 70) }
         rail()
         tag("header-previous-page").assertIsDisplayed()
-        val disk = screen.onNodeWithContentDescription("Thread data management")
-        disk.performTouchInput { click() }
+        tag("header-actions-capsule").performTouchInput { click() }
         screen.onNodeWithText(screen.activity.getString(R.string.thread_export_current)).assertIsDisplayed()
     }
 
@@ -597,7 +593,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
                 val x = r.center.x.roundToInt()
                 val y = r.top.roundToInt()
                 val fill = Color(0xFF303030)
-                val rim = Color(0xFF252525)
+                val rim = Color(0xFF414141)
                 fun sample(expected: Color, row: Int, column: Int = x) {
                     val pixel = bitmap.getPixel(column, row)
                     if (timelineFraction == 1f || timelineFraction == 0f) assertEquals(expected.toArgb(), pixel)
@@ -612,12 +608,13 @@ class ChatTimelineViewportTest : PlainChatFixture() {
                 // The same two physical pixels surround both editor faces throughout the swipe.
                 sample(rim, y + 1)
                 sample(fill, y + 4)
-                // The header retains its two-pixel rim throughout the same swipe.
+                // The smaller title plate has a translucent face and its own light rim.
                 val headerX = header.center.x.roundToInt()
-                val headerTop = header.top.roundToInt()
-                sample(rim, headerTop, headerX)
-                sample(rim, headerTop + 1, headerX)
-                sample(fill, headerTop + 4, headerX)
+                // The circular avatar overlaps the top centre. The lower rim remains exposed on both pages.
+                val headerEdge = header.bottom.roundToInt() - 1
+                val edge = Color(bitmap.getPixel(headerX, headerEdge)).red
+                val face = Color(bitmap.getPixel(headerX, headerEdge - 3)).red
+                assertTrue("title stroke $edge > $face", edge > face)
                 bitmap.getPixel(x, strip.top.roundToInt() - 1) != android.graphics.Color.BLACK
             } finally { bitmap.recycle() }
         }

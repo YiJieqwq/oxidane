@@ -3,4 +3,8 @@
     <string name="header_environment_unavailable">Unavailable</string>
     <string name="header_rename_chat">Rename conversation</string>
     <string name="header_locked_mode">Conversation mode locked</string>
+    <string name="header_actions">More options</string>
+    <string name="header_new_chat">New chat</string>
+    <string name="header_image_mode">Create an image</string>
+    <string name="header_find">Find in conversation</string>
 </resources>

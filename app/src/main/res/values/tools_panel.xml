@@ -87,4 +87,21 @@
     <string name="panel_agent_dispatch">Delegate tasks to other agents</string>
     <string name="panel_phone_use">Phone use</string>
     <string name="panel_not_available">Unavailable</string>
+    <string name="status_connection">Connection</string>
+    <string name="status_current">Status</string>
+    <string name="status_api">Protocol</string>
+    <string name="status_provider">Provider</string>
+    <string name="status_device">On device</string>
+    <string name="status_unknown">Not set</string>
+    <string name="status_idle">Idle</string>
+    <string name="status_preparing">Connecting</string>
+    <string name="status_connected">Connected</string>
+    <string name="status_closed">Disconnected</string>
+    <string name="status_in_flight">Request in progress</string>
+    <string name="status_receiving">Receiving</string>
+    <string name="status_offline">Local only</string>
+    <string name="status_image">Image generation</string>
+    <string name="status_switch">Switch environment</string>
+    <string name="status_close">Close panel</string>
+    <string name="status_back">Back to conversation</string>
 </resources>

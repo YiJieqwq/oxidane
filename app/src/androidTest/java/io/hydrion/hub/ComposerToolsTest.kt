@@ -161,9 +161,9 @@ class ComposerToolsTest {
             screen.waitUntil(15_000) { imeVisible() }
             editor.assertTextEquals("keep this draft")
             open()
-            val shell = screen.onNodeWithTag("chat-picker-bubble", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val tray = screen.onNodeWithTag("composer-model-tray", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val dock = screen.onNodeWithTag("composer-capsule", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            val gap = androidx.compose.ui.geometry.Offset(shell.center.x, (shell.bottom + dock.top) / 2)
+            val gap = androidx.compose.ui.geometry.Offset(tray.center.x, dock.top - 8f)
             val rootOrigin = root.fetchSemanticsNode().boundsInRoot.topLeft
             root.performTouchInput { click(gap - rootOrigin) }
             card.assertDoesNotExist()

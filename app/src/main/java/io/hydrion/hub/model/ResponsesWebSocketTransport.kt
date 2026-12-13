@@ -12,6 +12,8 @@ import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -66,6 +68,8 @@ internal class SingleHandshake : CookieJar {
  * Each send supplies a fresh inbox. Idle traffic is never buffered for the next caller. */
 internal class ResponsesConnection(handshake: Request, open: (Request, WebSocketListener) -> WebSocket) : WebSocketListener() {
     val opened = CompletableDeferred<Unit>()
+    private val phase = MutableStateFlow(SocketPhase.Connecting)
+    val observedPhase = phase.asStateFlow()
     // Only the serial frame consumer accesses the ledger, never the socket callbacks.
     val identities = SocketIdentities()
     @Volatile var healthy = true
@@ -87,12 +91,14 @@ internal class ResponsesConnection(handshake: Request, open: (Request, WebSocket
 
     @Synchronized private fun fail(error: IOException) {
         healthy = false
+        phase.value = SocketPhase.Closed
         opened.completeExceptionally(error)
         inbox?.close(error)
     }
 
     fun close(completed: Boolean = true) {
         healthy = false
+        phase.value = SocketPhase.Closed
         opened.cancel()
         if (!completed || !socket.close(1000, null)) socket.cancel()
     }
@@ -102,6 +108,7 @@ internal class ResponsesConnection(handshake: Request, open: (Request, WebSocket
             fail(IOException("OpenAI WebSocket 握手协议不匹配。"))
             webSocket.cancel()
         } else {
+            phase.compareAndSet(SocketPhase.Connecting, SocketPhase.Connected)
             opened.complete(Unit)
         }
     }
@@ -254,6 +261,7 @@ internal class ResponsesWebSocketTransport(
         var completed = false
         var retained = false
         try {
+            wire?.observeSocket(connection.observedPhase)
             withTimeoutOrNull(handshakeTimeoutMs) { connection.opened.await() } ?: throw IOException("OpenAI WebSocket 握手超时。")
             currentCoroutineContext().ensureActive()
             val requestId = withContext(Dispatchers.IO) {

@@ -76,15 +76,17 @@ class ChatModelPickerAnchorTest {
         ViewCompat.getRootWindowInsets(screen.activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
     }
 
-    private fun assertAboveComposer() {
+    private fun assertInsideComposer() {
         val composer = bounds("composer-capsule")
         val panel = card.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val density = screen.activity.resources.displayMetrics.density
-        assertEquals("The whole card clears the composer", 11.5f * density, composer.top - panel.bottom, 2f)
-        assertTrue("Every pixel of the editor remains exposed", !panel.overlaps(editor.fetchSemanticsNode().boundsInRoot))
+        assertTrue("The card stays inside the composer", panel.top >= composer.top && panel.bottom < composer.bottom)
+        assertEquals("Card inset", 6f * density, panel.left - composer.left, 2f)
+        assertTrue("The editor remains exposed", panel.bottom <= editor.fetchSemanticsNode().boundsInRoot.top)
+        assertTrue("The toolbar is below the draft", panel.bottom < bounds("chat-model-trigger").top)
     }
 
-    @Test fun effortCardClearsParkedAndKeyboardOpenMultilineDrafts() {
+    @Test fun inlineEffortKeepsOneLineOfParkedAndKeyboardOpenMultilineDrafts() {
         val vm = screen.runOnIdle { ViewModelProvider(screen.activity)[HubViewModel::class.java] }
         val title = "picker-" + UUID.randomUUID().toString().take(8)
         val draft = "first line\nsecond line\nthird line"
@@ -101,7 +103,7 @@ class ChatModelPickerAnchorTest {
             card.assertDoesNotExist()
             repeat(2) {
                 trigger.performTouchInput { click(center) }
-                assertAboveComposer()
+                assertInsideComposer()
                 editor.assertIsFocused().assertTextEquals(draft)
                 assertTrue("The model picker must keep the real IME open", keyboardVisible())
                 trigger.performTouchInput { click(center) }
@@ -111,10 +113,11 @@ class ChatModelPickerAnchorTest {
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             screen.waitUntil(15_000) { !keyboardVisible() }
             trigger.performTouchInput { click(center) }
-            assertAboveComposer()
+            assertInsideComposer()
             val density = screen.activity.resources.displayMetrics.density
-            val viewport = bounds("chat-picker-viewport")
-            assertEquals(minOf(288f * density, viewport.width - 24f * density), bounds("chat-model-card").width, 2f)
+            assertEquals(bounds("composer-capsule").width - 12f * density, bounds("chat-model-card").width, 2f)
+            assertTrue(bounds("composer-editable-text").height < 32f * density)
+            editor.assertTextEquals(draft)
         } finally {
             screen.runOnIdle { vm.deleteConversation(id) }
         }
@@ -128,7 +131,7 @@ class ChatModelPickerAnchorTest {
             assertTrue("Start with a parked draft", !keyboardVisible())
             for (atEnd in listOf(true, false)) {
                 trigger.performTouchInput { click(center) }
-                assertAboveComposer()
+                assertInsideComposer()
                 val layouts = mutableListOf<TextLayoutResult>()
                 editor.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
                 val x = layouts.single().getCursorRect(if (atEnd) 4 else 0).center.x
@@ -167,9 +170,8 @@ class ChatModelPickerAnchorTest {
             assertTrue(keyboardVisible())
 
             trigger.performClick()
-            assertAboveComposer()
-            screen.onNodeWithTag("chat-picker-viewport", useUnmergedTree = true)
-                .performTouchInput { click(Offset(2.dp.toPx(), 2.dp.toPx())) }
+            assertInsideComposer()
+            screen.onRoot().performTouchInput { click(Offset(4.dp.toPx(), centerY)) }
             card.assertDoesNotExist()
         } finally {
             screen.runOnIdle { vm.setDraft(previous) }
@@ -279,7 +281,7 @@ class ChatModelPickerAnchorTest {
             screen.runOnIdle { vm.setDraft("first\nsecond\nthird") }
             val trigger = screen.onNodeWithTag("chat-model-trigger")
             trigger.performClick()
-            assertAboveComposer()
+            assertInsideComposer()
             editor.assertIsNotFocused()
             val point = line.fetchSemanticsNode().boundsInRoot.center
             val root = screen.onRoot()

@@ -95,19 +95,17 @@ class NormalRequestWatermarkTest : PlainChatFixture() {
             }
             send("Plain request")
             until { vm.state.value.current.messages.lastOrNull()?.text == "Plain reply" && !vm.state.value.isGenerating }
-            screen.onNodeWithContentDescription("New conversation").performClick()
+            newChatFromHeader()
             screen.runOnIdle { vm.setManualPanelTool(vm.state.value.current.assistantId, ManualPanelTool.AskUser, true) }
             send("Question request")
             until { vm.questions.pending.value.size == 1 }
-            screen.onNode(hasText("Blue") and hasClickAction() and hasAnyAncestor(hasTestTag("ask-form")))
-                .performScrollTo().performClick()
-            screen.onNodeWithTag("ask-submit").performScrollTo().performClick()
+            answerQuestion("Blue")
             until { vm.state.value.current.messages.lastOrNull()?.status == Generation.Error }
             val answered = vm.state.value.current.messages.last().toolCalls.single()
             assertEquals(ToolCallState.Completed, answered.state)
             assertEquals(ToolResultDelivery.Unconfirmed, answered.delivery)
 
-            screen.onNodeWithContentDescription("New conversation").performClick()
+            newChatFromHeader()
             send("Partial request")
             until { vm.state.value.current.messages.lastOrNull()?.status == Generation.Error }
             assertTrue(partial.size() > 0)

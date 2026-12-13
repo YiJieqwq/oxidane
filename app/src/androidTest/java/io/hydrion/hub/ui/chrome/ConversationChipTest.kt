@@ -19,8 +19,8 @@ import io.hydrion.hub.MainActivity
 import io.hydrion.hub.model.Conversation
 import io.hydrion.hub.model.Mode
 import io.hydrion.hub.model.TokenUsage
-import io.hydrion.hub.model.newId
-import io.hydrion.hub.runtime.ProotEnvironment
+import io.hydrion.hub.model.LocalAssistant
+import io.hydrion.hub.R
 import io.hydrion.hub.ui.theme.HydrionTheme
 import java.util.Locale
 import org.junit.Assert.*
@@ -30,10 +30,8 @@ import org.junit.Test
 class ConversationChipTest {
     @get:Rule val screen = createAndroidComposeRule<MainActivity>()
 
-    @Test fun localizesMissingBindingAndReservesTheIconAndCountWhenSwitchingThreads() {
-        val longName = "A long environment name for a shared writing workspace"
-        val env = ProotEnvironment(newId(), newId(), name = longName)
-        val bound = Conversation(title = "Bound chat", environmentId = env.id)
+    @Test fun centresTheTitleUnderTheAssistantWithoutRepeatingEnvironmentDetails() {
+        val bound = Conversation(title = "A long conversation title for a shared writing workspace", environmentId = "sample")
         val empty = Conversation(title = "Unbound chat")
         val chat = mutableStateOf(empty)
         val language = mutableStateOf(Locale.ENGLISH)
@@ -47,27 +45,33 @@ class ConversationChipTest {
                             val current = chat.value
                             Header(mode = Mode.Chat, locked = true, title = current.title, pinned = false,
                                 contextUsage = ContextUsage(TokenUsage(inputTokens = 123400), 150000), contextWindow = remember { ContextWindowState() },
-                                environmentName = conversationEnvironmentName(current) { env.takeIf { e -> e.id == it } },
+                                assistant = LocalAssistant.Default,
                                 onMode = {}, onDrawer = {}, onNew = {}, onRename = {}, onPin = {}, onFind = {}, onDelete = {})
                         }
                     }
                 }
             }
         }
-        screen.onNodeWithText("Not bound", useUnmergedTree = true).assertIsDisplayed()
+        val avatar = screen.onNodeWithTag("header-assistant-avatar", useUnmergedTree = true)
+        val chip = screen.onNodeWithTag("conversation-chip")
+        screen.onNodeWithText("Not bound", useUnmergedTree = true).assertDoesNotExist()
         screen.runOnIdle { language.value = Locale.SIMPLIFIED_CHINESE }
-        screen.onNodeWithText("未绑定", useUnmergedTree = true).assertIsDisplayed()
-        screen.runOnIdle { chat.value = bound }
-        screen.onNodeWithText(bound.title, useUnmergedTree = true).assertIsDisplayed()
-        val name = screen.onNodeWithText(longName, useUnmergedTree = true).assertIsDisplayed()
-        val layouts = mutableListOf<TextLayoutResult>()
-        name.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        assertTrue(layouts.single().isLineEllipsized(0))
-        val icon = screen.onNodeWithTag("context-usage-icon", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val count = screen.onNodeWithText("123.4k", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertTrue(name.fetchSemanticsNode().boundsInRoot.right <= icon.left && icon.right <= count.left)
-        screen.runOnIdle { chat.value = empty }
-        screen.onNodeWithText(longName, useUnmergedTree = true).assertDoesNotExist()
-        screen.onNodeWithText("未绑定", useUnmergedTree = true).assertIsDisplayed()
+        screen.onNodeWithText("未绑定", useUnmergedTree = true).assertDoesNotExist()
+        val chinese = screen.activity.createConfigurationContext(Configuration(screen.activity.resources.configuration)
+            .apply { setLocale(Locale.SIMPLIFIED_CHINESE) })
+        val ratio = chinese.getString(R.string.context_used_of, "123400", "150000")
+        avatar.assertIsDisplayed().assert(hasStateDescription(chinese.getString(R.string.context_reported) + " · " + ratio))
+        val icon = avatar.fetchSemanticsNode().boundsInRoot
+        for (item in listOf(empty, bound, empty)) {
+            screen.runOnIdle { chat.value = item }
+            val title = chip.assertIsDisplayed().assertTextContains(item.title).fetchSemanticsNode().boundsInRoot
+            assertEquals(icon.center.x, title.center.x, 1f)
+            assertTrue(title.top < icon.bottom && icon.bottom < title.center.y)
+            assertEquals(icon, avatar.fetchSemanticsNode().boundsInRoot)
+            val layouts = mutableListOf<TextLayoutResult>()
+            screen.onNodeWithText(item.title, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals(item == bound, layouts.single().isLineEllipsized(0))
+        }
     }
 }

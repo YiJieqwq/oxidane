@@ -46,7 +46,7 @@ class FloatingChatChromeTest {
         assertEquals(label, expected, pixels / density, 1.5f)
     }
 
-    private fun checkHintLayout(shell: ComposeRect, startDp: Float, baselineDp: Float) {
+    private fun checkHintLayout(shell: ComposeRect, baselineDp: Float, folded: Boolean = false) {
         val hint = screen.onNode(hasAnyAncestor(hasTestTag("composer-capsule")) and hasText("Message ", substring = true), useUnmergedTree = true)
         val layouts = mutableListOf<TextLayoutResult>()
         hint.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
@@ -54,7 +54,8 @@ class FloatingChatChromeTest {
         assertEquals("Placeholder retains its original letter spacing", 0.5.sp, layout.layoutInput.style.letterSpacing)
         val box = hint.fetchSemanticsNode().boundsInRoot
         val baseline = box.top - shell.top + layout.firstBaseline
-        assertDp("placeholder start", startDp, box.left - shell.left)
+        if (folded) assertDp("placeholder center", 0f, box.center.x - shell.center.x)
+        else assertDp("placeholder start", 15f, box.left - shell.left)
         if (screen.activity.resources.configuration.fontScale == 1f) {
             assertDp("placeholder first baseline", baselineDp, baseline)
         }
@@ -67,14 +68,14 @@ class FloatingChatChromeTest {
         val panel = bounds("floating-header")
         val compact = bounds("composer-capsule")
         assertDp("compact height", 49.25f, compact.height)
-        checkHintLayout(compact, 48f, 30.5f)
+        checkHintLayout(compact, 30.5f, folded = true)
         assertDp("compact left margin", 35f, compact.left - panel.left)
         assertDp("compact right margin", 35f, panel.right - compact.right)
         val nav = screen.runOnIdle {
             ViewCompat.getRootWindowInsets(screen.activity.window.decorView)!!
                 .getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
         }
-        assertDp("compact bottom clearance", maxOf(35f, nav / density + 8f), root.bottom - compact.bottom)
+        assertDp("compact bottom clearance", maxOf(40f, nav / density + 28f), root.bottom - compact.bottom)
 
         screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction()).performClick()
         // Measure the keyboard edge independently of the composable. Wait for Android's IME resize to settle.
@@ -93,11 +94,12 @@ class FloatingChatChromeTest {
         }
         val expanded = bounds("composer-capsule")
         assertDp("expanded height", 94.25f, expanded.height)
-        checkHintLayout(expanded, 15f, 35f)
+        checkHintLayout(expanded, 35f)
         assertDp("expanded left margin", 12.25f, expanded.left - panel.left)
         assertDp("expanded right margin", 12.25f, panel.right - expanded.right)
         val shellBottom = screen.onNodeWithTag("composer-capsule", true).fetchSemanticsNode().boundsInWindow.bottom
         assertDp("space above IME", 12.25f, keyboardTop - shellBottom)
+        screen.onNodeWithTag("thread-indicator").assertDoesNotExist()
     }
 
     @Test fun visibleImeKeepsEmptyComposerExpandedAcrossWindowFocusLoss() {
@@ -308,10 +310,9 @@ class FloatingChatChromeTest {
                     assertShade("at composer bottom", pixel(x, capsule.bottom), .88f, .05f)
                     assertGradient("beside the composer", pixel(x, capsule.bottom + 3f * density), pixel(x, capsule.center.y))
                 }
-                val chrome = Color.parseColor(if (tone == MessageTone.Dark) "#262B2D" else "#303030")
+                val chrome = Color.parseColor("#303030")
                 assertEquals("$tone header remains above the fade", chrome, pixel(left.center.x, left.top + 7f * density))
-                val editorFill = if (tone == MessageTone.Dark) Color.parseColor("#1C1C1C") else chrome
-                assertEquals("$tone composer remains above the fade", editorFill, pixel(capsule.center.x, capsule.bottom - 6f * density))
+                assertEquals("$tone composer remains above the fade", chrome, pixel(capsule.center.x, capsule.bottom - 6f * density))
             }
             screen.runOnIdle {
                 vm.editMessage(messages[1].id, "短回复")

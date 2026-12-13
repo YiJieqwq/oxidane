@@ -179,13 +179,13 @@ internal fun TimelineSearchField(search: ThreadPageSearch, @StringRes hintRes: I
 
 /** The picker, message fades and insets see one dock, including the exposed part of the strip. */
 @Composable
-internal fun MorphingComposerSurface(modifier: Modifier, environment: @Composable (Modifier, @Composable () -> Unit) -> Unit, darkChat: Boolean,
+internal fun MorphingComposerSurface(modifier: Modifier, editorGestures: Modifier, environment: @Composable (Modifier, @Composable () -> Unit) -> Unit, darkChat: Boolean,
     shape: Shape, color: Color, fraction: Float, searching: Boolean,
     hasSearch: Boolean, search: @Composable () -> Unit, home: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val edge = if (darkChat) Modifier.chatControlEdge(shape) else Modifier.border(.66.dp, HubStyle.ComposerBorder, shape)
     environment(modifier) {
-        Surface(Modifier.fillMaxWidth().testTag("composer-capsule").then(edge), shape = shape, color = color,
+        Surface(Modifier.fillMaxWidth().testTag("composer-capsule").then(edge).then(editorGestures), shape = shape, color = color,
             contentColor = if (darkChat) HubStyle.DarkChatInk else colors.onSurface) {
             if (!hasSearch) {
                 home()

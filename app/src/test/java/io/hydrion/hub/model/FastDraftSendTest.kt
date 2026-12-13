@@ -166,7 +166,7 @@ class FastDraftSendTest : PlainChatFixture() {
         val archive = File(files, "S.zip")
         if (abandon) {
             screen.openConversationTimeline()
-            screen.onNodeWithContentDescription("Thread data management").performClick()
+            screen.onNodeWithTag("header-more-icon", true).performClick()
             screen.onNodeWithText("Export current thread").performClick()
             val host = shadowOf(screen.activity)
             var picker: Intent? = null

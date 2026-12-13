@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
@@ -74,6 +75,7 @@ import io.hydrion.hub.ui.composer.ComposerImePush
 import io.hydrion.hub.ui.composer.pushComposerOnContact
 import io.hydrion.hub.ui.composer.pushToolsOnContact
 import io.hydrion.hub.ui.composer.HubComposer
+import io.hydrion.hub.ui.composer.connectionInfo
 import io.hydrion.hub.ui.composer.rememberWorkspacePanel
 import io.hydrion.hub.ui.composer.rememberToolsPageState
 import io.hydrion.hub.ui.composer.ModelEditorComposerBridge
@@ -240,7 +242,7 @@ private fun Workspace(vm: HubViewModel) {
         vm.newConversation()
     }
     val drawerOpening = drawer.isOpen || (current.mode == Mode.Chat && drawer.targetValue == DrawerValue.Open)
-    val contextCovered = drawerOpening || environmentSettings || settings || workspaceActive || toolsActive || chatPicker.page != null || editVisit != null ||
+    val contextCovered = drawerOpening || environmentSettings || settings || toolsActive || chatPicker.page != null || editVisit != null ||
         assistantEditor != null || renameId != null || deleteId != null || configure
     LaunchedEffect(contextWindow, contextCovered) { if (contextCovered) contextWindow.open = false }
     BackHandler(enabled = !settings && (drawerOpening || find.open)) {
@@ -304,8 +306,12 @@ private fun Workspace(vm: HubViewModel) {
             val imeInsets = imePush.layoutInsets
             val hostImeInsets = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
                 WindowInsets(bottom = imeInsets.getBottom(LocalDensity.current)) else imeInsets
-            val workspaceInput = if (chatPicker.page == ChatModelPickerState.Page.Controls)
-                chatPicker.effortTouches.workspace(Modifier, chatPicker) else Modifier
+            val workspaceInput = when {
+                workspacePanel.expanded -> workspacePanel.touches.workspace(Modifier, workspacePanel::close)
+                chatPicker.page == ChatModelPickerState.Page.Controls ->
+                    chatPicker.effortTouches.workspace(Modifier, chatPicker::dismissEffort)
+                else -> Modifier
+            }
             val detailBackActive = pager.settledPage > 0 && !contextCovered && !contextWindow.open && !find.open
             val search = timelineSearch.takeIf { pager.settledPage == 1 }
             Box(
@@ -320,40 +326,40 @@ private fun Workspace(vm: HubViewModel) {
                     else -> null
                 }
                 val covered = panelClock != null || workspaceActive
-                val allowSwipe = !contextCovered && !contextWindow.open && !find.open && !modelBrowse.active
+                val allowNavigation = !contextCovered && !find.open && !modelBrowse.active
+                val allowSwipe = allowNavigation && !contextWindow.open && !workspaceActive
                 val changingPage by remember(pager) { derivedStateOf { pager.changingPage } }
                 ChatComposerLayers(
                     ime = imeInsets,
                     modifier = Modifier.fillMaxSize().then(if (changingPage) Modifier.clearAndSetSemantics { } else Modifier),
                     sharePageIme = current.mode == Mode.Chat,
+                    holdReadingPosition = chatPicker.hasControls || chatPicker.controlsVisible,
                     panelEntryImePx = if (covered) panelClock?.entryImeHeight ?: 0 else null, dockKey = chatPicker,
-                    trackPickerAnchor = { editVisit == null && (chatPicker.page != null || modelBrowse.active || chatPicker.drawingBubble) },
+                    trackPickerAnchor = { editVisit == null && (chatPicker.page == ChatModelPickerState.Page.Options || chatPicker.drawingBubble) },
                     picker = if (current.mode == Mode.Chat && !toolsActive && !workspaceActive) {
-                        { ChatModelPicker(providers, chatPicker, chatOverride = current.modelRoutes?.get(Mode.Chat), suspended = editVisit != null, hideForReturn = returning,
+                        { ChatModelPicker(providers, chatPicker, suspended = editVisit != null, hideForReturn = returning,
                             modelBrowseProgress = { modelBrowse.progress }, modifier = Modifier.fillMaxSize().windowInsetsPadding(hostImeInsets)) }
                     } else null,
-                    panelDismissLayer = if (covered) ({
-                        val label = stringResource(if (workspaceActive) R.string.workspace_collapse else R.string.chat_tools_back)
+                    panelDismissLayer = if (panelClock != null) ({
+                        val label = stringResource(R.string.chat_tools_back)
                         val backdrop = Modifier.fillMaxSize().drawBehind {
-                            val p = maxOf(panelClock?.progress ?: 0f, workspacePanel.progress)
-                            drawRect(Color.Black.copy(alpha = .45f * p))
+                            drawRect(Color.Black.copy(alpha = .45f * panelClock.progress))
                         }.testTag("composer-panel-dismiss")
                             .pushToolsOnContact(toolsPage.takeIf { toolsActive && !workspaceActive }) { chatPicker.composerBounds }
                         Spacer(backdrop.clickable(
                             interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = label
                         ) {
                             when {
-                                workspaceActive -> workspacePanel.close()
                                 toolsActive -> toolsPage?.close()
                                 else -> chatPicker.dismiss()
                             }
                         })
                     }) else null,
-                    aboveComposer = if (current.mode == Mode.Chat && (state.modeLocked || pager.currentPage != 0) && !contextCovered) ({
+                    aboveComposer = if (current.mode == Mode.Chat && !contextCovered) ({
                         ContextWindowOverlay(contextWindow, Modifier.fillMaxSize()) { scroll ->
                             ThreadOverview(current, state.composerAssistantName, environmentName, reading, scroll,
                                 configureAgent = threadAgent?.let { owner -> { configureAgent(owner.id) } },
-                                rename = { contextWindow.open = false; renameId = current.id },
+                                rename = if (state.modeLocked) ({ contextWindow.open = false; renameId = current.id }) else null,
                                 manageEnvironment = if (load == WorkspaceLoad.Ready) ({
                                     contextWindow.open = false
                                     environmentSettings = true
@@ -376,6 +382,7 @@ private fun Workspace(vm: HubViewModel) {
                                     HubComposer(vm, state, chipLabel, selection.available,
                                         imePush = imePush,
                                         workspacePanel = workspacePanel, environmentName = environmentName,
+                                        connection = connectionInfo(selectedEntry, turn, input),
                                         stripInput = if (current.mode == Mode.Chat)
                                             Modifier.chatPageDrag(pager, enabled = allowSwipe && !covered && !awayFromChat)
                                         else Modifier,
@@ -434,7 +441,7 @@ private fun Workspace(vm: HubViewModel) {
                     },
                 ) { timelineDock ->
                     Scaffold(
-                        modifier = Modifier.fillMaxSize().behindToolsPage(covered)
+                        modifier = Modifier.fillMaxSize().behindToolsPage(panelClock != null)
                             .chatPageSwipe(pager, current.mode == Mode.Chat && allowSwipe),
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
                         topBar = {
@@ -447,7 +454,7 @@ private fun Workspace(vm: HubViewModel) {
                                         onPage = { openThreadPage(it) },
                                         onExportThread = if (vm.threadStore != null && load == WorkspaceLoad.Ready &&
                                             state.history.any { it.id == current.id }) ({ exportThread(current.id) }) else null,
-                                        environmentName = environmentName,
+                                        assistant = assistant,
                                         onMode = vm::setMode, onNew = ::newChat,
                                         onDrawer = { focus.clearFocus(); drawerScope.launch { drawer.open() } },
                                         onRename = { renameId = current.id }, onPin = { vm.togglePin(current.id) },
@@ -500,6 +507,19 @@ private fun Workspace(vm: HubViewModel) {
                 // Side pages leave the first Back to the IME. If Back reaches the activity
                 // while the IME is still visible, finish dismissing it without navigating.
                 val imeVisible = WindowInsets.isImeVisible
+                // This belongs to the screen, not the moving keyboard or editor.
+                if (current.mode == Mode.Chat && !imeVisible && imeInsets.getBottom(density) <= navigation.getBottom(density)
+                    && panelClock == null && editVisit == null && !find.open) {
+                    Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().height(28.dp)
+                        .clipToBounds(), contentAlignment = Alignment.Center) {
+                        val timeline = pager.settledPage == 1
+                        PageIndicator("thread-indicator", stringResource(if (timeline) R.string.status_back
+                            else R.string.conversation_timeline), (-pager.getOffsetDistanceInPages(0)).coerceIn(0f, 1f),
+                            Modifier.size(56.dp, 28.dp)) {
+                            if (!changingPage) openThreadPage(if (timeline) 0 else 1)
+                        }
+                    }
+                }
                 BackHandler(enabled = detailBackActive) {
                     if (imeVisible || ime.getBottom(density) > navigation.getBottom(density)) {
                         keyboard?.hide()

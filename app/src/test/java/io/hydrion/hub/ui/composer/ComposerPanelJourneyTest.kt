@@ -211,8 +211,8 @@ class ComposerPanelJourneyTest {
     private val workspaceBacking = 0xFF1B1B1B.toInt()
     private val toolsBacking = 0xFF353535.toInt()
     private val lightMessageBacking = 0xFF303030.toInt()
-    private val editorRim = 0xFF252525.toInt()
-    private val controlRim = 0xFF252525.toInt()
+    private val editorRim = 0xFF414141.toInt()
+    private val controlRim = 0xFF414141.toInt()
     private val editorHint = 0xFFAFAFAF.toInt()
     private val lightMessageRim = 0xFF4F4F4F.toInt()
 
@@ -237,7 +237,7 @@ class ComposerPanelJourneyTest {
         else {
             tag("chat-model-trigger").performClick()
             if (!ui.mainClock.autoAdvance) {
-                // The effort popup draws and positions its hit area on Android layout frames.
+                // Let the embedded controls finish their reveal before tapping the model name.
                 val clock = ui.mainClock
                 clock.advanceTimeByFrame()
                 val finish = clock.currentTime + PickerBubbleMotionMillis
@@ -811,12 +811,11 @@ class ComposerPanelJourneyTest {
         assertEquals(selection, editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
     }
 
-    @Test fun retiringEffortPickerScalesItsPaintedControlsAndReopensAtMax() {
+    @Test fun inlineEffortRevealsAboveTheEditorAndReversesAtMax() {
         val model = ProviderModel("motion-flash", "V4.1 Flash", listOf(Capability("effort", "Effort", listOf("Low", "High", "Max"))))
         val provider = deepSeekProvider.copy(id = "motion-fixture", models = listOf(model))
-        // The retiring popup is translucent. Isolate its painted controls from the seeded reply's version arrows.
-        ui.onNode(hasContentDescription(ui.activity.getString(R.string.drawer_new)) and
-            hasAnyAncestor(hasTestTag("header-actions-capsule"))).performClick()
+        tag("header-actions-capsule").performTouchInput { click() }
+        ui.onNodeWithText(ui.activity.getString(R.string.drawer_new)).performClick()
         ui.onNodeWithContentDescription(ui.activity.getString(R.string.turn_previous)).assertDoesNotExist()
         ui.runOnIdle {
             assertTrue(vm.state.value.current.messages.isEmpty())
@@ -830,8 +829,12 @@ class ComposerPanelJourneyTest {
         tag("chat-model-name").assertTextEquals(model.name)
         rail.performTouchInput { click(Offset(width * .97f, centerY)) }
         tag("chat-model-effort-title").assertTextEquals("Max")
-        val open = bounds("chat-picker-bubble")
-        assertTrue("The open picker clears the environment", open.bottom < checkEnvironmentDock().top)
+        val open = bounds("composer-model-tray")
+        val row = bounds("composer-action-row")
+        assertTrue(shell.contains(open.center))
+        assertTrue(open.bottom <= bounds("composer-editable-text").top)
+        tag("chat-picker-bubble").assertDoesNotExist()
+        tag("composer-environment").assertIsNotDisplayed()
         val track = bounds("chat-model-effort")
         val dp = ui.density.density
         val knob = Offset(track.right - 27f * dp, track.center.y)
@@ -870,33 +873,27 @@ class ComposerPanelJourneyTest {
         try {
             trigger.performTouchInput { click(center) }
             clock.advanceTimeByFrame()
-            tag("chat-model-card").assertDoesNotExist() // the outgoing drawing has no active controls
-            for (step in listOf(80L, 48L)) {
+            ui.onNodeWithTag("chat-model-card").assertDoesNotExist()
+            var height = open.height
+            for (step in listOf(32L, 16L)) {
                 clock.advanceTimeBy(step)
-                ui.waitForIdle() // PixelCopy samples Android's draw, separately scheduled from Compose's clock.
-                val shell = bounds("chat-picker-bubble")
-                val scale = minOf(shell.width / open.width, shell.height / open.height)
-                assertTrue("Mid-exit frame $shell", scale in 0.36f..0.94f)
-                fun project(point: Offset) = shell.center + (point - open.center) * scale
+                ui.waitForIdle()
+                val tray = bounds("composer-model-tray")
+                assertTrue("Tray height decreases from $height to $tray", tray.height > 0f && tray.height < height)
+                assertEquals("No scaling at the sides", open.width, tray.width, 1f)
+                assertEquals(row, bounds("composer-action-row"))
+                assertTrue(tray.bottom <= bounds("composer-editable-text").top)
                 val frame = windowFrame()
-                capture("effort-max-close-$step", frame)
-                for ((name, area) in areas) {
-                    val region = Rect(project(area.topLeft), project(area.bottomRight))
-                    val ink = painted(region, frame, name, shell)
-                    val before = original.getValue(name)
-                    val expected = Rect(project(before.topLeft), project(before.bottomRight))
-                    assertFalse("$name disappeared at scale $scale in $region", ink.isEmpty)
-                    assertEquals("$name left", expected.left, ink.left, 3f)
-                    assertEquals("$name right", expected.right, ink.right, 3f)
-                    assertEquals("$name top", expected.top, ink.top, 3f)
-                    assertEquals("$name bottom", expected.bottom, ink.bottom, 3f)
-                    if (name == "thumb") println("Effort shell width=${shell.width}, scale=$scale, Max thumb=${ink.width} x ${ink.height} px")
+                val label = areas.getValue("level").translate(tray.topLeft - open.topLeft)
+                if (label.bottom <= tray.bottom) {
+                    val title = painted(label, frame, "level", tray)
+                    assertEquals("The title keeps its type size", original.getValue("level").width, title.width, 3f)
                 }
+                height = tray.height
             }
-            val retiring = bounds("chat-picker-bubble")
             trigger.performTouchInput { click(center) }
             clock.advanceTimeBy(96)
-            assertTrue("Reverse from the shrinking frame", bounds("chat-picker-bubble").width > retiring.width)
+            assertTrue("Reverse from the moving edge", bounds("composer-model-tray").height > height)
         } finally { clock.autoAdvance = true }
         tag("chat-model-effort-title").assertTextEquals("Max")
         rail.performTouchInput { swipe(Offset(width * .97f, centerY), Offset(width * .03f, centerY), 320) }
@@ -923,7 +920,9 @@ class ComposerPanelJourneyTest {
     // Sample the shell itself at an inset that misses both its children and the border.
     // This observes the composited Android frame while the Compose clock is paused.
     private data class ShellInk(val fill: Int, val height: Int)
-    private fun shellInk(x: Int): ShellInk {
+    private fun shellInk(): ShellInk {
+        // Sample the moving 6 dp shell margin, never the independent inset tray.
+        val x = (shell.left + 4 * ui.density.density).roundToInt()
         val bitmap = windowFrame()
         val color = backingPixel(shell, bitmap)
         var run = 0
@@ -939,8 +938,7 @@ class ComposerPanelJourneyTest {
         val clock = ui.mainClock
         val original = shell
         val header = bounds("floating-header")
-        val x = (original.left + 4 * host.resources.displayMetrics.density).roundToInt()
-        val parkedInk = shellInk(x).height
+        val parkedInk = shellInk().height
         assertTrue(parkedInk > original.height / 2)
         editor.performTextInputSelection(selection)
         tag("chat-model-trigger").performClick()
@@ -961,17 +959,18 @@ class ComposerPanelJourneyTest {
             assertEquals(original.bottom, half.bottom, 1f)
             val middleRail = drawn("chat-model-providers")
             val middleTools = drawn("composer-action-row")
-            val beforeBack = shellInk(x)
+            val beforeBack = shellInk()
             val intermediate = beforeBack.height
             assertTrue("The drawn shell must grow: $parkedInk → $intermediate", intermediate > parkedInk + 20)
             back()
             assertEquals("The rail keeps its pose at reversal", middleRail, drawn("chat-model-providers"))
             assertEquals("The composer buttons keep their pose at reversal", middleTools, drawn("composer-action-row"))
-            assertEquals("Back keeps both the current height and paint", beforeBack, shellInk(x))
+            assertEquals("Back keeps both the current height and paint", beforeBack, shellInk())
             clock.advanceTimeByFrame()
             ui.waitForIdle()
+            assertEquals("The rim remains on the reversal frame", half, shell)
             assertEquals("A stale opening tick must not grow the shell after Back",
-                intermediate.toFloat(), shellInk(x).height.toFloat(), 3f)
+                intermediate.toFloat(), shellInk().height.toFloat(), 3f)
             repeat(6) { i ->
                 clock.advanceTimeByFrame()
                 ui.waitForIdle()
@@ -981,7 +980,7 @@ class ComposerPanelJourneyTest {
             assertTrue("The strip retreats through the lower edge", retreatingRail.top > middleRail.top)
             assertTrue("The strip shrinks back towards its center", retreatingRail.width < middleRail.width && retreatingRail.height < middleRail.height)
             assertTrue("The old buttons return from below", drawn("composer-action-row").center.y < middleTools.center.y)
-            assertTrue("The drawn shell recedes from $intermediate", shellInk(x).height < intermediate)
+            assertTrue("The drawn shell recedes from $intermediate", shellInk().height < intermediate)
         } finally { clock.autoAdvance = true }
         tag("chat-model-list").assertDoesNotExist()
         assertEquals(original, shell)
@@ -1552,12 +1551,14 @@ class ComposerPanelJourneyTest {
             tag("chat-model-select").assertIsDisplayed()
         }
         begin()
+        val atControls = shell
+        assertTrue(atControls.height > raised.height)
         clock.autoAdvance = false
         try {
             tag("chat-model-select").performClick()
             keyboard(155)
             clock.advanceTimeBy(64)
-            assertEquals("Waiting for the real IME", raised.height, shell.height, 2f)
+            assertEquals("Waiting for the real IME", atControls.height, shell.height, 2f)
             back()
             clock.advanceTimeBy(64)
             keyboard(260)
@@ -2217,22 +2218,22 @@ class ComposerPanelJourneyTest {
         val folded = shell
         val point = Offset(closed.left + closed.width * .23f, closed.center.y)
         val start = vm.state.value
-        strip.assertHasClickAction().assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand))
-        val grip = bounds("workspace-grip")
-        assertEquals(closed.center.x, grip.center.x, 1f)
-        assertTrue(grip.top >= closed.top && grip.bottom < closed.center.y)
+        strip.assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand))
+        tag("status-environment").assertHasClickAction()
+        tag("status-network").assertHasClickAction()
+        tag("workspace-grip").assertDoesNotExist()
 
         fun press(p: Offset) = root.performTouchInput { down(p); advanceEventTime(240) }
         fun move(p: Offset, dy: Float): Float {
             root.performTouchInput { moveTo(p + Offset(0f, dy * dp), 96) }
             ui.waitForIdle()
-            return bounds("workspace-grip").top
+            return bounds("composer-environment").top
         }
         fun release() = root.performTouchInput { advanceEventTime(250); up() }
         press(point)
         val peek = move(point, -36f)
         capture("workspace-peek")
-        assertTrue("Opening starts on the strip ($peek vs ${grip.top}, dp=$dp)", peek < grip.top - 12 * dp)
+        assertTrue("Opening starts on the strip ($peek vs ${closed.top}, dp=$dp)", peek < closed.top - 12 * dp)
         ui.onNodeWithTag("panel-action:Environment").assertDoesNotExist()
         release()
         tag("workspace-page").assertDoesNotExist()
@@ -2249,11 +2250,11 @@ class ComposerPanelJourneyTest {
         release()
         strip.assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Collapse))
         val raised = checkEnvironmentDock()
-        assertEquals("Two compact rows with padding", 84f, (closed.top - raised.top) / dp, 1f)
+        assertEquals("Shortcuts and two compact rows with padding", 120f, (closed.top - raised.top) / dp, 1f)
         ui.onNodeWithTag("panel-action:Environment").assertIsDisplayed()
         ui.onNodeWithTag("panel-action:Files").assertIsNotEnabled()
         capture("workspace-empty")
-        val handle = bounds("workspace-grip").center
+        val handle = raised.center
         press(handle)
         val a = move(handle, 32f)
         val b = move(handle, 72f)
@@ -2290,10 +2291,10 @@ class ComposerPanelJourneyTest {
         if (editor.fetchSemanticsNode().config[SemanticsProperties.Focused]) back()
         tag("chat-composer-attach").performClick()
         tag("chat-attachments-page").assertIsDisplayed()
-        strip.performClick()
+        tag("status-environment").performClick()
         ui.onNodeWithTag("panel-action:Environment").assertIsDisplayed()
-        ui.onNodeWithTag("chat-attachments-page").assertDoesNotExist()
-        tapOutside(Offset(20f, 80f))
+        ui.onNodeWithTag("chat-attachments-page").assertIsDisplayed()
+        tag("status-back").performTouchInput { click() }
         tag("workspace-page").assertDoesNotExist()
         tag("chat-attachments-page").assertIsDisplayed()
         back()
@@ -2312,7 +2313,7 @@ class ComposerPanelJourneyTest {
         tag("workspace-page").assertDoesNotExist()
         tag("page-search-editor").performTextReplacement("models")
         val dock = checkEnvironmentDock()
-        val start = bounds("workspace-grip").center
+        val start = bounds("status-environment").center
         ui.onRoot().performTouchInput {
             down(start)
             advanceEventTime(250)
@@ -2321,14 +2322,14 @@ class ComposerPanelJourneyTest {
         }
         tag("workspace-page").assertIsDisplayed()
         tag("panel-action:Environment").assertIsDisplayed()
-        tag("workspace-grip").performTouchInput { click() }
+        tag("status-back").performTouchInput { click() }
         assertEquals(dock, checkEnvironmentDock())
         tag("page-search-editor").assertTextContains("models")
         tag("header-previous-page").performTouchInput { click() }
         tag("thread-timeline").assertDoesNotExist()
         editor.assertTextEquals(draft)
 
-        strip.performClick()
+        tag("status-environment").performClick()
         swipeToTimeline()
         tag("workspace-page").assertIsDisplayed()
         back()
@@ -2336,7 +2337,7 @@ class ComposerPanelJourneyTest {
         editor.assertTextEquals(draft)
     }
 
-    @Test fun workspaceNameKeepsTheStatusDotAtItsTrailingEdgeWhenEllipsized() {
+    @Test fun workspaceStatusStaysOnTheIconWhenTheNameIsEllipsized() {
         val title = "Very long offline workspace ".repeat(4)
         // Component-level palette check. The chat journeys below use the real runtime check.
         for (ready in listOf(true, false, null)) {
@@ -2353,9 +2354,11 @@ class ComposerPanelJourneyTest {
             } else {
                 val dot = bounds("workspace-status")
                 val dp = ui.density.density
-                assertEquals(6f * dp, dot.left - name.right, 1f)
+                val icon = bounds("workspace-icon")
+                assertTrue(dot.right < name.left && dot.center.x > icon.center.x && dot.center.y > icon.center.y)
+                assertEquals(icon.right - 2 * dp, dot.center.x, 1f)
+                assertEquals(icon.bottom - 2 * dp, dot.center.y, 1f)
                 assertEquals(6f * dp, dot.width, 1f)
-                assertEquals(name.center.y, dot.center.y, 1f)
                 val pixel = windowFrame().getPixel(dot.center.x.roundToInt(), dot.center.y.roundToInt())
                 assertEquals(if (ready) 0xFF73C878.toInt() else 0xFFFF7474.toInt(), pixel)
             }
@@ -2364,7 +2367,7 @@ class ComposerPanelJourneyTest {
 
     private fun checkEnvironmentHidden() {
         tag("composer-environment").assertIsNotDisplayed()
-        tag("workspace-grip").assertIsNotDisplayed()
+        tag("workspace-grip").assertDoesNotExist()
         tag("workspace-page").assertDoesNotExist()
         ui.onNodeWithTag("composer-environment").assertDoesNotExist()
     }
@@ -2408,7 +2411,7 @@ class ComposerPanelJourneyTest {
     }
 
     private fun selectWorkspace(choiceLabel: String, expectedName: String = choiceLabel) {
-        tag("composer-environment").performClick()
+        tag("status-environment").performClick()
         tag("panel-action:Environment").performClick()
         val choice = hasText(choiceLabel) and hasClickAction() and hasAnyAncestor(isDialog())
         ui.waitUntil(5_000) { ui.onAllNodes(choice).fetchSemanticsNodes().isNotEmpty() }
@@ -2435,7 +2438,12 @@ class ComposerPanelJourneyTest {
         back()
         ui.runOnIdle { vm.setDraft("") }
         for (mode in listOf(Mode.Chat, Mode.Image, Mode.Chat)) {
-            ui.onNode(hasText(mode.name) and hasAnyAncestor(hasTestTag("floating-header"))).performClick()
+            if (mode != vm.state.value.current.mode) {
+                tag("header-actions-capsule").performTouchInput { click() }
+                val option = if (mode == Mode.Image) R.string.header_image_mode else R.string.drawer_chat
+                ui.onNode(hasText(ui.activity.getString(option)) and hasAnyAncestor(isPopup())).performClick()
+                ui.runOnIdle { assertEquals(mode, vm.state.value.current.mode) }
+            }
             waitForEnvironment(name)
             val strip = checkEnvironmentDock()
             assertEquals(size.height, strip.height, 0f)
@@ -2449,13 +2457,9 @@ class ComposerPanelJourneyTest {
             assertTrue(layouts.single().isLineEllipsized(0))
             val frame = windowFrame()
             assertTwoPixelChatRim(frame, shell.roundToIntRect(), mode.name, editorRim, editorBacking)
-            for (item in Mode.entries) {
-                val tab = ui.onNode(hasText(item.name) and hasAnyAncestor(hasTestTag("floating-header")))
-                    .fetchSemanticsNode().boundsInWindow
-                assertEquals("$item selection on the mode switch",
-                    if (item == mode) 0xFF1B1B1B.toInt() else controlBacking,
-                    frame.getPixel(tab.center.x.roundToInt(), (tab.top + 4f * ui.density.density).roundToInt()))
-            }
+            tag("header-assistant-avatar").assertIsDisplayed()
+            assertEquals(shell.center.x, bounds("conversation-chip").center.x, 1f)
+            assertTrue(bounds("workspace-label").right < bounds("connection-label").left)
             checkSendColors(false)
             capture("web-narrow-$mode")
             if (mode == Mode.Image) {
@@ -2614,7 +2618,7 @@ class ComposerPanelJourneyTest {
             assertEquals("$density $name workspace strip", workspaceBacking, backingPixel(strip, frame))
             assertTwoPixelChatRim(frame, bounds.roundToIntRect(), "$density $name editor", editorRim, editorBacking)
             if (name == "folded") {
-                for (id in listOf("header-drawer-capsule", "conversation-chip", "header-actions-capsule")) {
+                for (id in listOf("header-drawer-capsule", "header-actions-capsule")) {
                     val capsule = tag(id).fetchSemanticsNode().boundsInWindow.roundToIntRect()
                     assertTwoPixelChatRim(frame, capsule, "$density $id", controlRim, controlBacking)
                 }
@@ -2622,6 +2626,9 @@ class ComposerPanelJourneyTest {
             if (empty) {
                 val label = ui.onNodeWithText(hint, useUnmergedTree = true).assertIsDisplayed()
                 assertEquals("$name placeholder ink", editorHint, textColor(label))
+                val text = label.fetchSemanticsNode().boundsInRoot
+                if (name == "folded") assertEquals("Horizontal prompt centre", bounds.center.x, text.center.x, ui.density.density)
+                else assertEquals("Expanded prompt starts at the text inset", bounds.left + 15f * ui.density.density, text.left, 1f)
             } else {
                 ui.onNodeWithText(hint, useUnmergedTree = true).assertDoesNotExist()
                 assertEquals("Typed draft ink", 0xFFEDEDED.toInt(), textColor(editor.assertTextEquals(draft)))
@@ -2732,7 +2739,7 @@ class ComposerPanelJourneyTest {
             keyboard(260, navDp)
             editor.assertTextEquals(draft).assertIsFocused()
             if (panel == "tools") {
-                tag("composer-environment").performClick()
+                tag("status-environment").performClick()
                 tag("panel-action:Environment").performTouchInput { click() }
                 ui.onNode(hasText(ui.activity.getString(R.string.panel_choose)) and hasAnyAncestor(isDialog())).assertIsDisplayed()
                 val dialogWindow = ui.runOnUiThread { requireNotNull(ShadowDialog.getLatestDialog()?.window) }
@@ -2967,35 +2974,292 @@ class ComposerPanelJourneyTest {
     }
 
     @Test @Config(qualifiers = "zh-rCN-w320dp-h720dp-night-xxhdpi")
-    fun workspaceGripFollowsTheComposerWidthWithoutShrinkingItsHitArea() {
+    fun statusTargetsFollowTheComposerAndLeaveSettingsClearOnANarrowScreen() {
         val dp = ui.density.density
         ui.runOnIdle { vm.setDraft("") }
-        val folded = shell
-        val compact = drawn("workspace-grip")
+        val compact = checkEnvironmentDock()
+        tag("workspace-grip").assertDoesNotExist()
         editor.performClick()
         keyboard(260)
-        val wide = shell
-        val full = drawn("workspace-grip")
-        assertEquals(30f * dp, full.width, 1f)
-        assertEquals(full.width * folded.width / wide.width, compact.width, 1f)
-        assertTrue(compact.width < full.width)
-        assertEquals(3f * dp, compact.height, 1f)
-        assertEquals(full.height, compact.height, .1f)
-        assertEquals(folded.center.x, compact.center.x, 1f)
+        val full = checkEnvironmentDock()
+        assertTrue(full.width > compact.width)
+        assertEquals(full.width, bounds("status-environment").width + bounds("status-network").width, 1f)
         keyboard(0)
         if (editor.fetchSemanticsNode().config[SemanticsProperties.Focused]) back()
-        assertEquals(compact.width, drawn("workspace-grip").width, 1f)
-        val touch = drawn("workspace-grip").center + Offset(21f * dp, 0f)
-        chatRoot.performTouchInput { click(touch) }
+        assertEquals(compact.width, checkEnvironmentDock().width, 1f)
+        tag("status-environment").performTouchInput { click() }
         tag("workspace-page").assertIsDisplayed()
-        assertEquals(compact.width, drawn("workspace-grip").width, 1f)
-        val close = drawn("workspace-grip").center + Offset(21f * dp, 0f)
-        chatRoot.performTouchInput { click(close) }
+        val settings = bounds("panel-action:Settings")
+        assertEquals(30 * dp, settings.width, 1f)
+        assertTrue(settings.top >= bounds("status-back").bottom)
+        chatRoot.performTouchInput { click(settings.topLeft + Offset(dp, dp)) }
+        ui.onNode(isDialog()).assertIsDisplayed()
+        tag("workspace-page").assertIsDisplayed()
+        ui.runOnUiThread { requireNotNull(ShadowDialog.getLatestDialog()).onBackPressed() }
+        tag("status-back").performTouchInput { click() }
         tag("workspace-page").assertDoesNotExist()
         tag("chat-composer-attach").performClick()
         checkEnvironmentDock()
-        assertEquals(30f * dp, drawn("workspace-grip").width, 1f)
+        tag("status-network").assertIsDisplayed()
         assertEquals(40f * dp, drawn("chat-attachments-grip").width, 1f)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun statusPanelOpensEitherHalfAndPagesIndependentlyOfTheThread() {
+        fun preview(name: String) = capture(name, directory = "OXIDANE_STATUS_PREVIEW_DIR")
+        fun frame(ime: Int) = ui.runOnUiThread {
+            val height = (ime * host.resources.displayMetrics.density).roundToInt()
+            val top = WindowInsetsCompat.Type.statusBars()
+            val insets = WindowInsetsCompat.Builder(keyboardInsets(height, 24))
+                .setInsets(top, Insets.of(0, 144, 0, 0)).setVisible(top, true).build()
+            ViewCompat.dispatchApplyWindowInsets(host, insets)
+        }
+        ui.runOnIdle {
+            val assistant = vm.state.value.assistants.single()
+            check(vm.updateAssistant(assistant.id, "北辰", "✦", "", null))
+            vm.newConversation()
+        }
+        val id = ui.seedStoppedReply(vm, "为什么南极的日落这么长？", "Oxidane", search = "禁用", imageTool = "禁用")
+        ui.runOnIdle {
+            check(vm.editMessage(id, "在南极点，太阳每天几乎沿着地平线绕一圈。它的高度随季节缓慢变化，所以一次日落可以持续好几天。"))
+            vm.rename(vm.state.value.current.id, "南极的日落")
+            val model = ProviderModel("status", "6.2 Astra", listOf(Capability("effort", "Effort", listOf("Low", "High", "Max"))))
+            vm.providers.save(Provider("status", Mode.Chat, "OpenAI", ChatProtocol.ResponsesWebSocket.label,
+                "https://api.openai.com/v1", listOf(model)), "", null)
+            vm.providers.configure(Mode.Chat, RemoteModel("status", "status"), mapOf("effort" to "High"))
+            vm.setDraft("")
+        }
+        frame(0)
+        createWorkspace("Oxidane")
+        selectWorkspace("Oxidane")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("workspace-status", true).fetchSemanticsNodes().isNotEmpty() }
+        tag("status-back").performTouchInput { click() }
+        tag("header-assistant-avatar").assertContentDescriptionEquals("北辰")
+        ui.onNodeWithTag("conversation-chip").assertTextContains("南极的日落")
+        val dock = checkEnvironmentDock()
+        val original = shell
+        val avatar = bounds("header-assistant-avatar")
+        val title = bounds("conversation-chip")
+        assertEquals(shell.center.x, avatar.center.x, 1f)
+        assertEquals(shell.center.x, title.center.x, 1f)
+        assertEquals(64f * ui.density.density, avatar.width, 1f)
+        assertEquals(avatar.width, avatar.height, 1f)
+        assertEquals(bounds("header-actions-capsule").top, avatar.top, 1f)
+        assertEquals(38f * ui.density.density, title.height, 1f)
+        assertEquals(6f * ui.density.density, avatar.bottom - title.top, 1f)
+        tag("status-network").assert(hasContentDescription("网络连接, WebSocket")).assert(hasStateDescription("空闲"))
+        assertEquals(editorBacking, backingPixel(shell))
+        assertEquals(16f, bounds("connection-icon").width / ui.density.density, .2f)
+        val footer = bounds("thread-indicator")
+        val hint = ui.onNodeWithText("Message 北辰", useUnmergedTree = true)
+        assertEquals(shell.center.x, hint.fetchSemanticsNode().boundsInRoot.center.x, 1f)
+        // At 3x density the reference has a 132px round button and a ~190px avatar.
+        assertEquals(132f, bounds("header-actions-capsule").width, 1f)
+        assertEquals(180f, avatar.top, 1f)
+        assertEquals(468f, title.bottom, 1f)
+        preview("01-chat")
+        tag("status-environment").performTouchInput { click() }
+        assertEquals(dock.center.x, bounds("workspace-label").center.x, 1f)
+        tag("connection-label").assertIsNotDisplayed()
+        tag("workspace-grip").assertDoesNotExist()
+        val first = checkEnvironmentDock()
+        assertEquals("Opening environment leaves the editor fill untouched", editorBacking, backingPixel(shell))
+        tag("composer-panel-dismiss").assertDoesNotExist()
+        assertEquals(footer, bounds("thread-indicator"))
+        preview("02-environment")
+        tag("workspace-page").performTouchInput { swipeLeft() }
+        tag("connection-page").assertIsDisplayed()
+        tag("thread-timeline").assertDoesNotExist()
+        tag("workspace-label").assertIsNotDisplayed()
+        assertEquals(dock.center.x, bounds("connection-label").center.x, 1f)
+        assertEquals(first, checkEnvironmentDock())
+        assertEquals(original, shell)
+        for (value in listOf("空闲", "Responses", "OpenAI")) {
+            ui.onNode(hasText(value) and hasAnyAncestor(hasTestTag("connection-page")), true).assertIsDisplayed()
+        }
+        assertEquals("Opening connection leaves the editor fill untouched", editorBacking, backingPixel(shell))
+        preview("03-connection")
+        tag("composer-environment").performTouchInput { swipeRight() }
+        tag("panel-action:Environment").assertIsDisplayed()
+        tag("status-indicator").performTouchInput { click() }
+        tag("connection-page").assertIsDisplayed()
+        tag("status-back").performTouchInput { click() }
+        assertEquals(dock, checkEnvironmentDock())
+        tag("status-network").performTouchInput { click() }
+        tag("connection-page").assertIsDisplayed()
+        back()
+        tag("status-network").performTouchInput {
+            down(center); advanceEventTime(640)
+            moveBy(Offset(0f, -100f * ui.density.density), 260)
+            advanceEventTime(180); up()
+        }
+        tag("connection-page").assertIsDisplayed()
+        tag("workspace-page").performTouchInput { swipeRight() }
+        tag("panel-action:Environment").assertIsDisplayed()
+        tag("status-back").performTouchInput { click() }
+        editor.performClick()
+        frame(260)
+        editor.assertIsFocused()
+        assertTrue(shell.top < original.top && shell.width > original.width)
+        tag("thread-indicator").assertDoesNotExist()
+        assertEquals(shell.left + ui.density.density * 15f, hint.fetchSemanticsNode().boundsInRoot.left, 1f)
+        preview("04-keyboard")
+        tag("status-network").performTouchInput { click() }
+        tag("connection-page").assertIsDisplayed()
+        tag("chat-model-trigger").performTouchInput { click() }
+        tag("connection-page").assertDoesNotExist()
+        tag("composer-environment").assertIsNotDisplayed()
+        tag("thread-indicator").assertDoesNotExist()
+        tag("chat-model-card").assertIsDisplayed()
+        assertEquals(shell.left + ui.density.density * 15f, hint.fetchSemanticsNode().boundsInRoot.left, 1f)
+        hint.performTouchInput { click() }
+        tag("composer-model-tray").assertDoesNotExist()
+        editor.assertIsFocused()
+        editor.performTextReplacement("那北极呢？")
+        frame(0)
+        if (editor.fetchSemanticsNode().config[SemanticsProperties.Focused]) back()
+        assertEquals(footer, bounds("thread-indicator"))
+        preview("05-draft")
+        tag("chat-model-trigger").performTouchInput { click() }
+        tag("chat-model-card").assertIsDisplayed()
+        assertEquals(footer, bounds("thread-indicator"))
+        preview("07-inline")
+        tag("chat-model-trigger").performTouchInput { click() }
+        tag("composer-model-tray").assertDoesNotExist()
+        tag("thread-indicator").performTouchInput { click() }
+        tag("thread-timeline").assertIsDisplayed()
+        assertEquals(footer, bounds("thread-indicator"))
+        preview("06-timeline")
+        tag("thread-indicator").performTouchInput { click() }
+        editor.assertTextEquals("那北极呢？")
+        tag("header-actions-capsule").performTouchInput { click() }
+        ui.onNodeWithText(ui.activity.getString(R.string.conversation_timeline)).performClick()
+        tag("thread-timeline").assertIsDisplayed()
+        tag("header-previous-page").performTouchInput { click() }
+        editor.assertTextEquals("那北极呢？")
+        ui.runOnIdle { vm.rename(vm.state.value.current.id, "极昼") }
+        val compactTitle = bounds("conversation-chip")
+        assertEquals(170f, compactTitle.width, 5f)
+        assertEquals(avatar.center.x, compactTitle.center.x, 1f)
+        preview("08-title")
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h720dp-night-xxhdpi")
+    fun inlineModelKeepsTheRealDraftAndButtonsAcrossAnOutsideTapAndSelection() {
+        val dp = ui.density.density
+        val text = "$draft\nA second line\nA third line\nLast line"
+        val file = Attachment("notes", "Field notes.zip", mimeType = "application/zip")
+        ui.runOnIdle { vm.setDraft(text); vm.addAttachment(file) }
+        editor.performClick().performTextInputSelection(selection)
+        keyboard(260)
+        val start = vm.state.value.draft
+        val rows = bounds("composer-editable-text")
+        val dock = checkEnvironmentDock()
+        val trigger = tag("chat-model-trigger")
+        fun positions() = listOf("chat-composer-attach", "chat-model-trigger", "chat-composer-dictate", "chat-composer-send", "composer-action-row").associateWith(::bounds)
+        val buttons = positions()
+        fun assertPreserved() {
+            editor.assertIsFocused().assertTextEquals(text)
+            assertEquals(start, vm.state.value.draft)
+            assertEquals(selection, editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+            toolbox.assertIsDisplayed()
+            assertEquals(buttons, positions())
+        }
+        assertTrue(rows.height > 60f * dp)
+        trigger.performTouchInput { click() }
+        val line = bounds("composer-editable-text")
+        assertTrue("Only one line above the toolbar: $line", line.height in 18f * dp..26f * dp)
+        assertTrue(bounds("composer-model-tray").bottom <= line.top)
+        assertPreserved()
+        trigger.performTouchInput { click() }
+        tag("draft-attachments").assertIsDisplayed()
+        assertEquals(rows, bounds("composer-editable-text"))
+        assertEquals(dock, checkEnvironmentDock())
+        assertPreserved()
+        trigger.performTouchInput { click() }
+        tag("composer-editable-text").performTouchInput { click() }
+        tag("composer-model-tray").assertDoesNotExist()
+        editor.assertIsFocused().assertTextEquals(text)
+        assertEquals(start, vm.state.value.draft)
+        tag("status-environment").performTouchInput { click() }
+        tag("workspace-page").assertIsDisplayed()
+        tag("chat-composer-attach").performTouchInput { click() }
+        tag("workspace-page").assertDoesNotExist()
+        tag("chat-attachments-page").assertIsDisplayed()
+        back()
+        tag("status-network").performTouchInput { click() }
+        tag("header-actions-capsule").performTouchInput { click() }
+        tag("workspace-page").assertDoesNotExist()
+        ui.onNodeWithText(ui.activity.getString(R.string.conversation_timeline)).assertIsDisplayed()
+        assertEquals(start, vm.state.value.draft)
+    }
+
+    @Test fun hidingOnlyTheImeKeepsTheEmptyInlineToolbarAndRestoresTheStationaryIndicator() {
+        ui.runOnIdle { vm.setDraft("") }
+        keyboard(0, 24)
+        val footer = bounds("thread-indicator")
+        val folded = shell
+        editor.performClick()
+        keyboard(260, 24)
+        val trigger = tag("chat-model-trigger")
+        trigger.performTouchInput { click() }
+        tag("thread-indicator").assertDoesNotExist()
+        for (inset in listOf(225, 145, 66, 32)) {
+            keyboard(inset, 24)
+            tag("thread-indicator").assertDoesNotExist()
+        }
+        keyboard(0, 24)
+        assertEquals(footer, bounds("thread-indicator"))
+        tag("chat-model-card").assertIsDisplayed()
+        tag("chat-composer-attach").assertIsDisplayed()
+        tag("chat-composer-dictate").assertIsDisplayed()
+        toolbox.assertIsDisplayed()
+        tag("chat-composer-send").assertIsDisplayed().assertIsNotEnabled()
+        trigger.assertIsDisplayed().performTouchInput { click() }
+        tag("composer-model-tray").assertDoesNotExist()
+        assertEquals(footer, bounds("thread-indicator"))
+        assertEquals(folded, shell)
+    }
+
+    @Test @Config(shadows = [InteractiveKeyboard::class])
+    fun directComposerPullOpensTheKeyboardAndDragsDownFromThePointOfContact() {
+        val dp = ui.density.density
+        ui.runOnIdle { vm.setDraft("") }
+        val start = shell.center
+        val before = shows
+        chatRoot.performTouchInput {
+            down(start); advanceEventTime(280)
+            moveBy(Offset(0f, -12 * dp), 150)
+            cancel()
+        }
+        assertEquals(before, shows)
+        chatRoot.performTouchInput {
+            down(start); advanceEventTime(640)
+            moveBy(Offset(0f, -60 * dp), 180)
+        }
+        editor.assertIsFocused()
+        assertEquals(before + 1, shows)
+        chatRoot.performTouchInput { up() }
+        tag("workspace-page").assertDoesNotExist()
+        val system = interactiveKeyboard()
+        val open = shell
+        val contact = open.center
+        chatRoot.performTouchInput { down(contact); advanceEventTime(270); moveBy(Offset(0f, 80 * dp), 160) }
+        assertEquals(open.top + 80 * dp, shell.top, 1f)
+        chatRoot.performTouchInput { moveTo(contact + Offset(0f, 125 * dp), 200) }
+        assertEquals(open.top + 125 * dp, shell.top, 1f)
+        chatRoot.performTouchInput { advanceEventTime(240); up() }
+        assertEquals(open, shell)
+        editor.assertIsFocused()
+        chatRoot.performTouchInput { down(contact); moveBy(Offset(0f, 175 * dp), 240); cancel() }
+        assertEquals(open, shell)
+        chatRoot.performTouchInput {
+            down(contact); moveBy(Offset(0f, 175 * dp), 240); advanceEventTime(200); up()
+        }
+        editor.assertIsNotFocused()
+        assertEquals("", editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        assertEquals(listOf(true, true, false), system.finishes)
+        tag("workspace-page").assertDoesNotExist()
     }
 
     @Test fun handleTracksTheFingerAndDecidesOnReleaseInBothPanels() {
@@ -3157,7 +3421,7 @@ class ComposerPanelJourneyTest {
                     assertEquals("Grip follows the shell", 40f * ui.density.density * current.width / wide.width, grip.width, 1f)
                     assertEquals(current.center.x, grip.center.x, 1f)
                 }
-                // The floating model controls cast a shadow above the editor. The bottom stroke stays unobscured.
+                // The bottom stroke stays visible throughout the handoff.
                 val rim = sampled.getPixel(current.center.x.roundToInt(), current.bottom.roundToInt() - 1)
                 val fraction = (current.width - parked.width) / (wide.width - parked.width)
                 fun checkPaint(label: String, from: Int, to: Int, actual: Int) {
@@ -3223,17 +3487,22 @@ class ComposerPanelJourneyTest {
             if (id == "model") {
                 tag("chat-model-trigger").performClick()
                 tag("chat-model-select").assertIsDisplayed()
-                assertEquals("The floating selector keeps the editor outline until the shell moves", editorRim,
+                assertEquals("The inline selector keeps the editor outline until the shell moves", editorRim,
                     windowFrame().getPixel(parked.center.x.roundToInt(), parked.bottom.roundToInt() - 1))
             }
             ui.waitForIdle()
             clock.autoAdvance = false
             try {
                 capture("parked-$id-00")
+                val source = shell
+                if (id == "model") {
+                    assertTrue(source.height > parked.height)
+                    assertEquals(parked.bottom, source.bottom, 1f)
+                } else assertEquals(parked, source)
                 if (id == "model") tag("chat-model-select").performClick()
                 else toolbox.performClick()
-                assertEquals("First layout starts at the actual dock", parked, shell)
-                val path = frames("parked-$id", parked, true)
+                assertEquals("First layout starts at the actual dock", source, shell)
+                val path = frames("parked-$id", source, true)
                 assertEquals(wide.width, path.last().width, 1f)
                 assertEquals(wide.left, path.last().left, 1f)
                 println("$id parked entry px: start=$parked middle=${path[8]} end=${path.last()}, fully edited=$wide")
@@ -3476,7 +3745,7 @@ class ComposerPanelJourneyTest {
         tag("chat-tools-group:workspace").assertDoesNotExist()
         checkEnvironmentHidden()
         back()
-        tag("composer-environment").performClick()
+        tag("status-environment").performClick()
         tag("chat-tools-group:workspace").assertDoesNotExist()
         ui.onNode(hasText("网络访问") and hasAnyAncestor(hasTestTag("chat-tools-section:workspace")), true).assertIsDisplayed()
         tag("panel-action:Settings").assertIsDisplayed()

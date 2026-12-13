@@ -87,4 +87,21 @@
     <string name="panel_agent_dispatch">调度其他智能体</string>
     <string name="panel_phone_use">手机操作</string>
     <string name="panel_not_available">尚未接入</string>
+    <string name="status_connection">网络连接</string>
+    <string name="status_current">状态</string>
+    <string name="status_api">协议</string>
+    <string name="status_provider">服务商</string>
+    <string name="status_device">本机</string>
+    <string name="status_unknown">未配置</string>
+    <string name="status_idle">空闲</string>
+    <string name="status_preparing">连接中</string>
+    <string name="status_connected">已连接</string>
+    <string name="status_closed">已断开</string>
+    <string name="status_in_flight">请求中</string>
+    <string name="status_receiving">接收中</string>
+    <string name="status_offline">仅本机</string>
+    <string name="status_image">图像生成</string>
+    <string name="status_switch">切换环境</string>
+    <string name="status_close">收起面板</string>
+    <string name="status_back">返回会话</string>
 </resources>

@@ -16,6 +16,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import io.hydrion.hub.MainActivity
+import io.hydrion.hub.R
 import io.hydrion.hub.model.ChatStream
 import io.hydrion.hub.model.Generation
 import io.hydrion.hub.model.HistoryFile
@@ -27,6 +28,7 @@ import io.hydrion.hub.provider.ChatProtocol
 import io.hydrion.hub.provider.Provider
 import io.hydrion.hub.provider.ProviderModel
 import io.hydrion.hub.ui.HydrionApp
+import io.hydrion.hub.ui.tapInChat
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -60,6 +62,16 @@ abstract class PlainChatFixture {
         HubViewModel::class.java.getDeclaredField("historyLock").apply { isAccessible = true }.get(vm) as Mutex
 
     @Composable protected open fun AppContent() = HydrionApp()
+
+    protected fun newChatFromHeader() {
+        screen.onNodeWithTag("header-more-icon", true).performTouchInput { click() }
+        screen.onNodeWithText(screen.activity.getString(R.string.drawer_new)).performClick()
+    }
+
+    protected fun answerQuestion(choice: String) {
+        screen.tapInChat(screen.onNode(hasText(choice) and hasClickAction() and hasAnyAncestor(hasTestTag("ask-form"))))
+        screen.tapInChat(screen.onNodeWithTag("ask-submit"))
+    }
 
     protected fun isolatedApp(): Application {
         val base = screen.activity.applicationContext

@@ -31,7 +31,6 @@ class ComposerModeSwitchTest {
     private val editable = hasContentDescription("消息输入框") and hasSetTextAction()
     private val editor get() = screen.onNode(editable)
     private val vm get() = screen.runOnIdle { ViewModelProvider(screen.activity)[HubViewModel::class.java] }
-    private fun tab(mode: Mode) = hasText(mode.name) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
 
     private fun field() = screen.onAllNodes(editable)
         .fetchSemanticsNodes().singleOrNull()
@@ -76,15 +75,13 @@ class ComposerModeSwitchTest {
         }
     }
 
-    private fun selectTab(mode: Mode) {
+    private fun selectMode(mode: Mode) {
         val source = vm.state.value.current
-        screen.onNode(tab(mode)).performTouchInput { click(center) }
-        await("tab ${source.mode}->$mode") {
+        screen.switchHeaderMode(mode)
+        await("mode ${source.mode}->$mode") {
             val current = vm.state.value.current
-            current.id == source.id && current.mode == mode &&
-                screen.onAllNodes(tab(mode) and isSelected()).fetchSemanticsNodes().size == 1
+            current.id == source.id && current.mode == mode
         }
-        screen.onNode(tab(mode)).assertIsSelected()
     }
 
     private fun focusAndShowIme() {
@@ -139,7 +136,7 @@ class ComposerModeSwitchTest {
                         focusAndShowIme()
                         assertToolbar(if (mode == Mode.Image) Mode.Chat else Mode.Image)
                     }
-                    selectTab(mode)
+                    selectMode(mode)
                     val hint = if (mode == Mode.Chat) screen.activity.getString(R.string.chat_message_hint, before.composerAssistantName) else "描述想生成的图片"
                     screen.onNodeWithText(hint, useUnmergedTree = true).assertIsDisplayed()
                     screen.runOnIdle {
@@ -169,7 +166,7 @@ class ComposerModeSwitchTest {
             val selection = TextRange(6, 11)
             editor.performTextInputSelection(selection)
             for (mode in listOf(Mode.Image, Mode.Chat)) {
-                selectTab(mode)
+                selectMode(mode)
                 await("tab preserved editing/selection and IME in $mode", 15_000) {
                     val current = store.state.value
                     val cfg = field()?.config
@@ -187,7 +184,7 @@ class ComposerModeSwitchTest {
             hideIme()
             assertToolbar(Mode.Chat)
             for (mode in listOf(Mode.Image, Mode.Chat)) {
-                selectTab(mode)
+                selectMode(mode)
                 assertToolbar(mode)
                 editor.assertTextEquals(text)
                 assertTrue("Switching parked tools keeps the keyboard down", imeHidden())
@@ -220,8 +217,8 @@ class ComposerModeSwitchTest {
         try {
             val chat = seed(Mode.Chat)
             val image = seed(Mode.Image)
-            // A sent history has no tabs. Deleting the last turn leaves an empty, still-locked history.
-            screen.onNode(tab(Mode.Chat)).assertDoesNotExist()
+            // A sent history has no mode switch. Deleting the last turn leaves an empty, still-locked history.
+            screen.assertModeLocked()
             screen.runOnIdle {
                 store.setMode(Mode.Chat)
                 assertEquals(Mode.Image, store.state.value.current.mode)
@@ -259,8 +256,7 @@ class ComposerModeSwitchTest {
                     }
                     editor.assertTextEquals("parked $title")
                     assertToolbar(mode)
-                    screen.onNode(tab(Mode.Chat)).assertDoesNotExist()
-                    screen.onNode(tab(Mode.Image)).assertDoesNotExist()
+                    screen.assertModeLocked()
                     screen.runOnIdle {
                         val current = store.state.value
                         assertEquals(id, current.current.id)

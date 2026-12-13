@@ -1,5 +1,6 @@
 package io.hydrion.hub.ui.composer
 
+import android.os.Looper
 import android.content.Context
 import android.content.res.Configuration
 import androidx.activity.compose.setContent
@@ -24,6 +25,7 @@ import io.hydrion.hub.R
 import io.hydrion.hub.model.AppRestoreStore
 import io.hydrion.hub.model.HubViewModel
 import io.hydrion.hub.model.Mode
+import io.hydrion.hub.model.WorkspaceLoad
 import io.hydrion.hub.model.RemoteModel
 import io.hydrion.hub.provider.Capability
 import io.hydrion.hub.provider.ChatTriggerLabel
@@ -42,6 +44,7 @@ import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -111,8 +114,12 @@ class ComposerEffortColorTest {
         assertEquals("推理档位异色", screen.activity.createConfigurationContext(chinese).getString(R.string.settings_color_code_reasoning_effort))
         val model = ProviderModel("effort-fixture", "Atlas", listOf(Capability("effort", "Effort", levels)))
         val provider = deepSeekProvider.copy(id = "effort-color-fixture", models = listOf(model))
+        val vm = screen.runOnIdle { ViewModelProvider(screen.activity)[HubViewModel::class.java] }
+        screen.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            vm.workspaceLoad.value == WorkspaceLoad.Ready
+        }
         screen.runOnIdle {
-            val vm = ViewModelProvider(screen.activity)[HubViewModel::class.java]
             vm.providers.save(provider, "", null)
             vm.providers.configure(Mode.Chat, RemoteModel(provider.id, model.id), emptyMap())
             vm.setDraft("Garden notes")
@@ -131,12 +138,17 @@ class ComposerEffortColorTest {
         val name = "Lantern Vision Research 模型 Extended Context"
         val model = ProviderModel("long-label", name, listOf(Capability("effort", "Effort", levels)))
         val provider = deepSeekProvider.copy(id = "compact-label-fixture", models = listOf(model))
+        val vm = screen.runOnIdle { ViewModelProvider(screen.activity)[HubViewModel::class.java] }
+        screen.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            vm.workspaceLoad.value == WorkspaceLoad.Ready
+        }
         screen.runOnIdle {
-            val vm = ViewModelProvider(screen.activity)[HubViewModel::class.java]
             vm.providers.save(provider, "", null)
             vm.providers.configure(Mode.Chat, RemoteModel(provider.id, model.id), mapOf("effort" to "High"))
             vm.setDraft("A draft")
         }
+        assertEquals("A draft", screen.runOnIdle { vm.state.value.draft.text })
         val title = source(name).assertIsDisplayed()
         val effort = source("High").assertIsDisplayed()
         fun layout(node: SemanticsNodeInteraction): TextLayoutResult {

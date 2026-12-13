@@ -102,7 +102,7 @@ class ThreadDocumentFlowTest : PlainChatFixture() {
         screen.runOnIdle { vm.openConversation(selected.id); vm.setDraft("Saved draft") }
         screen.openConversationTimeline()
         fun exportTo(output: OutputStream) {
-            screen.onNodeWithContentDescription("Thread data management").performClick()
+            screen.onNodeWithTag("header-more-icon", true).performClick()
             screen.onNodeWithText("Export current thread").performClick()
             val host = shadowOf(screen.activity)
             val create = nextIntent()
@@ -223,7 +223,7 @@ class ThreadDocumentFlowTest : PlainChatFixture() {
         val fresh = attach(app, null, offline)
         screen.runOnIdle { fresh.openConversation(chat.id) }
         screen.openConversationTimeline()
-        screen.onNodeWithContentDescription("Thread data management").performClick()
+        screen.onNodeWithTag("header-more-icon", true).performClick()
         screen.onNodeWithText("Export current thread").performClick()
         val create = nextIntent()
         assertEquals(Intent.ACTION_CREATE_DOCUMENT, create.action)
@@ -302,7 +302,7 @@ class ThreadDocumentFlowTest : PlainChatFixture() {
         val vm = attach(app, null, ResponsesTransport { error("Offline fixture") })
         screen.runOnIdle { vm.openConversation(chat.id) }
         screen.openConversationTimeline()
-        screen.onNodeWithContentDescription("Thread data management").performClick()
+        screen.onNodeWithTag("header-more-icon", true).performClick()
         screen.onNodeWithText("Export current thread").performClick()
         waitFor(R.string.thread_transfer_asset_source)
         assertNull(shadowOf(screen.activity).nextStartedActivityForResult)

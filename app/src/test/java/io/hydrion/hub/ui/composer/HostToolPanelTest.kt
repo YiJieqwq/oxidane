@@ -23,6 +23,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import io.hydrion.hub.ui.openInteractionContext
+import io.hydrion.hub.ui.tapInChat
 import io.hydrion.hub.ui.closeInteractionContext
 import io.hydrion.hub.ui.contextBack
 import io.hydrion.hub.ui.assertChatTextStyle
@@ -137,7 +138,7 @@ class HostToolPanelTest {
     }
 
     private fun workspace() {
-        screen.onNodeWithTag("composer-environment").assertHasClickAction().performClick()
+        screen.onNodeWithTag("status-environment", true).assertHasClickAction().performClick()
         screen.onNodeWithTag("workspace-page", true).assertIsDisplayed()
         screen.onNodeWithTag("chat-tools-page").assertDoesNotExist()
     }
@@ -560,7 +561,12 @@ class HostToolPanelTest {
         workspace()
         tap("Environment")
         screen.onNode(hasText("Panel environment") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
-        awaitUi { screen.onAllNodes(hasTestTag("panel-action:Environment") and hasText("Panel environment")).fetchSemanticsNodes().isNotEmpty() }
+        // The name comes from the binding. The dot arrives independently after the file layout check.
+        awaitUi {
+            screen.onAllNodes(hasAnyAncestor(hasTestTag("workspace-label")) and hasText("Panel environment"), true)
+                .fetchSemanticsNodes().isNotEmpty() &&
+                screen.onAllNodesWithTag("workspace-status", true).fetchSemanticsNodes().isNotEmpty()
+        }
         assertNotNull(vm.state.value.current.environmentId)
         for (id in listOf("Path", "Info", "Permissions")) act(id).assertDoesNotExist()
         screen.onNodeWithTag("workspace-status", true).assertIsDisplayed()
@@ -583,7 +589,8 @@ class HostToolPanelTest {
             near(16f, icon.bottom - icon.top)
         }
 
-        act("Environment").assertTextContains("Panel environment")
+        screen.onNode(hasAnyAncestor(hasTestTag("workspace-label")) and hasText("Panel environment"), true).assertIsDisplayed()
+        act("Environment").assertTextContains(label(R.string.status_switch))
         closeWorkspace()
         open()
         val page = bounds("chat-tools-page")
@@ -873,7 +880,7 @@ class HostToolPanelTest {
             val body = rounds.last().body
             val expected = requireNotNull(estimateRequestInput(body, completions = body.has("messages"))).total
             val ratio = screen.activity.getString(R.string.context_used_of, (reported ?: expected).toString(), label(R.string.context_unknown_limit))
-            screen.onNodeWithTag("context-usage-icon", useUnmergedTree = true)
+            screen.onNodeWithTag("header-assistant-avatar", useUnmergedTree = true)
                 .assert(hasStateDescription(label(if (reported != null) R.string.context_reported else R.string.context_estimated) + " · " + ratio))
             screen.openInteractionContext()
             screen.onNodeWithTag("context-usage-summary").performScrollTo().performTouchInput { click() }
@@ -933,14 +940,14 @@ class HostToolPanelTest {
         // The real unanswered form is before both tail steps. Its action must still be reachable.
         screen.onNodeWithText("Show 1 more step").assertDoesNotExist()
         form().performScrollTo().assertIsDisplayed()
-        option("Blue").performClick().assertIsSelected()
+        screen.tapInChat(option("Blue")).assertIsSelected()
         val aId = vm.state.value.current.id
         val replyId = vm.state.value.current.messages.last().id
         newChat(); choose(b)
         send("Chat B"); expectQuestion("Chat B"); checkCurrentInput("Chat B")
         assertEquals(listOf(0, 0), vm.questions.pending.value.keys.map { it.slot })
         assertEquals(2, vm.questions.pending.value.keys.distinctBy { it.turn.chatId }.size)
-        option("Green").performClick()
+        screen.tapInChat(option("Green"))
         visit("Chat A")
         option("Blue").assertIsSelected()
         submit().assertIsEnabled()
@@ -954,13 +961,13 @@ class HostToolPanelTest {
         assertEquals(bTicket, currentReadyTicket())
         assertTrue(peer.sent.none { it.answer != null })
         option("Green").assertIsSelected()
-        screen.onNodeWithTag("ask-cancel").performScrollTo().performClick()
+        screen.tapInChat(screen.onNodeWithTag("ask-cancel"))
         awaitUi { vm.state.value.current.messages.last().status == Generation.Stopped }
         assertEquals(ToolCallState.Incomplete, vm.state.value.current.messages.last().toolCalls.single().state)
         assertEquals(1, peer.sent.count { it.prompt == "Chat B" })
         assertEquals(1, vm.questions.pending.value.size)
 
-        visit("Chat A"); option("Blue").assertIsSelected(); submit().performScrollTo().performClick()
+        visit("Chat A"); option("Blue").assertIsSelected(); screen.tapInChat(submit())
         screen.runOnIdle { vm.questions.submit(aTicket) }
         waitForText("Finished Chat A")
         val finishedA = vm.state.value.current
@@ -970,25 +977,25 @@ class HostToolPanelTest {
         assertEquals(ToolCallState.Completed, finishedA.messages.last().toolCalls.single().state)
         assertEquals(listOf(ReplyStep.Tool(0), ReplyStep.Thought(1, 0, 0, 6), ReplyStep.Thought(2, 0, 8, 14),
             ReplyStep.Thought(3, 0, 14, 19)), finishedA.messages.last().replySteps)
-        screen.onNodeWithText("Show 2 more steps").performScrollTo().performClick()
+        screen.tapInChat(screen.onNodeWithText("Show 2 more steps"))
         val receipt = screen.onNodeWithTag("step-inline-detail:tool:0", useUnmergedTree = true)
         receipt.assertDoesNotExist()
-        screen.onNodeWithTag("step-inline-toggle:tool:0").performScrollTo().performClick()
+        screen.tapInChat(screen.onNodeWithTag("step-inline-toggle:tool:0"))
         screen.onNode(hasText("Blue") and hasAnyAncestor(hasTestTag("step-inline-detail:tool:0")),
             useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-        screen.onNodeWithTag("step-inline-toggle:tool:0").performScrollTo().performClick()
+        screen.tapInChat(screen.onNodeWithTag("step-inline-toggle:tool:0"))
         receipt.assertDoesNotExist()
         checkCurrentInput("Chat A", total = 517)
         checkExchange("Chat A", "questions-a.invalid", "Blue", false)
 
         visit("Chat B"); send("B stop"); expectQuestion("B stop")
-        option("Blue").performClick()
+        screen.tapInChat(option("Blue"))
         val stoppedTicket = currentReadyTicket()
         screen.onNodeWithContentDescription("停止生成").performClick()
         awaitUi { vm.state.value.current.messages.last().status == Generation.Stopped }
         send("B again"); expectQuestion("B again"); checkCurrentInput("B again", reported = 19, total = 25)
         submit().assertIsNotEnabled()
-        option("Green").performClick().assertIsSelected()
+        screen.tapInChat(option("Green")).assertIsSelected()
         val nextTicket = currentReadyTicket()
         assertEquals(stoppedTicket.turn.chatId, nextTicket.turn.chatId)
         assertNotEquals(stoppedTicket.turn.replyId, nextTicket.turn.replyId)
@@ -996,7 +1003,7 @@ class HostToolPanelTest {
         assertEquals(nextTicket, currentReadyTicket())
         assertEquals(1, peer.sent.count { it.prompt == "B stop" })
         assertEquals(1, peer.sent.count { it.prompt == "B again" })
-        submit().assertIsEnabled().performScrollTo().performClick()
+        screen.tapInChat(submit().assertIsEnabled())
         waitForText("Finished B again")
         checkCurrentInput("B again", reported = 117, total = 129)
         checkExchange("B again", "questions-b.invalid", "Green", true)
@@ -1004,7 +1011,7 @@ class HostToolPanelTest {
         assertEquals("BeforeAfter", continued.thought)
         assertEquals(listOf(ReplyStep.Thought(0, 0, 0, 6), ReplyStep.Tool(0), ReplyStep.Thought(1, 0, 6, 11)), continued.replySteps)
 
-        send("Revoke"); expectQuestion("Revoke"); option("Blue").performClick()
+        send("Revoke"); expectQuestion("Revoke"); screen.tapInChat(option("Blue"))
         seedLegacyDenial()
         expectError("Revoke")
         assertEquals(label(R.string.ask_disabled), vm.state.value.current.messages.last().error)

@@ -77,8 +77,8 @@ class RecordedHistoryClientTest : PlainChatFixture() {
 
         send("Other conversation", 1)
         val other = vm.state.value.current.id
-        screen.onNode(hasContentDescription(app.getString(R.string.drawer_new)) and
-            hasAnyAncestor(hasTestTag("header-actions-capsule"))).performClick()
+        screen.onNodeWithTag("header-more-icon", true).performTouchInput { click() }
+        screen.onNodeWithText(app.getString(R.string.drawer_new)).performClick()
         val thread = vm.state.value.current.id
         send("First turn", 2)
         val firstReply = vm.state.value.current.messages.last()

@@ -49,6 +49,8 @@ internal class ChatModelPickerState {
 
     var page by mutableStateOf<Page?>(null)
         private set
+    val hasControls get() = page == Page.Controls || page == Page.Options
+    var controlsVisible by mutableStateOf(false)
     val effortTouches = EffortCardTouches()
     var drawingBubble by mutableStateOf(false)
     private var effortPreview by mutableStateOf<Pair<RemoteModel, String>?>(null)
@@ -140,25 +142,26 @@ internal class ChatModelPickerState {
 
 @Composable
 internal fun ChatModelPicker(
-    store: ProviderStore, picker: ChatModelPickerState, chatOverride: RemoteModel?,
+    store: ProviderStore, picker: ChatModelPickerState,
     suspended: Boolean, hideForReturn: Boolean, modelBrowseProgress: () -> Float,
     modifier: Modifier = Modifier,
 ) {
     val page = picker.page
     val face = when (page) {
-        ChatModelPickerState.Page.Controls -> PickerBubbleFace.Effort
         ChatModelPickerState.Page.Options -> PickerBubbleFace.List
         else -> PickerBubbleFace.Label
     }
-    val showing = face != PickerBubbleFace.Label
+    val showing = picker.hasControls
     val paused = suspended || hideForReturn
     val browseTravel by rememberUpdatedState(modelBrowseProgress)
     val browsePageInFront by remember { derivedStateOf { browseTravel() > 0f } }
-    val catalog by store.catalog.collectAsState()
-    val entry = remember(catalog) { catalog.selectedEntry(Mode.Chat) }
+    // The editor owns the primary controls. Only a secondary choice list floats above it.
     val select = stringResource(R.string.chat_controls_select_model)
     val close = stringResource(R.string.chat_picker_close)
     if (showing && !paused) ChatModelPickerBack(onBack = picker::systemBack, imeFirst = browsePageInFront)
+    if (page != ChatModelPickerState.Page.Options && !picker.drawingBubble) return
+    val catalog by store.catalog.collectAsState()
+    val entry = remember(catalog) { catalog.selectedEntry(Mode.Chat) }
     val colors = MaterialTheme.colorScheme
     val dark = colors.onSurface.luminance() > colors.surface.luminance()
 
@@ -188,48 +191,54 @@ internal fun ChatModelPicker(
             modifier = Modifier.fillMaxSize().testTag("chat-picker-viewport"),
             paneTitle = select,
         ) {
-            if (entry == null) {
-                UnavailableChatModelChoices(catalog.entries(Mode.Chat).isNotEmpty(), catalog.perChatModel && chatOverride != null) {
-                    picker.open()
-                    picker.models()
-                }
-            } else {
+            if (page == ChatModelPickerState.Page.Options && entry != null) {
                 val (model, provider) = entry
                 val values = catalog.parameters(model, provider)
                 val cap = model.configureCapabilities().find { it.key == picker.optionKey }
-                when {
-                    page == ChatModelPickerState.Page.Options && cap != null -> {
-                        PickerList(chatCapabilityLabel(cap), selectedIndex = cap.choices.indexOf(values[cap.key])) {
-                            items(cap.choices, key = { it }) { value ->
-                                PickerOption(chatOptionLabel(cap, value), values[cap.key] == value) {
-                                    store.configureChatParameters(entry.route, model.choose(values, cap.key, value))
-                                    picker.open()
-                                }
+                if (cap == null) {
+                    LaunchedEffect(picker, entry) { picker.open() }
+                } else {
+                    PickerList(chatCapabilityLabel(cap), selectedIndex = cap.choices.indexOf(values[cap.key])) {
+                        items(cap.choices, key = { it }) { value ->
+                            PickerOption(chatOptionLabel(cap, value), values[cap.key] == value) {
+                                store.configureChatParameters(entry.route, model.choose(values, cap.key, value))
+                                picker.open()
                             }
-                        }
-                    }
-                    else -> key(picker, entry.route) {
-                        Column(Modifier.verticalScroll(rememberScrollState()).testTag("chat-model-card")) {
-                            val speeds = remember(model, provider, values) { model.chatSpeedControls(provider, values) }
-                            ChatModelControls(model, values, speeds = speeds, preview = picker.previewFor(entry.route),
-                                onPreview = { picker.previewEffort(entry.route, it) }, onModels = picker::models,
-                                onChoose = { capability, choice ->
-                                    // Back or a profile change can arrive while the rail still owns a pointer.
-                                    if (picker.page == ChatModelPickerState.Page.Controls &&
-                                        store.catalog.value.selectedEntry(Mode.Chat)?.route == entry.route) {
-                                        store.configureChatParameters(entry.route, model.choose(values, capability.key, choice))
-                                    }
-                                },
-                                onOptions = picker::options,
-                                onReset = {
-                                    catalog.defaultEntry(Mode.Chat)?.let { default ->
-                                        store.configure(Mode.Chat, default.route, catalog.parameters(default.first, emptyMap()))
-                                    }
-                                })
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun ComposerModelControls(store: ProviderStore, picker: ChatModelPickerState, chatOverride: RemoteModel?) {
+    val catalog by store.catalog.collectAsState()
+    val entry = remember(catalog) { catalog.selectedEntry(Mode.Chat) }
+    if (entry == null) {
+        UnavailableChatModelChoices(catalog.entries(Mode.Chat).isNotEmpty(), catalog.perChatModel && chatOverride != null,
+            onModels = picker::models)
+    } else key(picker, entry.route) {
+        val (model, provider) = entry
+        val values = catalog.parameters(model, provider)
+        Column(Modifier.verticalScroll(rememberScrollState()).testTag("chat-model-card")) {
+            val speeds = remember(model, provider, values) { model.chatSpeedControls(provider, values) }
+            ChatModelControls(model, values, speeds = speeds, preview = picker.previewFor(entry.route),
+                onPreview = { picker.previewEffort(entry.route, it) }, onModels = picker::models,
+                onChoose = { capability, choice ->
+                    // Back or a profile change can arrive while the rail still owns a pointer.
+                    if (picker.page == ChatModelPickerState.Page.Controls &&
+                        store.catalog.value.selectedEntry(Mode.Chat)?.route == entry.route) {
+                        store.configureChatParameters(entry.route, model.choose(values, capability.key, choice))
+                    }
+                },
+                onOptions = picker::options,
+                onReset = {
+                    catalog.defaultEntry(Mode.Chat)?.let { default ->
+                        store.configure(Mode.Chat, default.route, catalog.parameters(default.first, emptyMap()))
+                    }
+                })
         }
     }
 }

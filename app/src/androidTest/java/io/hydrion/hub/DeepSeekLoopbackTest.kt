@@ -140,9 +140,9 @@ class DeepSeekLoopbackTest {
                 assertEquals(full, reply.text)
                 assertEquals(thought, reply.thought)
                 assertEquals(tokens + 5, reply.totalTokens)
-                screen.onNodeWithText(listOf("250.0k", "800.0k")[index]).assertIsDisplayed()
+                screen.onNodeWithText(listOf("250.0k", "800.0k")[index]).assertDoesNotExist()
                 val ratio = screen.activity.getString(R.string.context_used_of, tokens.toString(), "1000000")
-                screen.onNodeWithTag("context-usage-icon", useUnmergedTree = true).assertIsDisplayed()
+                screen.onNodeWithTag("header-assistant-avatar", useUnmergedTree = true).assertIsDisplayed()
                     .assert(hasStateDescription(screen.activity.getString(R.string.context_reported) + " · " + ratio))
                 if (index == 0) assertBlueAvatar(screen.onNodeWithContentDescription("DeepSeek", useUnmergedTree = true))
             }

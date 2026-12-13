@@ -3,4 +3,8 @@
     <string name="header_environment_unavailable">环境不可用</string>
     <string name="header_rename_chat">重命名会话</string>
     <string name="header_locked_mode">模式已锁定</string>
+    <string name="header_actions">更多会话操作</string>
+    <string name="header_new_chat">新会话</string>
+    <string name="header_image_mode">生成图片</string>
+    <string name="header_find">查找聊天内容</string>
 </resources>

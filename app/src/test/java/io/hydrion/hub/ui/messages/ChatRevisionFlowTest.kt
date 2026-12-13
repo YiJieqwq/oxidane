@@ -277,7 +277,7 @@ class ChatRevisionFlowTest {
             if (i == 0) checkInput("73", reported, false) else checkInput(expected.total.toString(), estimated, true)
             screen.closeInteractionContext()
             val (source, value) = if (i == 0) reported to "73" else estimated to expected.total.toString()
-            screen.onNodeWithTag("context-usage-icon", useUnmergedTree = true)
+            screen.onNodeWithTag("header-assistant-avatar", useUnmergedTree = true)
                 .assert(hasStateDescription("$source · $value / Limit unknown"))
         }
         assertEquals(999L, vm.state.value.current.messages.last().totalTokens)

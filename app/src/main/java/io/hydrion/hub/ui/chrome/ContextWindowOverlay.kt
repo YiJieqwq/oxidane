@@ -33,7 +33,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -49,7 +48,6 @@ import io.hydrion.hub.ui.ChatPanelMotionMillis
 import io.hydrion.hub.ui.messages.LocalMessageStyle
 import io.hydrion.hub.ui.messages.timelineScheme
 import io.hydrion.hub.ui.theme.HubShapes
-import io.hydrion.hub.ui.theme.HubStyle
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -110,27 +108,11 @@ internal fun ContextWindowOverlay(state: ContextWindowState, modifier: Modifier 
         if (anchor.isEmpty) return@BoxWithConstraints
         val gutter = 12.dp
         val density = LocalDensity.current
-        val ltr = LocalLayoutDirection.current == LayoutDirection.Ltr
-        val roomFromPill = with(density) { (if (ltr) maxWidth - anchor.left.toDp() else anchor.right.toDp()) - gutter }
-        // The title-anchored footprint still determines the panel's right edge.
-        val preferredWidth = roomFromPill.coerceIn(240.dp, 288.dp)
-        val anchoredWidth = minOf(preferredWidth, maxWidth - gutter * 2)
         val top = with(density) { anchor.bottom.toDp() } + 4.dp
         val height = maxHeight - top - 12.dp
-        if (anchoredWidth <= 0.dp || height <= 0.dp) return@BoxWithConstraints
-        val anchoredLeft = with(density) {
-            val preferred = when {
-                ltr -> anchor.left
-                else -> anchor.right - anchoredWidth.toPx()
-            }
-            preferred.coerceIn(gutter.toPx(), (maxWidth - gutter - anchoredWidth).toPx().coerceAtLeast(gutter.toPx()))
-        }
-        val left = with(density) { HubStyle.ExpandedChatComposerInset.roundToPx().toFloat() }
-        val width = with(density) {
-            // Layout rounds the offset and width separately, including at fractional densities.
-            val right = anchoredLeft.roundToInt() + anchoredWidth.roundToPx()
-            (right - left.roundToInt()).toDp()
-        }
+        val width = minOf(maxWidth - gutter * 2, 400.dp)
+        if (width <= 0.dp || height <= 0.dp) return@BoxWithConstraints
+        val left = with(density) { ((maxWidth.roundToPx() - width.roundToPx()) / 2).toFloat() }
         DisposableEffect(state) { onDispose { state.panel = Rect.Zero } }
         val source = anchor.translate(-left, 0f)
         val title = stringResource(R.string.thread_overview)

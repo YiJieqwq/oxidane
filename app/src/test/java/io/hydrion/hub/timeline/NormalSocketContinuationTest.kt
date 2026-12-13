@@ -3,6 +3,7 @@ package io.hydrion.hub.timeline
 import android.os.Looper
 import androidx.compose.ui.test.*
 import androidx.lifecycle.Lifecycle
+import io.hydrion.hub.R
 import io.hydrion.hub.model.*
 import io.hydrion.hub.provider.ChatProtocol
 import io.hydrion.hub.provider.Provider
@@ -121,6 +122,70 @@ class NormalSocketContinuationTest : PlainChatFixture() {
             screen.runOnIdle { owner.viewModelStore.clear() }
         }
         assertEquals(1000, sockets.single().closeCode)
+    }
+
+    @Test fun networkPanelFollowsTheLiveSocketAndDoesNotReconnectWhenOpened() {
+        start()
+        try {
+            fun network() = screen.onNodeWithTag("status-network", true)
+            fun checkPanel(state: Int) {
+                network().assert(hasStateDescription(screen.activity.getString(state))).performTouchInput { click() }
+                screen.onNode(hasText(screen.activity.getString(state)) and hasAnyAncestor(hasTestTag("connection-page")),
+                    useUnmergedTree = true).assertIsDisplayed()
+                screen.onNodeWithTag("status-back", true).performTouchInput { click() }
+            }
+            checkPanel(R.string.status_idle)
+            assertTrue(sockets.isEmpty())
+            send("one")
+            checkPanel(R.string.status_connected)
+            send("two")
+            network().performTouchInput { click() }
+            screen.runOnIdle { sockets.single().disconnect() }
+            screen.onNodeWithText(screen.activity.getString(R.string.status_closed)).assertIsDisplayed()
+            screen.onNodeWithTag("status-back", true).performTouchInput { click() }
+            checkPanel(R.string.status_closed)
+            assertEquals(1, sockets.size)
+            assertEquals(2, frames.size)
+            checkFrame(1, "resp_1", "two")
+        } finally {
+            screen.runOnIdle { owner.viewModelStore.clear() }
+        }
+    }
+
+    @Test fun anOpenConnectionPanelTracksTheActiveTurnThroughItsFirstBodyAndClose() {
+        start { true } // The peer accepts but deliberately withholds every frame.
+        fun awaitReading(label: Int) {
+            val text = screen.activity.getString(label)
+            val row = hasText(text) and hasAnyAncestor(hasTestTag("connection-page"))
+            screen.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                screen.onAllNodes(row, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            screen.onNode(row, useUnmergedTree = true).assertIsDisplayed()
+        }
+        try {
+            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement("one")
+            screen.onNodeWithContentDescription("发送消息").performClick()
+            screen.waitUntil(15_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                frames.size == 1
+            }
+            screen.onNodeWithTag("status-network", true).performTouchInput { click() }
+            awaitReading(R.string.status_in_flight)
+            val peer = sockets.single()
+            peer.begin(1)
+            peer.delta(1, "answer 1")
+            awaitReading(R.string.status_receiving)
+            peer.complete(1)
+            awaitReading(R.string.status_connected)
+            peer.disconnect()
+            awaitReading(R.string.status_closed)
+            assertEquals(1, sockets.size)
+            assertEquals(1, frames.size)
+            assertEquals("answer 1", vm.state.value.current.messages.last().text)
+        } finally {
+            screen.runOnIdle { owner.viewModelStore.clear() }
+        }
     }
 
     @Test fun threeAdjacentResponsesAdvanceOnOneSocketWithoutEchoedParentIds() {

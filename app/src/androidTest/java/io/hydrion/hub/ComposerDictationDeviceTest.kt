@@ -301,7 +301,7 @@ class ComposerDictationDeviceTest {
 
     @Test fun switchingModeCancelsListeningAndIgnoresOldCallbacksInTheNextSession() {
         val old = start()
-        touch(screen.onNodeWithText("Image"))
+        screen.switchHeaderMode(Mode.Image)
         bar.assertDoesNotExist()
         screen.onNodeWithTag("chat-composer-dictate").assertDoesNotExist()
         screen.runOnUiThread {
@@ -311,7 +311,7 @@ class ComposerDictationDeviceTest {
             old.events.finalText("stale Image result")
         }
         unchanged()
-        touch(screen.onNodeWithText("Chat"))
+        screen.switchHeaderMode(Mode.Chat)
         val current = start()
         screen.runOnUiThread {
             old.events.end()

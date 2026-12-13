@@ -146,15 +146,13 @@ class ChatSessionFlowTest : PlainChatFixture() {
             }
             send("Interleaved A")
             until { vm.questions.pending.value.keys.singleOrNull()?.callId == "shared-call" }
-            screen.onNode(hasText("Blue") and hasClickAction() and hasAnyAncestor(hasTestTag("ask-form"))).performScrollTo().performClick()
-            screen.onNodeWithTag("ask-submit").performScrollTo().assertIsEnabled().performClick()
+            answerQuestion("Blue")
             until { waitingA.count == 0L && visible().toolCalls.singleOrNull()?.delivery == ToolResultDelivery.Unconfirmed }
             val aSource = visible().sourceId
             assertEquals(ToolResultDelivery.Unconfirmed, visible().toolCalls.single().delivery)
             assertEquals(listOf(Written("source:$aSource", emptyList()), Written("source:$aSource", listOf(0))), written(store, aThread))
 
-            screen.onNode(hasContentDescription(app.getString(R.string.drawer_new)) and
-                hasAnyAncestor(hasTestTag("header-actions-capsule"))).performClick()
+            newChatFromHeader()
             val bThread = vm.state.value.current.id
             assertNotEquals(aThread, bThread)
             screen.runOnIdle { vm.providers.configure(Mode.Chat, bRoute, emptyMap()) }

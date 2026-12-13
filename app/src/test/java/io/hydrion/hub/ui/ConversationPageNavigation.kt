@@ -9,8 +9,22 @@ import io.hydrion.hub.MainActivity
 import io.hydrion.hub.R
 import kotlin.math.roundToInt
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.ComposeTestRule
+import org.junit.Assert.assertTrue
+
+// The scrolling chat paints under both floating surfaces. Scroll the control into the
+// visible reading area before a real tap, even if Compose considers it already displayed.
+internal fun ComposeTestRule.tapInChat(node: SemanticsNodeInteraction): SemanticsNodeInteraction {
+    val top = onNodeWithTag("floating-header", true).fetchSemanticsNode().boundsInRoot.bottom
+    val bottom = onNodeWithTag("composer-environment", true).fetchSemanticsNode().boundsInRoot.top
+    val y = node.performScrollTo().fetchSemanticsNode().boundsInRoot.center.y
+    if (y !in top..bottom) onNodeWithTag("message-timeline")
+        .performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> assertTrue(scroll(0f, y - (top + bottom) / 2)) }
+    assertTrue(node.fetchSemanticsNode().boundsInRoot.center.y in top..bottom)
+    return node.assertIsEnabled().performTouchInput { click() }
+}
 
 /** Start above the composer, in the body of the current chat. */
 internal fun ComposeTestRule.openConversationTimeline() {

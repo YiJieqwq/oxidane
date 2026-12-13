@@ -30,7 +30,7 @@ import io.hydrion.hub.ui.messages.rememberPlainTextCopier
 
 @Composable
 internal fun ThreadOverview(chat: Conversation, assistant: String, environment: String?, usage: ContextUsage,
-    scroll: ScrollState, configureAgent: (() -> Unit)?, rename: () -> Unit, manageEnvironment: (() -> Unit)?, manageContext: (() -> Unit)?) {
+    scroll: ScrollState, configureAgent: (() -> Unit)?, rename: (() -> Unit)?, manageEnvironment: (() -> Unit)?, manageContext: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     val locale = LocalConfiguration.current.locales[0]
     val numbers = remember(locale) { ContextNumbers(locale) }
@@ -40,8 +40,8 @@ internal fun ThreadOverview(chat: Conversation, assistant: String, environment: 
         .padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(chat.title, Modifier.testTag("thread-rename").clickable(role = Role.Button,
-                    onClickLabel = stringResource(R.string.header_rename_chat), onClick = rename), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                Text(chat.title, Modifier.testTag("thread-rename").clickable(enabled = rename != null, role = Role.Button,
+                    onClickLabel = stringResource(R.string.header_rename_chat)) { rename?.invoke() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(assistant, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)

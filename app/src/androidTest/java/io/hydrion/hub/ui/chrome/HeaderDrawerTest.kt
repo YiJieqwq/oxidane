@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.hydrion.hub.MainActivity
+import io.hydrion.hub.R
 import io.hydrion.hub.model.Mode
 import io.hydrion.hub.model.RequestInputEstimate
 import io.hydrion.hub.ui.theme.HydrionTheme
@@ -47,7 +48,7 @@ class HeaderDrawerTest {
         }
         for (hasMessages in listOf(false, true)) {
             screen.runOnIdle { locked.value = hasMessages }
-            screen.onNodeWithText(if (hasMessages) "示例会话" else "Image", substring = true).assertIsDisplayed()
+            screen.onNodeWithText(if (hasMessages) "示例会话" else screen.activity.getString(R.string.header_new_chat), substring = true).assertIsDisplayed()
             val icon = screen.onNodeWithContentDescription("打开侧栏", useUnmergedTree = true)
             assertDrawerShape(icon.assertIsDisplayed().captureToImage().asAndroidBitmap())
             screen.onNode(hasContentDescription("打开侧栏") and hasClickAction())

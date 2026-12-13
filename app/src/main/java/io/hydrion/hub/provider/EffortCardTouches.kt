@@ -18,10 +18,9 @@ internal class EffortCardTouches {
         }
     }
 
-    fun workspace(modifier: Modifier, picker: ChatModelPickerState) = modifier.pointerInput(this, picker) {
+    fun workspace(modifier: Modifier, close: () -> Unit) = modifier.pointerInput(this) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            if (picker.page != ChatModelPickerState.Page.Controls) return@awaitEachGesture
             // Initial passes through the parent before the real shell/content hit path.
             startedInCard = false
             awaitPointerEvent(PointerEventPass.Final)
@@ -33,7 +32,7 @@ internal class EffortCardTouches {
                     pointer.uptimeMillis - down.uptimeMillis > viewConfiguration.longPressTimeoutMillis) break
                 if (!pointer.pressed) {
                     // The target's normal click already ran on Main, including any navigation.
-                    if (event.type == PointerEventType.Release) picker.dismissEffort()
+                    if (event.type == PointerEventType.Release) close()
                     break
                 }
             } while (true)
