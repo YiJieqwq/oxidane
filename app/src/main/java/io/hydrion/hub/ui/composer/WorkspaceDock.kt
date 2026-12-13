@@ -128,7 +128,7 @@ internal fun WorkspaceDock(vm: HubViewModel, panel: WorkspacePanelState, name: S
     val top = WindowInsets.statusBars
     val window = LocalWindowInfo.current
     val colors = MaterialTheme.colorScheme
-    val fill = if (colors.darkChatPanel) HubStyle.Raised else colors.surfaceContainerHighest
+    val fill = if (colors.darkChatPanel) HubStyle.DarkChatInset else colors.surfaceContainerHighest
     if (active) ChatModelPickerBack(panel::close)
     Layout(modifier = modifier.fillMaxWidth(), content = {
         EnvironmentStrip(vm, name, panel, fill, stripInput)
@@ -279,7 +279,8 @@ internal fun WorkspaceLabel(label: String, ready: Boolean?, modifier: Modifier =
 
 @Composable
 private fun WorkspaceSettings(panel: WorkspacePanelState, fill: Color) {
-    val surface = if (MaterialTheme.colorScheme.darkChatPanel) HubStyle.DarkChatTools else MaterialTheme.colorScheme.chatPanelSurface
+    val colors = MaterialTheme.colorScheme
+    val surface = if (colors.darkChatPanel) HubStyle.DarkWorkspaceOptions else colors.chatPanelSurface
     val scheme = toolPanelScheme()
     val scroll = rememberScrollState()
     val title = stringResource(R.string.panel_workspace)

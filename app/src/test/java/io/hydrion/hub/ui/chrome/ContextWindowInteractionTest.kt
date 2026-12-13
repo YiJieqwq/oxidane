@@ -1481,7 +1481,7 @@ class ContextWindowInteractionTest {
             assertEquals(primaryInk, ink("Reading"))
             assertEquals(detailInk, ink("Not bound"))
             assertEquals(detailInk, ink("200"))
-            val chatFill = 0xFF1B1B1B.toInt()
+            val chatFill = 0xFF303030.toInt()
             val chatRim = 0xFF252525.toInt()
             for (name in listOf("conversation-chip", "header-drawer-capsule", "header-actions-capsule")) {
                 checkPlate(chatFill, chatRim, name)
@@ -1509,7 +1509,7 @@ class ContextWindowInteractionTest {
                 for ((name, area) in actionIcons) checkInk(name, area, primaryInk)
                 checkInk("Environment", environmentIcon, detailInk)
                 checkInk("Context", contextIcon, detailInk)
-                assertEquals("Chat ink divider at 36% in the mdpi window bitmap", 0xFF676767.toInt(),
+                assertEquals("Chat ink divider at 36% in the mdpi window bitmap", 0xFF747474.toInt(),
                     pixels.getPixel(divider.center.x, divider.center.y))
                 assertTwoPixelChatRim(pixels, composer, "Composer", chatRim, chatFill)
             }

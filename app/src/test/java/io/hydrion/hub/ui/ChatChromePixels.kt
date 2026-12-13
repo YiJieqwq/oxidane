@@ -12,10 +12,10 @@ internal fun assertTwoPixelChatRim(frame: Bitmap, bounds: IntRect, name: String,
     assertEquals("$name second pixel", rim, pixel(1))
     if (bounds.width != bounds.height) {
         assertEquals("$name first pixel", rim, pixel(0))
-        val peak = Color.red(rim)
+        val edge = Color.red(rim)
         val base = Color.red(fill)
-        assertTrue("$name first inner transition", Color.red(pixel(2)) in (base + 1) until peak)
-        assertTrue("$name second inner transition", Color.red(pixel(3)) in (base + 1) until Color.red(pixel(2)))
+        assertTrue("$name first inner transition", Color.red(pixel(2)) in (edge + 1) until base)
+        assertTrue("$name second inner transition", Color.red(pixel(3)) in (Color.red(pixel(2)) + 1) until base)
         assertEquals("$name fill", fill, pixel(4))
         return
     }

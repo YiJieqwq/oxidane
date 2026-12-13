@@ -186,9 +186,10 @@ class ComposerPanelJourneyTest {
     private fun backingPixel(box: Rect, frame: Bitmap = windowFrame()): Int = frame.getPixel(
         (box.left + 4 * ui.density.density).roundToInt(), box.center.y.roundToInt())
 
-    private val editorBacking = 0xFF1B1B1B.toInt()
-    private val controlBacking = 0xFF1B1B1B.toInt()
-    private val toolsBacking = 0xFF202020.toInt()
+    private val editorBacking = 0xFF303030.toInt()
+    private val controlBacking = 0xFF303030.toInt()
+    private val workspaceBacking = 0xFF1B1B1B.toInt()
+    private val toolsBacking = 0xFF353535.toInt()
     private val lightMessageBacking = 0xFF303030.toInt()
     private val editorRim = 0xFF252525.toInt()
     private val controlRim = 0xFF252525.toInt()
@@ -1277,7 +1278,7 @@ class ComposerPanelJourneyTest {
         assertEquals("Unfocused search edge", controlRim, edge)
         val row = bounds(rowTag)
         tag(rowTag).assertIsSelected()
-        assertEquals("Selected chat model", 0xFF303030.toInt(),
+        assertEquals("Selected chat model", 0xFF1B1B1B.toInt(),
             frame.getPixel((row.left + 3f * dp).roundToInt(), row.center.y.roundToInt()))
         val hint = ui.onNodeWithText(ui.activity.getString(R.string.chat_panel_model_search_hint), useUnmergedTree = true)
         assertTrue("Placeholder against the recessed fill", ColorUtils.calculateContrast(textColor(hint), fill) >= 4.5)
@@ -1401,25 +1402,20 @@ class ComposerPanelJourneyTest {
             capture(frame)
             return drawn().also { assertEquals(y, it.top, 3f * density) }
         }
-        fun selectionInk(row: Rect): Int {
-            val frame = windowFrame()
-            val y = (row.top + 2f * density).roundToInt()
-            val painted = frame.getPixel(row.center.x.roundToInt(), y)
-            // The compact tile spans the viewport. Its outer gutter is still bare panel surface.
-            val surface = frame.getPixel((viewport.left - 4f * density).roundToInt(), y)
-            return Color.red(painted) - Color.red(surface)
+        // The selected tile is darker than the bare panel in the outer gutter.
+        fun selectionDepth(image: Bitmap, row: Rect, y: Int): Int {
+            val surface = image.getPixel((viewport.left - 4f * density).roundToInt(), y)
+            val painted = image.getPixel(row.center.x.roundToInt(), y)
+            return Color.red(surface) - Color.red(painted)
         }
+        fun selectionInk(row: Rect) = selectionDepth(windowFrame(), row, (row.top + 2f * density).roundToInt())
         val middle = placeAt(viewport.center.y, "scroll-middle")
         val middleInk = selectionInk(middle)
         val upper = placeAt(viewport.top - 8f * density, "scroll-top")
         assertEquals(middle.width, upper.width, 1f)
         val crossing = windowFrame()
-        fun edgeInk(atDp: Float): Int {
-            val py = (viewport.top + density * atDp).roundToInt()
-            return Color.red(crossing.getPixel(upper.center.x.roundToInt(), py)) -
-                Color.red(crossing.getPixel((viewport.left - 4f * density).roundToInt(), py))
-        }
-        assertTrue("Only scrolling content fades at the upper edge: ${edgeInk(1f)}, ${edgeInk(6f)}", edgeInk(1f) < edgeInk(6f))
+        fun edgeInk(atDp: Float) = selectionDepth(crossing, upper, (viewport.top + density * atDp).roundToInt())
+        assertTrue("Only scrolling content fades at the upper edge: ${edgeInk(1f)}, ${edgeInk(6f)}", edgeInk(1f) in 0 until edgeInk(6f))
         val near = placeAt(viewport.bottom - 21f * density, "scroll-near")
         val nearInk = selectionInk(near)
         val edge = placeAt(viewport.bottom - 8f * density, "scroll-edge")
@@ -1943,7 +1939,7 @@ class ComposerPanelJourneyTest {
             ui.runOnIdle {
                 ui.activity.setContent {
                     androidx.compose.material3.Surface(
-                        color = ComposeColor(0xFF303030), contentColor = ComposeColor(0xFFEDEDED)
+                        color = ComposeColor(workspaceBacking), contentColor = ComposeColor(0xFFEDEDED)
                     ) { WorkspaceLabel(title, ready) }
                 }
             }
@@ -2040,7 +2036,15 @@ class ComposerPanelJourneyTest {
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             assertEquals(1, layouts.single().lineCount)
             assertTrue(layouts.single().isLineEllipsized(0))
-            assertTwoPixelChatRim(windowFrame(), shell.roundToIntRect(), mode.name, editorRim, editorBacking)
+            val frame = windowFrame()
+            assertTwoPixelChatRim(frame, shell.roundToIntRect(), mode.name, editorRim, editorBacking)
+            for (item in Mode.entries) {
+                val tab = ui.onNode(hasText(item.name) and hasAnyAncestor(hasTestTag("floating-header")))
+                    .fetchSemanticsNode().boundsInWindow
+                assertEquals("$item selection on the mode switch",
+                    if (item == mode) 0xFF1B1B1B.toInt() else controlBacking,
+                    frame.getPixel(tab.center.x.roundToInt(), (tab.top + 4f * ui.density.density).roundToInt()))
+            }
             checkSendColors(false)
             capture("web-narrow-$mode")
             if (mode == Mode.Image) {
@@ -2088,8 +2092,8 @@ class ComposerPanelJourneyTest {
         fun expectLabel(value: String) {
             waitForEnvironment(value)
             val bounds = bounds("composer-environment")
-            val x = (bounds.right - 18 * ui.density.density).roundToInt()
-            assertEquals(0xFF303030.toInt(), windowFrame().getPixel(x, bounds.center.y.roundToInt()))
+            val x = (bounds.left + 6 * ui.density.density).roundToInt()
+            assertEquals(workspaceBacking, windowFrame().getPixel(x, bounds.center.y.roundToInt()))
         }
         fun hideKeyboard() {
             keyboard(0)
@@ -2124,6 +2128,10 @@ class ComposerPanelJourneyTest {
         val dot = bounds("workspace-status").center
         assertEquals(0xFFFF7474.toInt(), windowFrame().getPixel(dot.x.roundToInt(), dot.y.roundToInt()))
         capture("workspace-bound")
+        val page = bounds("workspace-page")
+        assertEquals("Expanded workspace keeps the strip color around the options",
+            workspaceBacking, windowFrame().getPixel((page.left + 3 * ui.density.density).roundToInt(),
+                page.center.y.roundToInt()))
         val terminal = bounds("panel-action:Terminal").center
         ui.onRoot().performTouchInput {
             down(terminal)
@@ -2187,8 +2195,9 @@ class ComposerPanelJourneyTest {
         val hint = ui.activity.getString(R.string.chat_message_hint, vm.state.value.composerAssistantName)
         fun checkDock(name: String, empty: Boolean): Rect {
             val bounds = shell
-            checkEnvironmentDock()
+            val strip = checkEnvironmentDock()
             val frame = windowFrame()
+            assertEquals("$density $name workspace strip", workspaceBacking, backingPixel(strip, frame))
             assertTwoPixelChatRim(frame, bounds.roundToIntRect(), "$density $name editor", editorRim, editorBacking)
             if (name == "folded") {
                 for (id in listOf("header-drawer-capsule", "conversation-chip", "header-actions-capsule")) {
@@ -2274,9 +2283,15 @@ class ComposerPanelJourneyTest {
             val depth = (3f * dp).roundToInt()
             val corners = listOf(box.top.roundToInt() + depth, bottom - depth).flatMap { y ->
                 listOf(false, true).map { right ->
-                    (0..(24f * dp).roundToInt()).first { dx ->
+                    fun pixel(dx: Int): Int {
                         val x = if (right) box.right.roundToInt() - 1 - dx else box.left.roundToInt() + dx
-                        frame.getPixel(x, y) == stroke
+                        return frame.getPixel(x, y)
+                    }
+                    // A single antialiased pixel outside the arc can match the rim exactly.
+                    // At this angle the solid stroke spans several horizontal samples.
+                    (1 until (24f * dp).roundToInt()).first { dx ->
+                        pixel(dx) == stroke && abs(Color.red(pixel(dx - 1)) - Color.red(stroke)) <= 1 &&
+                            abs(Color.red(pixel(dx + 1)) - Color.red(stroke)) <= 1
                     } / dp
                 }
             }

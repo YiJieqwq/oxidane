@@ -666,10 +666,10 @@ class HostToolPanelTest {
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             return layouts.single().layoutInput.style.color.toArgb()
         }
-        assertEquals("Dark chat editor backing", 0xFF1B1B1B.toInt(), composerFill())
+        assertEquals("Dark chat editor backing", 0xFF303030.toInt(), composerFill())
         open()
         val darkFill = composerFill()
-        assertEquals("Tools panel backing", 0xFF202020.toInt(), darkFill)
+        assertEquals("Tools panel backing", 0xFF353535.toInt(), darkFill)
         screen.onNodeWithTag("chat-tools-card:environment", true).assertDoesNotExist()
         fun workspaceInk(expectedFill: Int): Int {
             workspace()
@@ -736,7 +736,10 @@ class HostToolPanelTest {
         val darkHeading = textInk(R.string.panel_agent_tools)
         enable("Time")
         val darkSelected = textInk(R.string.panel_time)
-        for (color in listOf(darkPlain, darkHeading, darkSelected, workspaceInk(darkFill))) {
+        val workspaceFill = 0xFF202020.toInt()
+        assertTrue("Workspace options keep their own backing and contrast",
+            ColorUtils.calculateContrast(workspaceInk(workspaceFill), workspaceFill) >= 4.5)
+        for (color in listOf(darkPlain, darkHeading, darkSelected)) {
             assertTrue("Tool panel text contrast against the dark editor fill", ColorUtils.calculateContrast(color, darkFill) >= 4.5)
         }
         enable("Create")

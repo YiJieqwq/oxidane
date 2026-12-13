@@ -596,7 +596,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
             try {
                 val x = r.center.x.roundToInt()
                 val y = r.top.roundToInt()
-                val fill = Color(0xFF1B1B1B)
+                val fill = Color(0xFF303030)
                 val rim = Color(0xFF252525)
                 fun sample(expected: Color, row: Int, column: Int = x) {
                     val pixel = bitmap.getPixel(column, row)
