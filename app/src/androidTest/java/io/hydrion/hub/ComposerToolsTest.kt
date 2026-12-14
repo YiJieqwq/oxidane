@@ -125,7 +125,7 @@ class ComposerToolsTest {
         }
     }
 
-    @Test fun effortCardOutsideTapUsesTheRealWorkspaceTargetOnce() {
+    @Test fun effortDismissalDoesNotActivateUnderlyingWorkspaceTargets() {
         val vm = screen.runOnIdle { ViewModelProvider(screen.activity)[HubViewModel::class.java] }
         val oldDraft = screen.runOnIdle { vm.state.value.draft.text }
         val catalog = vm.providers.catalog.value
@@ -154,40 +154,44 @@ class ComposerToolsTest {
             screen.waitUntil(15_000) { imeVisible() }
             editor.performTextReplacement("keep this draft")
             open()
+            screen.waitUntil(15_000) { !imeVisible() }
+            val shell = screen.onNodeWithTag("chat-picker-bubble", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val dock = screen.onNodeWithTag("composer-capsule", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val gap = androidx.compose.ui.geometry.Offset(shell.center.x, (shell.bottom + dock.top) / 2)
+            val rootOrigin = root.fetchSemanticsNode().boundsInRoot.topLeft
+            root.performTouchInput { click(gap - rootOrigin) }
+            card.assertDoesNotExist()
+            field.assertDoesNotExist()
+            screen.waitUntil(15_000) { imeVisible() }
+            editor.assertTextEquals("keep this draft")
             tap(tools)
             page.assertIsDisplayed()
             screen.waitUntil(15_000) { !imeVisible() }
             dismissTools()
             screen.waitUntil(15_000) { imeVisible() }
-            editor.assertTextEquals("keep this draft")
-            open()
-            val tray = screen.onNodeWithTag("composer-model-tray", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            val dock = screen.onNodeWithTag("composer-capsule", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            val gap = androidx.compose.ui.geometry.Offset(tray.center.x, dock.top - 8f)
-            val rootOrigin = root.fetchSemanticsNode().boundsInRoot.topLeft
-            root.performTouchInput { click(gap - rootOrigin) }
-            card.assertDoesNotExist()
-            field.assertDoesNotExist()
             repeat(2) { n ->
                 open()
-                tap(screen.onNodeWithTag("chat-composer-attach"))
+                screen.waitUntil(15_000) { !imeVisible() }
+                tap(screen.onNodeWithContentDescription("打开侧栏"))
                 card.assertDoesNotExist()
+                screen.onNodeWithTag("drawer-settings").assertDoesNotExist()
+                screen.waitUntil(15_000) { imeVisible() }
+                screen.runOnIdle { assertEquals(n, monitor.hits) }
+                tap(screen.onNodeWithTag("chat-composer-attach"))
                 tap(screen.onNodeWithText(screen.activity.getString(R.string.chat_upload_file)))
                 screen.runOnIdle { assertEquals(n + 1, monitor.hits) }
+                screen.waitUntil(15_000) { imeVisible() }
             }
             editor.performTextReplacement("")
             open()
+            screen.waitUntil(15_000) { !imeVisible() }
             val history = screen.runOnIdle { vm.state.value.current.messages }
-            val send = screen.onNodeWithTag("chat-composer-send")
-            send.assertIsNotEnabled()
-            tap(send)
+            screen.onNodeWithTag("chat-composer-send").assertDoesNotExist()
+            tap(screen.onNodeWithTag("thread-indicator", true))
             card.assertDoesNotExist()
+            screen.waitUntil(15_000) { imeVisible() }
+            editor.assertIsFocused()
             screen.runOnIdle { assertEquals(history, vm.state.value.current.messages) }
-            open()
-            // At the drawer button's visual center the real header, not an overlay action, must run.
-            tap(screen.onNodeWithContentDescription("打开侧栏"))
-            screen.onNodeWithTag("drawer-settings").assertIsDisplayed()
-            card.assertDoesNotExist()
         } finally {
             instrumentation.removeMonitor(monitor)
             screen.runOnIdle {

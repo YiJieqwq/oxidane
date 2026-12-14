@@ -102,7 +102,7 @@ internal fun ChatComposerLayers(
     aboveComposer: (@Composable () -> Unit)? = null,
     panelEntryImePx: Int? = null,
     sharePageIme: Boolean = false,
-    holdReadingPosition: Boolean = false,
+    pickerEntryImePx: Int? = null,
     dockKey: Any? = null,
     pages: @Composable (timelineDock: Dp) -> Unit,
 ) {
@@ -113,10 +113,13 @@ internal fun ChatComposerLayers(
     val target = WindowInsets.imeAnimationTarget
     val navigation = WindowInsets.navigationBars
     val density = LocalDensity.current
-    LaunchedEffect(pageSlot, panelEntryImePx) {
-        if (panelEntryImePx != null) {
+    // A compact selector holds the reading edge like a panel, but does not cover
+    // the model button. Keep its original inset through a delayed IME return.
+    val entryImePx = pickerEntryImePx ?: panelEntryImePx
+    LaunchedEffect(pageSlot, entryImePx) {
+        if (entryImePx != null) {
             val bottom = pageSlot.lastTimelineBottomPx
-            dockReturn = if (panelEntryImePx > 0 && bottom != null) TimelineDockReturn(bottom, panelEntryImePx) else null
+            dockReturn = if (entryImePx > 0 && bottom != null) TimelineDockReturn(bottom, entryImePx) else null
         } else {
             dockReturn?.awaitEditor(ime, target, navigation, density)
             dockReturn = null
@@ -132,13 +135,13 @@ internal fun ChatComposerLayers(
         val bar = subcompose(WorkspaceLayer.Composer, composer).single()
             .measure(contentLimits.copy(minWidth = 0, minHeight = 0))
         val editorTop = limits.maxHeight - bar.height
-        // An embedded effort tray can change the shell height without changing the reading viewport.
-        // Keep using the original dock on the way into the full browser and through the last exit frame.
-        val timelineBottom = if (covered || holdReadingPosition) pageSlot.lastTimelineBottomPx ?: editorTop
+        // Folding the status strip to make room for the floating picker must not move the
+        // reading viewport, including during the handoff to the full model browser.
+        val timelineBottom = if (entryImePx != null) pageSlot.lastTimelineBottomPx ?: editorTop
             else dockReturn?.measure(editorTop) ?: editorTop
         val timelineDock = (limits.maxHeight - timelineBottom).coerceIn(0, limits.maxHeight)
         pageSlot.lastTimelineBottomPx = timelineBottom
-        val keyboard = if (sharePageIme && !covered && dockReturn == null)
+        val keyboard = if (sharePageIme && entryImePx == null && dockReturn == null)
             ime.exclude(consumed).getBottom(this).coerceIn(0, timelineDock) else 0
         // Keep painting through the settling margin. Only the reading edge trails the IME.
         val lag = if (keyboard == 0) 0 else readingEdgeLag(keyboard,
@@ -159,12 +162,20 @@ internal fun ChatComposerLayers(
         layout(limits.maxWidth, limits.maxHeight) {
             page.place(left, 0)
             popover?.place(left, 0)
-            if (!covered) bar.place(barLeft, barTop)
+            // Tuning leaves the model label usable above its scrim. A full panel also
+            // covers any outgoing HUD, so its scrim belongs above the picker instead.
+            val backdrop = panelDismissLayer?.let {
+                subcompose(WorkspaceLayer.PanelDismiss, it).single().measure(limits)
+            }
+            if (!covered) {
+                backdrop?.place(0, 0)
+                bar.place(barLeft, barTop)
+            }
             // Read alignment lines from the finally placed toolbar, including RTL siblings.
             // The picker is measured and placed in this same frame.
             if (picker != null) {
-                // During the handoff the effort popup retires towards the original model chip.
-                // The growing panel has no model chip and cannot serve as its anchor.
+                // Freeze the HUD while the full list takes over. The list itself
+                // is not a substitute for the model button as a layout anchor.
                 if (!covered && needsAnchor) {
                     pageSlot.anchor = bar.capsuleBounds()?.translate(pickerOffset)
                     pageSlot.modelLabel = bar.pickerModelLabel()?.translate(pickerOffset)
@@ -178,11 +189,10 @@ internal fun ChatComposerLayers(
                         LocalPickerModelTravelX provides travel, content = picker)
                 }.singleOrNull()?.measure(limits)?.place(0, 0)
             }
-            if (panelDismissLayer != null) {
-                // The backdrop also owns taps in the gutters beyond a tablet's centered chat column.
-                subcompose(WorkspaceLayer.PanelDismiss, panelDismissLayer).single().measure(limits).place(0, 0)
+            if (covered) {
+                backdrop?.place(0, 0)
+                bar.place(barLeft, barTop)
             }
-            if (covered) bar.place(barLeft, barTop)
         }
     }
 }

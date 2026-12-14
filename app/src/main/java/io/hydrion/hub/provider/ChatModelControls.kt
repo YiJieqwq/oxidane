@@ -5,18 +5,20 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -26,6 +28,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -33,8 +37,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.hydrion.hub.R
 import java.util.Locale
 
@@ -79,9 +83,7 @@ internal fun ChatModelControls(
     speeds: ChatSpeedControls,
     preview: String?,
     onPreview: (String?) -> Unit,
-    onModels: () -> Unit,
     onChoose: (Capability, String) -> Unit,
-    onOptions: (Capability) -> Unit,
     onReset: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -105,60 +107,71 @@ internal fun ChatModelControls(
         },
         animationSpec = tween(200, easing = EffortTintEase), label = "effortTitle",
     )
-    val selectLabel = stringResource(R.string.chat_controls_select_model)
-    val keepEditorFocus = Modifier.focusProperties { canFocus = false }
 
-    Column(Modifier.fillMaxWidth()) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val buttonWidth = 48.dp
-            val splitHeader = maxWidth < buttonWidth * 3
-            val resetTop = if (maxWidth < buttonWidth * 2) buttonWidth else 0.dp
-            val fastTint = when {
-                palette.isPeak && dark -> Color(0xFFC39BFF)
-                palette.isPeak -> Color(0xFF9B48EB)
-                dark -> Color(0xFF7AAAFF)
-                else -> Color(0xFF3988F6)
-            }
-            FastButton(speeds.fast, speeds.off, speeds.selected, buttonWidth, fastTint, Modifier.align(Alignment.TopStart)) {
-                speed?.let { cap -> onChoose(cap, it) }
-            }
-            val sideInset = if (splitHeader) 0.dp else buttonWidth
-            EffortHeaderLabels(
-                title = if (effort != null && shown != null) chatOptionLabel(effort, shown) else stringResource(R.string.chat_controls_default),
-                modelName = model.name, titleTint = titleTint, cardWidth = maxWidth, startInset = sideInset,
-                besideButtons = !splitHeader,
-                modifier = Modifier.fillMaxWidth().padding(top = if (splitHeader) resetTop + buttonWidth else 0.dp),
-                action = keepEditorFocus.testTag("chat-model-select")
-                    .semantics { contentDescription = model.name }
-                    .clickable(role = Role.Button, onClickLabel = selectLabel, onClick = onModels),
-                onModels = onModels,
-            )
-            val resetLabel = stringResource(R.string.chat_controls_reset)
-            val resetAction = if (level == null) Modifier.semantics { disabled() }
-                else Modifier.clickable(role = Role.Button, onClick = onReset)
-            Box(Modifier.align(Alignment.TopEnd).offset(y = resetTop).then(keepEditorFocus).width(buttonWidth).height(48.dp).testTag("chat-model-reset")
-                .semantics { contentDescription = resetLabel }.then(resetAction), contentAlignment = Alignment.Center) {
-                EffortToolGlyph(resetGlyph, Modifier.offset(x = 3.dp),
-                    tint = { if (level == null) colors.onSurfaceVariant.copy(alpha = .38f) else colors.onSurfaceVariant })
+    val fastTint = when {
+        palette.isPeak && dark -> Color(0xFFC39BFF)
+        palette.isPeak -> Color(0xFF9B48EB)
+        dark -> Color(0xFF7AAAFF)
+        else -> Color(0xFF3988F6)
+    }
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val surface = if (dark) Color(0xFF25262A) else colors.surfaceContainerLow
+        val rim = colors.onSurface.copy(alpha = if (dark) .14f else .12f)
+        val capsule = Modifier.clip(CircleShape).background(surface).border(.66.dp, rim, CircleShape)
+        // Use all available space between the conversation title and the model label.
+        val narrow = maxWidth < EffortRailHitWidth + 72.dp
+        val trackHeight = if (narrow) (maxHeight - 200.dp * fontScale).coerceAtLeast(160.dp) else maxHeight
+        val rail = @Composable { modifier: Modifier ->
+            // Keep an inert rail above the dismissal target even for fixed-effort models.
+            Box(modifier.width(EffortRailHitWidth).height(trackHeight).pointerInput(Unit) {}) {
+                Spacer(Modifier.matchParentSize().padding(horizontal = 4.dp).then(capsule))
+                if (effort != null && level != null) {
+                    EffortTrack(effort, levels, level, peakEffortIndex(levels), accelerated,
+                        onPreview = onPreview, onChoose = { onChoose(effort, it) })
+                } else FixedEffortTrack()
             }
         }
-        if (effort != null && level != null) {
-            EffortTrack(effort, levels, level, peakEffortIndex(levels), accelerated,
-                onPreview = onPreview, onChoose = { onChoose(effort, it) })
-        } else FixedEffortTrack()
-        Spacer(Modifier.height(2.dp))
-        for (cap in caps) {
-            if (cap == effort || cap == speed) continue
-            val value = values[cap.key] ?: cap.choices.first()
-            val tag = "chat-model-option-${cap.key}"
-            Row(keepEditorFocus.fillMaxWidth().heightIn(min = 48.dp).testTag(tag)
-                .clickable(role = Role.Button) { onOptions(cap) }.padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(chatCapabilityLabel(cap), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Text(chatOptionLabel(cap, value), Modifier.weight(1f, fill = false), maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium)
-                Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+        val available = if (narrow) maxWidth else maxWidth - EffortRailHitWidth - 8.dp
+        val caption = stringResource(R.string.chat_controls_effort)
+        val title = if (effort != null && shown != null) chatOptionLabel(effort, shown) else stringResource(R.string.chat_controls_default)
+        val reset = stringResource(R.string.chat_controls_reset)
+        val details = @Composable {
+            val tall = !narrow && trackHeight >= 224.dp * fontScale
+            val space = when {
+                narrow -> Modifier
+                tall -> Modifier.fillMaxHeight()
+                else -> Modifier.fillMaxHeight().verticalScroll(rememberScrollState())
+            }
+            Column(Modifier.widthIn(max = minOf(206.dp * fontScale, available))
+                .testTag("chat-effort-details").then(space),
+                verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
+                if (tall) Spacer(Modifier.weight(.42f))
+                Box(capsule.pointerInput(Unit) {}.testTag("chat-effort-readout")) {
+                    EffortHeaderLabels(caption, title, titleTint)
+                }
+                if (tall) Spacer(Modifier.weight(.58f))
+                FastButton(speeds.fast, speeds.off, speeds.selected, fastTint, capsule) {
+                    speed?.let { cap -> onChoose(cap, it) }
+                }
+                val resetAction = if (level == null) Modifier.semantics { disabled() }.pointerInput(Unit) {}
+                    else Modifier.clickable(role = Role.Button, onClick = onReset)
+                val tint = colors.onSurface.copy(alpha = if (level == null) .46f else .9f)
+                EffortAction(capsule.testTag("chat-model-reset").semantics { contentDescription = reset }.then(resetAction),
+                    reset, tint) { EffortToolGlyph(resetGlyph, Modifier, tint = { tint }) }
+            }
+        }
+        if (narrow) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                details()
+                rail(Modifier.align(Alignment.End))
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                details()
+                rail(Modifier)
             }
         }
     }
@@ -186,8 +199,16 @@ internal fun orderedEffortLevels(choices: List<String>, declared: List<String>):
 }
 
 @Composable
-private fun FastButton(tier: String?, off: String?, selected: String?, width: Dp, activeTint: Color,
-    modifier: Modifier, onChange: (String) -> Unit) {
+private fun EffortAction(modifier: Modifier, label: String, tint: Color, icon: @Composable () -> Unit) {
+    Row(modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        icon()
+        Text(label, color = tint, fontSize = 15.sp, letterSpacing = 0.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun FastButton(tier: String?, off: String?, selected: String?, activeTint: Color, capsule: Modifier, onChange: (String) -> Unit) {
     val enabled = tier != null && off != null
     val active = tier != null && selected == tier
     val name = stringResource(R.string.chat_controls_fast)
@@ -199,19 +220,19 @@ private fun FastButton(tier: String?, off: String?, selected: String?, width: Dp
     val colors = MaterialTheme.colorScheme
     val targetTint = when {
         active -> activeTint.copy(alpha = if (enabled) 1f else .65f)
-        !enabled -> colors.onSurface.copy(alpha = .32f)
-        else -> colors.onSurfaceVariant
+        !enabled -> colors.onSurface.copy(alpha = .46f)
+        else -> colors.onSurface.copy(alpha = .9f)
     }
     val tint = animateColorAsState(targetTint, tween(250, easing = EffortTintEase), label = "fastBoltTint")
     val fill = animateFloatAsState(if (active) 1f else 0f,
         tween(250, easing = EffortTintEase), label = "fastBoltFill")
-    Box(modifier.width(width).height(48.dp).focusProperties { canFocus = false }
+    EffortAction(capsule
         .testTag("chat-model-fast")
         .semantics { contentDescription = description }
         .toggleable(active, enabled = enabled, role = Role.Switch) { on ->
             (if (on) tier else off)?.let(onChange)
-        }, contentAlignment = Alignment.Center) {
-        EffortToolGlyph(boltGlyph, Modifier.offset(x = (-3).dp).testTag("chat-model-fast-glyph"), tint = { tint.value }, fill = { fill.value })
+        }, name, tint.value) {
+        EffortToolGlyph(boltGlyph, Modifier.testTag("chat-model-fast-glyph"), tint = { tint.value }, fill = { fill.value })
     }
 }
 
@@ -226,7 +247,7 @@ private val resetGlyph by lazy { PathParser().parsePathString("M3 11a9 9 0 1 1 2
 
 @Composable
 private fun EffortToolGlyph(path: Path, modifier: Modifier, tint: () -> Color, fill: () -> Float = { 0f }) {
-    Canvas(modifier.size(16.dp)) {
+    Canvas(modifier.size(18.dp)) {
         scale(size.width / 24f, size.height / 24f, Offset.Zero) {
             val ink = tint()
             val amount = fill()

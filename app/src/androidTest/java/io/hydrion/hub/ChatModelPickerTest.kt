@@ -1,12 +1,10 @@
 package io.hydrion.hub
 
-import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -26,7 +24,6 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -79,7 +76,6 @@ class ChatModelPickerTest {
         val previous = requireNotNull(before.selectedEntry(Mode.Chat)).route
         val reason = RemoteModel("demo-chat", "demo-reason")
         val oldValues = before.overrides[reason].orEmpty()
-        val rtl = screen.activity.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
         val appearance = MessageStyleStore.shared(screen.activity)
         val previousEffortColor = appearance.style.value.colorCodeReasoningEffort
         try {
@@ -95,19 +91,19 @@ class ChatModelPickerTest {
                     .fetchSemanticsNodes().isNotEmpty()
             }
             control("trigger").assertIsDisplayed().performTouchInput { click(center) }
+            screen.waitUntil(15_000) { !softwareKeyboardIsOpen() }
             val track = control("effort").assertIsDisplayed()
             val density = screen.activity.resources.displayMetrics.density
-            assertTrue("The rail needs a 48dp touch height", track.fetchSemanticsNode().boundsInRoot.height >= 48f * density - 1f)
+            val hit = track.fetchSemanticsNode().boundsInRoot
+            assertTrue("The rail needs a 48dp touch width and vertical travel", hit.width >= 48f * density - 1f && hit.height > hit.width)
             val title = screen.onNodeWithTag("chat-model-effort-title", useUnmergedTree = true)
-            val trigger = control("trigger")
-            val triggerBounds = trigger.fetchSemanticsNode().boundsInRoot
-            val mic = screen.onNodeWithTag("chat-composer-dictate", useUnmergedTree = true)
-            val micBounds = mic.fetchSemanticsNode().boundsInRoot
+            val dock = control("select")
+            val dockBounds = dock.fetchSemanticsNode().boundsInRoot
             fun assertEffort(titleRes: Int, committed: String) {
                 val label = screen.activity.getString(titleRes)
                 title.assertTextEquals(label)
                 assertEquals(label, track.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
-                assertEquals("Hydrion $label", trigger.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+                assertEquals("Hydrion $label", dock.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
                 val suffix = screen.onNode(hasText(label) and hasAnyAncestor(hasTestTag("chat-model-source-label")),
                     useUnmergedTree = true).assertIsDisplayed()
                 val ink = suffix.captureToImage().asAndroidBitmap()
@@ -117,18 +113,18 @@ class ChatModelPickerTest {
                         Color.red(pixel) - Color.green(pixel) > 30
                 } }
                 assertEquals(titleRes == R.string.chat_controls_high, peakInk)
-                assertEquals(triggerBounds, trigger.fetchSemanticsNode().boundsInRoot)
-                assertEquals(micBounds, mic.fetchSemanticsNode().boundsInRoot)
+                assertEquals(dockBounds.center, dock.fetchSemanticsNode().boundsInRoot.center)
+                assertEquals(hit, track.fetchSemanticsNode().boundsInRoot)
                 screen.runOnIdle { assertEquals(committed, store.selection(Mode.Chat).parameters["effort"]) }
             }
 
             // Both positions belong to Medium. A thumb that snaps while held cannot cover both in turn.
             fun dragWithinMedium(fraction: Float, other: Float) {
-                track.performTouchInput { moveTo(Offset(width * fraction, centerY)) }
+                track.performTouchInput { moveTo(Offset(centerX, height * fraction)) }
                 assertEffort(R.string.chat_controls_medium, "Low")
                 val image = track.captureToImage().asAndroidBitmap()
-                fun hasThumbAt(x: Float): Boolean {
-                    val pixel = image.getPixel((image.width * x).toInt(), image.height / 2)
+                fun hasThumbAt(y: Float): Boolean {
+                    val pixel = image.getPixel(image.width / 2, (image.height * y).toInt())
                     return minOf(Color.red(pixel), Color.green(pixel), Color.blue(pixel)) > 242
                 }
                 assertTrue("The thumb should follow the finger at $fraction", hasThumbAt(fraction))
@@ -137,25 +133,27 @@ class ChatModelPickerTest {
             assertEffort(R.string.chat_controls_low, "Low")
 
             // Exercise the top and bottom edges outside the painted rail.
-            track.performTouchInput { down(Offset(if (rtl) 2.dp.toPx() else width - 2.dp.toPx(), 2.dp.toPx())) }
+            track.performTouchInput { down(Offset(centerX, 2.dp.toPx())) }
             assertEffort(R.string.chat_controls_high, "Low")
             dragWithinMedium(.37f, .63f)
             dragWithinMedium(.63f, .37f)
-            track.performTouchInput { moveTo(Offset(if (rtl) 2.dp.toPx() else width - 2.dp.toPx(), centerY)) }
+            track.performTouchInput { moveTo(Offset(centerX, 2.dp.toPx())) }
             assertEffort(R.string.chat_controls_high, "Low")
             track.performTouchInput { up() }
             assertEffort(R.string.chat_controls_high, "High")
 
             // At the bottom, start inside the card's 14dp rounded outline.
-            track.performTouchInput { down(Offset(if (rtl) width - 14.dp.toPx() else 14.dp.toPx(), height - 2.dp.toPx())) }
+            track.performTouchInput { down(Offset(centerX, height - 2.dp.toPx())) }
             assertEffort(R.string.chat_controls_low, "High")
             track.performTouchInput { moveTo(center) }
             assertEffort(R.string.chat_controls_medium, "High")
             track.performTouchInput { cancel() }
             assertEffort(R.string.chat_controls_high, "High")
             control("card").assertIsDisplayed()
+            assertFalse("Dragging keeps the keyboard parked", softwareKeyboardIsOpen())
+            screen.onNodeWithTag("effort-dismiss").performClick()
+            screen.waitUntil(15_000) { softwareKeyboardIsOpen() }
             editor.assertIsFocused()
-            assertTrue("Dragging must preserve the editor's soft keyboard", softwareKeyboardIsOpen())
         } finally {
             screen.runOnIdle {
                 appearance.update { it.copy(colorCodeReasoningEffort = previousEffortColor) }
@@ -180,7 +178,7 @@ class ChatModelPickerTest {
                 store.configure(Mode.Chat, reason, before.overrides[reason].orEmpty())
                 vm.setDraft("model picker")
             }
-            fun currentTrigger() = control("trigger").fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+            fun currentTrigger() = control("select").fetchSemanticsNode().config[SemanticsProperties.StateDescription]
             control("trigger").performClick()
             control("select").performClick()
             option(reason).assertIsSelected()
@@ -207,7 +205,12 @@ class ChatModelPickerTest {
             control("search-field").assertIsDisplayed()
             assertTrue("Browsing from a parked draft keeps the keyboard down", !softwareKeyboardIsOpen())
             control("search-clear").assertDoesNotExist()
-            screen.onNodeWithTag("composer-panel-dismiss").performClick()
+            // The centre of the full-window backdrop lies behind a model row.
+            screen.onNodeWithTag("composer-panel-dismiss").performTouchInput {
+                click(Offset(centerX, 72.dp.toPx()))
+            }
+            control("list").assertDoesNotExist()
+            editor.assertTextEquals("model picker").assertIsNotFocused()
             control("trigger").performClick()
             val effort = control("effort").assertIsDisplayed()
             val initial = store.selection(Mode.Chat).parameters
@@ -224,12 +227,13 @@ class ChatModelPickerTest {
             screen.runOnIdle { assertEquals(mini, store.catalog.value.active[Mode.Chat]) }
             assertEquals(store.selection(Mode.Chat).label, currentTrigger())
             control("card").assertIsDisplayed()
-            control("effort").assertDoesNotExist()
+            val fixed = control("effort").assertIsDisplayed().fetchSemanticsNode().config
+            assertFalse(SemanticsActions.SetProgress in fixed)
+            assertFalse(SemanticsProperties.ProgressBarRangeInfo in fixed)
             control("fast").assertIsNotEnabled()
-            if (default.route == mini) {
-                control("select").performClick()
-                option(reason).performClick()
-            }
+            control("reset").assertIsNotEnabled()
+            control("select").performClick()
+            option(reason).performClick()
             control("reset").performClick()
             screen.runOnIdle {
                 assertEquals(default.route, store.catalog.value.selectedEntry(Mode.Chat)?.route)
@@ -282,26 +286,17 @@ class ChatModelPickerTest {
             .associateWith { control(it).fetchSemanticsNode().boundsInRoot }
         val density = screen.activity.resources.displayMetrics.density
         val minTarget = 48f * density - 1f
-        val topRow = listOf("fast", "select", "reset").map(targets::getValue).sortedBy { it.left }
-        topRow.zipWithNext { left, right ->
-            assertEquals("No reserved space between top-row targets", left.right, right.left, 1f)
-        }
         val center = targets.getValue("select")
-        assertTrue("The whole center, including the space around its text, is clickable: $center",
-            center.height >= 60f * density - 1f && center.width >= minTarget)
-        fun labelBounds(suffix: String) = screen.onNodeWithTag("chat-model-$suffix", useUnmergedTree = true)
-            .fetchSemanticsNode().boundsInRoot
-        val title = labelBounds("effort-title")
-        val model = labelBounds("name")
-        val chevron = labelBounds("name-chevron")
-        assertTrue("The model and chevron belong below the effort title", title.bottom <= model.top + 1f)
-        assertEquals("Keep the chevron on the model's line", model.center.y, chevron.center.y, 1f)
-        val rtl = screen.activity.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
-        assertTrue("The chevron follows the model name", if (rtl) chevron.right <= model.left else model.right <= chevron.left)
-        for (label in listOf(title, model, chevron)) {
-            assertTrue("Both lines share the model selection click target", center.contains(label.center))
-        }
-        assertTrue("The effort track spans the central selection area", targets.getValue("effort").width >= center.width)
+        val track = targets.getValue("effort")
+        val title = screen.onNodeWithTag("chat-effort-readout", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue(title.bottom <= targets.getValue("fast").top)
+        assertTrue(targets.getValue("fast").bottom <= targets.getValue("reset").top)
+        assertTrue(targets.getValue("reset").bottom < center.top)
+        assertTrue(track.bottom < center.top && track.height > track.width)
+        val label = screen.onNodeWithTag("chat-model-source-label", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertEquals("Label sits in the middle of its target", center.center.x, label.center.x, 1f)
+        assertTrue(center.contains(label.center))
+        assertFalse(track.overlaps(title))
         targets.entries.forEachIndexed { index, (name, box) ->
             assertTrue("$name has a 48dp touch target: $box", box.width >= minTarget && box.height >= minTarget)
             for ((otherName, otherBox) in targets.entries.drop(index + 1)) {
@@ -323,88 +318,52 @@ class ChatModelPickerTest {
         editor.performTextReplacement(draft)
         editor.performTextInputSelection(selection)
 
-        var editing = true
         fun assertEditing() {
-            if (editing) editor.assertIsFocused() else editor.assertIsNotFocused()
-            editor.assertTextEquals(draft)
+            screen.waitUntil(15_000) { softwareKeyboardIsOpen() }
+            editor.assertIsFocused().assertTextEquals(draft)
             assertEquals(selection, editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
-            assertEquals(editing, softwareKeyboardIsOpen())
         }
         val triggerSize = control("trigger").fetchSemanticsNode().size
         val closedLabel = control("trigger").fetchSemanticsNode().config[SemanticsProperties.Text]
-        val closeLabel = screen.activity.getString(R.string.chat_picker_close)
         val modelDescription = control("trigger").fetchSemanticsNode().config[SemanticsProperties.StateDescription]
         control("trigger").performTouchInput { click(center) }
+        screen.waitUntil(15_000) { !softwareKeyboardIsOpen() }
         control("card").assertIsDisplayed()
-        control("trigger").assertContentDescriptionEquals(closeLabel)
-        assertEquals(closedLabel, control("trigger").fetchSemanticsNode().config[SemanticsProperties.Text])
-        assertEquals(modelDescription, control("trigger").fetchSemanticsNode().config[SemanticsProperties.StateDescription])
-        assertEquals(triggerSize, control("trigger").fetchSemanticsNode().size)
-        assertEditing()
+        assertEquals(modelDescription, control("select").fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         control("select").performTouchInput { click(center) }
         control("list").assertIsDisplayed()
         control("search-field").assertIsNotFocused()
-        screen.waitUntil(15_000) { !softwareKeyboardIsOpen() }
-        editing = false
         control("search-clear").assertDoesNotExist()
+        val row = "chat-model-option:${active.providerId}/${active.modelId}"
+        control("results").performScrollToNode(hasTestTag(row))
         option(active).assertIsSelected().performTouchInput { click(center) }
         control("card").assertIsDisplayed()
-        assertEditing()
-        control("select").performTouchInput { click(center) }
+        assertFalse(softwareKeyboardIsOpen())
+        // The whole model label, including its inset, opens the list.
+        control("select").performTouchInput { click(Offset(5.dp.toPx(), centerY)) }
         control("list").assertIsDisplayed()
         control("search-field").assertIsNotFocused()
+        control("results").performScrollToNode(hasTestTag(row))
         option(active).assertIsSelected()
-        control("search-field").assertIsNotFocused()
         assertFalse(softwareKeyboardIsOpen())
-        // Exercise the Back delivered to the app; a physical Back can be consumed by the IME first.
         screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
         screen.onNodeWithTag("chat-provider-list").assertDoesNotExist()
         control("list").assertDoesNotExist()
         control("search-field").assertDoesNotExist()
         control("card").assertDoesNotExist()
+        assertEditing()
         assertEquals(closedLabel, control("trigger").fetchSemanticsNode().config[SemanticsProperties.Text])
         assertEquals(triggerSize, control("trigger").fetchSemanticsNode().size)
-        assertEditing()
 
-        // Open without a touch ripple so the reference image contains the resting state.
         control("trigger").performClick()
-        val card = control("card").fetchSemanticsNode().boundsInRoot
-        val trigger = control("trigger").fetchSemanticsNode().boundsInRoot
-        val root = screen.onRoot().fetchSemanticsNode().boundsInRoot
-        assertTrue("The card fits horizontally", card.left >= root.left && card.right <= root.right)
-        assertTrue("The active chip remains outside the anchored card",
-            card.bottom <= trigger.top || card.top >= trigger.bottom)
-        // Press at the leading edge of the full hit target, well outside the visible label.
-        val button = control("trigger")
-        val density = screen.activity.resources.displayMetrics.density
-        val rtl = screen.activity.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
-        val edge = Offset(if (rtl) trigger.width - 3f * density else 3f * density, trigger.height / 2f)
-        val label = screen.onNodeWithTag("chat-model-source-label", useUnmergedTree = true)
-            .fetchSemanticsNode().boundsInRoot.translate(-trigger.topLeft).inflate(10f * density)
-        assertTrue("The test press is in the trigger's empty margin", !label.contains(edge))
-        fun pixels(bitmap: Bitmap) = IntArray(bitmap.width * bitmap.height).also {
-            bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        }
-        val resting = button.captureToImage().asAndroidBitmap()
-        val before = pixels(resting)
-        button.performTouchInput { down(edge) }
-        try {
-            screen.waitUntil(3_000) {
-                val during = pixels(button.captureToImage().asAndroidBitmap())
-                var changed = 0
-                for (index in before.indices) if (before[index] != during[index]) {
-                    val point = Offset((index % resting.width) + .5f, (index / resting.width) + .5f)
-                    assertTrue("Press feedback escaped the label at $point", label.contains(point))
-                    changed++
-                }
-                changed > density * density
-            }
-        } finally {
-            button.performTouchInput { cancel() }
-        }
+        screen.waitUntil(15_000) { !softwareKeyboardIsOpen() }
+        val dock = control("select")
+        val button = dock.fetchSemanticsNode().boundsInRoot
+        val edge = Offset(3f * screen.density.density, button.height / 2f)
+        dock.performTouchInput { down(edge); cancel() }
+        control("list").assertDoesNotExist()
         control("card").assertIsDisplayed()
-        assertEditing()
-        button.performTouchInput { click(edge) }
+        screen.onNodeWithTag("effort-dismiss").performTouchInput { click(center) }
         control("card").assertDoesNotExist()
         assertEditing()
     }

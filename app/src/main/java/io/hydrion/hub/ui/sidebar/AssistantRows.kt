@@ -1,6 +1,7 @@
 package io.hydrion.hub.ui.sidebar
 
 import android.icu.text.BreakIterator
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
@@ -20,6 +21,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -31,10 +34,17 @@ import androidx.compose.ui.unit.sp
 import io.hydrion.hub.R
 import io.hydrion.hub.model.LocalAssistant
 import io.hydrion.hub.ui.theme.HubShapes
-import io.hydrion.hub.ui.theme.IonMark
 
 @Composable
 internal fun AssistantAvatar(assistant: LocalAssistant, size: Dp = 32.dp) {
+    if (assistant.id == LocalAssistant.Default.id && assistant.avatarText.isBlank()) {
+        // Match the launcher's white mask and crop its 108dp adaptive layer to the visible 72dp.
+        Box(Modifier.size(size).clip(CircleShape).background(colorResource(R.color.ic_launcher_background)),
+            contentAlignment = Alignment.Center) {
+            Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.requiredSize(size * 1.5f))
+        }
+        return
+    }
     val colors = MaterialTheme.colorScheme
     val initial = remember(assistant.name, assistant.avatarText) {
         if (assistant.avatarText.isNotBlank()) return@remember assistant.avatarText
@@ -45,8 +55,7 @@ internal fun AssistantAvatar(assistant: LocalAssistant, size: Dp = 32.dp) {
     Box(Modifier.size(size).clip(CircleShape).background(colors.primary.copy(alpha = 0.15f))
         .border(0.5.dp, colors.onSurface.copy(alpha = if (colors.surface.luminance() < 0.5f) 0.24f else 0.12f), CircleShape),
         contentAlignment = Alignment.Center) {
-        if (assistant.id == LocalAssistant.Default.id && assistant.avatarText.isBlank()) IonMark(size)
-        else Text(initial, maxLines = 1, fontSize = (size.value * 13.5f / 32f).sp, fontWeight = FontWeight.Medium, color = colors.primary,
+        Text(initial, maxLines = 1, fontSize = (size.value * 13.5f / 32f).sp, fontWeight = FontWeight.Medium, color = colors.primary,
             modifier = Modifier.clearAndSetSemantics { })
     }
 }

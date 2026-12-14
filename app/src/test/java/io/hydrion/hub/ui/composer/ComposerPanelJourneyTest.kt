@@ -237,7 +237,7 @@ class ComposerPanelJourneyTest {
         else {
             tag("chat-model-trigger").performClick()
             if (!ui.mainClock.autoAdvance) {
-                // Let the embedded controls finish their reveal before tapping the model name.
+                // Let the floating controls finish their reveal before tapping the model name.
                 val clock = ui.mainClock
                 clock.advanceTimeByFrame()
                 val finish = clock.currentTime + PickerBubbleMotionMillis
@@ -811,7 +811,418 @@ class ComposerPanelJourneyTest {
         assertEquals(selection, editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
     }
 
-    @Test fun inlineEffortRevealsAboveTheEditorAndReversesAtMax() {
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun verticalEffortTakesOverBothStatusPagesAndOnlyCommitsOnRelease() {
+        val route = RemoteModel("demo-chat", "demo-reason")
+        ui.runOnIdle {
+            vm.providers.configure(Mode.Chat, route, mapOf("effort" to "Low", "speed" to "Standard"))
+            vm.setDraft("今晚去哪里看极光比较好呢？")
+        }
+        editor.performClick().performTextInputSelection(selection)
+        keyboard(290, 24)
+        val before = vm.state.value.draft
+        val trigger = tag("chat-model-trigger")
+        val rail = tag("chat-model-effort")
+        val buttons = bounds("composer-action-row")
+        val dp = ui.density.density
+        fun restored() {
+            editor.assertIsFocused().assertTextEquals(before.text)
+            assertEquals(before, vm.state.value.draft)
+            assertEquals(selection, editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+            assertEquals(buttons, bounds("composer-action-row"))
+        }
+        fun checkLevel(title: String, stored: String) {
+            tag("chat-model-effort-title").assertTextEquals(title)
+            rail.assert(hasStateDescription(title))
+            tag("chat-model-select").assert(hasStateDescription("Hydrion $title"))
+            assertEquals(stored, ui.runOnIdle { vm.providers.selection(Mode.Chat).parameters["effort"] })
+            assertEquals(before, vm.state.value.draft)
+            editor.assertIsNotDisplayed()
+            tag("chat-composer-send").assertIsNotDisplayed()
+            tag("composer-environment").assertIsNotDisplayed()
+        }
+        tag("status-environment").performTouchInput { click() }
+        tag("workspace-page").assertIsDisplayed()
+        val hideBefore = hides
+        trigger.performSemanticsAction(SemanticsActions.OnClick) { it() }
+        rail.assertIsDisplayed()
+        assertEquals(hideBefore + 1, hides)
+        keyboard(0, 24)
+        tag("workspace-page").assertDoesNotExist()
+        checkLevel("低", "Low")
+        val track = bounds("chat-model-effort")
+        val card = bounds("chat-model-card")
+        val info = bounds("chat-effort-details")
+        assertTrue("Clear center between the labels and rail", track.left - info.right > 64 * dp)
+        assertEquals(info.center.y, track.center.y, 1f)
+        assertEquals(11.5f * dp, shell.top - card.bottom, 2f)
+        assertEquals("Centered label", card.center.x, shell.center.x, 1f)
+        assertTrue("One compact row", shell.width < card.width && shell.height <= 49 * dp)
+        capture("effort-ime", directory = "OXIDANE_STATUS_PREVIEW_DIR")
+        assertTrue("Vertical track at the trailing edge: $track, $card",
+            track.width >= 48 * dp && track.height > track.width * 2 && track.right == card.right)
+        val details = listOf("chat-model-fast", "chat-model-reset").map(::bounds)
+        assertTrue(details.all { it.right <= track.left && it.width >= 48 * dp - 1 && it.height >= 48 * dp - 1 })
+        assertFalse(details[0].overlaps(details[1]))
+        val showBefore = shows
+        tag("effort-dismiss").performTouchInput { click(center) }
+        editor.assertIsFocused()
+        assertEquals(showBefore + 1, shows)
+        keyboard(290, 24)
+        restored()
+        tag("composer-environment").assertIsDisplayed()
+        tag("workspace-page").assertDoesNotExist()
+        tag("status-network").performTouchInput { click() }
+        tag("connection-page").assertIsDisplayed()
+        trigger.performTouchInput { click() }
+        keyboard(0, 24)
+        tag("workspace-page").assertDoesNotExist()
+        assertEquals(track, bounds("chat-model-effort"))
+        rail.performTouchInput { down(bottomCenter - Offset(0f, 3f)); moveTo(center) }
+        checkLevel("中", "Low")
+        rail.performTouchInput { moveTo(topCenter + Offset(0f, 3f)) }
+        checkLevel("高", "Low")
+        rail.performTouchInput { cancel() }
+        checkLevel("低", "Low")
+        rail.performTouchInput { swipe(bottomCenter - Offset(0f, 3f), topCenter + Offset(0f, 3f), 380) }
+        checkLevel("高", "High")
+        rail.performTouchInput { down(center); moveTo(bottomCenter); down(1, topCenter); up(1); up() }
+        checkLevel("高", "High")
+        rail.performTouchInput { click(center) }
+        checkLevel("中", "Medium")
+        rail.performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }
+        checkLevel("低", "Low")
+        tag("chat-model-fast").performTouchInput { click() }
+        ui.runOnIdle { assertEquals("Fast", vm.providers.selection(Mode.Chat).parameters["speed"]) }
+        checkLevel("低", "Low")
+        capture("effort-fast", directory = "OXIDANE_STATUS_PREVIEW_DIR")
+        tag("chat-model-reset").performTouchInput { click() }
+        checkLevel("中", "Medium")
+        tag("chat-model-fast").assertIsOff()
+        back()
+        tag("chat-picker-bubble").assertDoesNotExist()
+        tag("workspace-page").assertDoesNotExist()
+        keyboard(290, 24)
+        restored()
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun aCustomEffortFitsTheDockAndChangingModelKeepsTheKeyboardParked() {
+        fun preview(id: String) = capture("hud-$id", directory = "OXIDANE_STATUS_PREVIEW_DIR")
+        val levels = listOf("Low", "Medium", "High", "Persistent")
+        val model = ProviderModel("astra", "6.3 Astra", listOf(
+            Capability("effort", "Effort", levels),
+            Capability("speed", "Speed", listOf("Standard", "Fast")),
+        ))
+        val primary = RemoteModel("fixture", model.id)
+        val second = RemoteModel("fixture", "mini")
+        val message = "再写一句试试"
+        ui.runOnIdle { vm.newConversation() }
+        val id = ui.seedStoppedReply(vm, "怎么用一句话写海边的傍晚？", "Oxidane", search = "禁用", imageTool = "禁用")
+        ui.runOnIdle {
+            check(vm.editMessage(id, "最后一班渡轮，把晚霞折成了两半。"))
+            vm.rename(vm.state.value.current.id, "海边的傍晚")
+            val provider = Provider(primary.providerId, Mode.Chat, "本地演示", "local", "",
+                listOf(model, model.copy(id = second.modelId, name = "Astra Mini")))
+            vm.providers.save(provider, "", null)
+            vm.providers.catalog.value.favorites.toList().forEach { vm.providers.setChatModelFavorite(it, false) }
+            vm.providers.setChatModelFavorite(primary, true)
+            vm.providers.setChatModelFavorite(second, true)
+            check(vm.providers.setDefault(Mode.Chat, primary))
+            vm.providers.configure(Mode.Chat, primary, mapOf("effort" to levels.last()))
+            vm.setDraft(message)
+        }
+        ui.runOnUiThread {
+            val bars = WindowInsetsCompat.Type.statusBars()
+            val inset = WindowInsetsCompat.Builder(keyboardInsets(0, 24))
+                .setInsets(bars, Insets.of(0, 144, 0, 0)).setVisible(bars, true).build()
+            ViewCompat.dispatchApplyWindowInsets(host, inset)
+        }
+        val footer = bounds("thread-indicator")
+        val original = shell
+        val started = shows
+        val messages = vm.state.value.current.messages
+        val oldSend = bounds("chat-composer-send").center
+        preview("draft")
+        val clock = ui.mainClock
+        if (System.getenv("OXIDANE_STATUS_PREVIEW_DIR") != null) clock.autoAdvance = false
+        try {
+            tag("chat-model-trigger").performTouchInput { click() }
+            if (!clock.autoAdvance) repeat(19) {
+                clock.advanceTimeByFrame()
+                ui.waitForIdle()
+                preview("enter-$it")
+            }
+        } finally { clock.autoAdvance = true }
+        val select = tag("chat-model-select")
+        val rail = tag("chat-model-effort")
+        val fast = tag("chat-model-fast")
+        select.assert(hasStateDescription("6.3 Astra Persistent"))
+        val wide = shell
+        val chips = listOf("chat-effort-readout", "chat-model-fast", "chat-model-reset").map(::bounds)
+        val frame = windowFrame()
+        val fill = 0xFF25262A.toInt()
+        for (chip in chips) {
+            assertEquals("Opaque backing for each label", fill, backingPixel(chip, frame))
+            assertNotEquals("Rounded corners", fill, frame.getPixel(chip.left.toInt() + 3, chip.top.toInt() + 3))
+        }
+        for ((upper, lower) in chips.zipWithNext()) {
+            assertTrue(lower.top - upper.bottom >= 6f * ui.density.density - 1f)
+            assertNotEquals("No shared sheet behind the capsules", fill,
+                frame.getPixel(upper.center.x.toInt(), ((lower.top + upper.bottom) / 2).toInt()))
+        }
+        assertEquals(footer, bounds("thread-indicator"))
+        assertEquals(original.center.x, wide.center.x, 1f)
+        val railBox = bounds("chat-model-effort")
+        assertTrue(railBox.top > bounds("floating-header").bottom)
+        val layouts = mutableListOf<TextLayoutResult>()
+        for (part in listOf(model.name, levels.last())) {
+            ui.onNode(hasText(part) and hasAnyAncestor(hasTestTag("chat-model-source-label")), true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        }
+        assertEquals(2, layouts.size)
+        assertTrue(layouts.all { it.lineCount == 1 && !it.isLineEllipsized(0) })
+        tag("chat-model-reset").performTouchInput { click() }
+        rail.assert(hasStateDescription("低"))
+        assertTrue(shell.width < wide.width)
+        val edge = 27 * ui.density.density
+        val range = railBox.height - 2 * edge
+        rail.performTouchInput { down(Offset(centerX, height - edge)) }
+        for (step in 0..18) {
+            rail.performTouchInput { moveTo(Offset(centerX, height - edge - range * step / 18), 32) }
+            assertEquals("Low", vm.providers.selection(Mode.Chat).parameters["effort"])
+            assertEquals(railBox, bounds("chat-model-effort"))
+            assertEquals(wide.center, shell.center)
+            preview("drag-$step")
+        }
+        rail.performTouchInput { up() }
+        rail.assert(hasStateDescription(levels.last()))
+        for ((index, effort) in levels.withIndex()) {
+            rail.performTouchInput { click(Offset(centerX, height - edge - range * index / levels.lastIndex)) }
+            ui.runOnIdle { assertEquals(effort, vm.providers.selection(Mode.Chat).parameters["effort"]) }
+            assertEquals(railBox, bounds("chat-model-effort"))
+            assertEquals(wide.center, shell.center)
+            preview("level-$index")
+            fast.performTouchInput { click() }.assertIsOn()
+            preview("fast-$index")
+            fast.performTouchInput { click() }.assertIsOff()
+        }
+        assertEquals(wide, shell)
+        select.performTouchInput { click(center) }
+        tag("chat-model-search-field").assertIsNotFocused()
+        preview("models")
+        assertEquals("Browser and rail both leave the title clear", railBox.top, shell.top, 1f)
+        tag("chat-model-favorite-option:fixture/mini").performTouchInput { click() }
+        rail.assertIsDisplayed()
+        assertEquals(second, vm.providers.catalog.value.active[Mode.Chat])
+        assertEquals(footer, bounds("thread-indicator"))
+        preview("mini")
+        tag("chat-model-reset").performTouchInput { click() }
+        rail.assert(hasStateDescription("低"))
+        assertEquals(primary, vm.providers.catalog.value.active[Mode.Chat])
+        // The dimmed chat must never receive a tap at the editor's previous send position.
+        assertTrue(oldSend.y > railBox.bottom && !shell.contains(oldSend))
+        chatRoot.performTouchInput { click(oldSend) }
+        editor.assertIsNotFocused().assertTextEquals(message)
+        assertEquals(started, shows)
+        assertEquals(messages, vm.state.value.current.messages)
+        assertEquals(original, shell)
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w320dp-h560dp-night-xxhdpi")
+    fun shortWindowTuningKeepsTheFullRailAndMovesCustomOptionsToTheBrowser() {
+        val choices = listOf("Off", "Low", "Medium", "High", "Max")
+        val model = ProviderModel("custom", "Local model with a very long display name", listOf(
+            Capability("effort", "Effort", choices),
+            Capability("format", "Format", listOf("Short", "Extended")),
+            Capability("tone", "Tone", listOf("Formal", "Casual")),
+            Capability("style", "Style", listOf("Plain", "Rich")),
+        ))
+        val route = RemoteModel("offline-rail", model.id)
+        ui.runOnIdle {
+            vm.providers.save(Provider(route.providerId, Mode.Chat, "Sandbox", "local", "", listOf(model)), "", null)
+            vm.providers.configure(Mode.Chat, route, mapOf("effort" to "Low"))
+        }
+        editor.performClick().performTextInputSelection(selection)
+        keyboard(285, 24)
+        val showBefore = shows
+        tag("chat-model-trigger").performTouchInput { click() }
+        keyboard(0, 24)
+        val rail = tag("chat-model-effort")
+        val track = bounds("chat-model-effort")
+        assertTrue(track.height > track.width * 3 && track.bottom <= shell.top)
+        assertEquals(48f * ui.density.density, shell.height, 1f)
+        tag("chat-model-reset").assertIsDisplayed()
+        tag("chat-model-option-style").assertDoesNotExist()
+        capture("effort-small", directory = "OXIDANE_STATUS_PREVIEW_DIR")
+        assertEquals("Low", vm.providers.selection(Mode.Chat).parameters["effort"])
+        rail.performTouchInput { swipeUp() }
+        rail.assert(hasStateDescription("Max"))
+        assertEquals(track, bounds("chat-model-effort"))
+        assertEquals("Max", vm.providers.selection(Mode.Chat).parameters["effort"])
+        rail.performTouchInput { swipeDown() }
+        rail.assert(hasStateDescription("Off"))
+        tag("chat-model-select").performTouchInput { click() }
+        tag("chat-model-list").assertIsDisplayed()
+        tag("chat-model-extra-options").performScrollToNode(hasTestTag("chat-model-option-style"))
+        tag("chat-model-option-style").performTouchInput { click() }
+        ui.onNodeWithText("Rich").performClick()
+        rail.assert(hasStateDescription("Off"))
+        assertEquals("Rich", vm.providers.selection(Mode.Chat).parameters["style"])
+        assertEquals(showBefore, shows)
+        back()
+        editor.assertIsFocused().assertTextEquals(draft)
+        assertEquals(showBefore + 1, shows)
+        keyboard(285, 24)
+        assertEquals(selection, editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+    }
+
+    @Test fun dismissingEffortDuringHandoffCannotBringBackTheOldStatusPage() {
+        val trigger = tag("chat-model-trigger")
+        tag("status-network").performTouchInput { click() }
+        tag("connection-page").assertIsDisplayed()
+        val clock = ui.mainClock
+        val centerX = shell.center.x
+        val start = bounds("workspace-page").height
+        var previous = start
+        fun next() {
+            clock.advanceTimeByFrame()
+            ui.waitForIdle()
+            val height = ui.onAllNodesWithTag("workspace-page", true).fetchSemanticsNodes()
+                .singleOrNull()?.boundsInRoot?.height ?: 0f
+            assertTrue("Closing the picker must not reopen the status page: $previous → $height", height <= previous)
+            assertEquals(centerX, shell.center.x, 1f)
+            previous = height
+        }
+        clock.autoAdvance = false
+        try {
+            trigger.performTouchInput { click() }
+            repeat(12) { next() }
+            tag("chat-picker-bubble").assertIsDisplayed()
+            assertEquals("Closing the status page must finish before the card appears", 0f, previous, 0f)
+            tag("effort-dismiss").performTouchInput { click(center) }
+            repeat(18) { next() }
+            assertEquals(0f, previous, 0f)
+        } finally { clock.autoAdvance = true }
+        tag("chat-picker-bubble").assertDoesNotExist()
+        tag("composer-environment").assertIsDisplayed()
+        editor.assertTextEquals(draft)
+    }
+
+    @Test fun defaultAssistantUsesTheWhiteLauncherAndKeepsCustomAvatars() {
+        val id = ui.runOnIdle { vm.state.value.assistants.single().id }
+        fun colours(): Pair<Int, Int> {
+            val box = bounds("header-assistant-avatar").roundToIntRect()
+            val frame = windowFrame()
+            var white = 0
+            var blue = 0
+            for (y in box.top until box.bottom) for (x in box.left until box.right) {
+                val px = frame.getPixel(x, y)
+                if (px == Color.WHITE) white++
+                if (Color.blue(px) > 200 && Color.blue(px) - Color.red(px) > 52) blue++
+            }
+            val area = box.width * box.height
+            return white * 100 / area to blue * 100 / area
+        }
+        val launcher = colours()
+        assertTrue("White mask and blue foreground visible: $launcher", launcher.first > 15 && launcher.second > 18)
+        ui.runOnIdle { check(vm.updateAssistant(id, "北辰", "✦", "", null)) }
+        tag("header-assistant-avatar").assertContentDescriptionEquals("北辰")
+        assertTrue("Explicit glyph overrides the launcher", colours().first < 5)
+        ui.runOnIdle { check(vm.updateAssistant(id, "北辰", "", "", null)) }
+        assertEquals("Clearing the override restores the default", launcher, colours())
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun tappingDimmedTextDismissesWithoutOpeningItsEditorOrStartingTheKeyboard() {
+        fillTimeline()
+        val question = ui.runOnIdle { vm.state.value.current.messages.first { it.text == "Offline question 6" } }
+        val view = tag("message-timeline")
+        view.performScrollToKey(question.id)
+        fun bubble() = ui.onNode(hasTestTag("message-user-bubble") and
+            hasAnyAncestor(hasTestTag("message-turn-${question.id}")), useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val delta = bubble().center.y - (shell.top - 115f * ui.density.density)
+        view.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, delta) }
+        val original = bubble()
+        val before = windowFrame().copy(Bitmap.Config.ARGB_8888, false)
+        val showBefore = shows
+        tag("chat-model-trigger").performTouchInput { click() }
+        val info = bounds("chat-effort-details")
+        val rail = bounds("chat-model-effort")
+        val point = Offset((original.left + rail.left) / 2, original.center.y)
+        assertTrue("Tap a message between both surfaces: $original, $info, $rail", original.contains(point) &&
+            point.x in info.right..rail.left && point.y in rail.top..rail.bottom)
+        val after = windowFrame()
+        var samples = 0
+        for (x in original.left.toInt() until rail.left.toInt() - 8) {
+            for (y in original.top.toInt() until original.bottom.toInt()) {
+                val old = Color.red(before.getPixel(x, y))
+                if (old < 235) continue
+                val darkened = Color.red(after.getPixel(x, y))
+                assertTrue("The same text stays visible under the scrim", darkened in (old * .55f).toInt()..(old * .85f).toInt())
+                samples++
+            }
+        }
+        assertTrue("Sampled visible message ink", samples > 40)
+        capture("effort-gap", after, "OXIDANE_STATUS_PREVIEW_DIR")
+        chatRoot.performTouchInput { click(point) }
+        tag("chat-model-card").assertDoesNotExist()
+        ui.onNode(hasSetTextAction() and hasText(question.text)).assertDoesNotExist()
+        assertEquals(original, bubble())
+        assertEquals(showBefore, shows)
+        assertEquals(draft, vm.state.value.draft.text)
+    }
+
+    @Test fun openingEffortProtectsAttachmentTargetsBeforeTheDraftHasFaded() {
+        val file = Attachment("notes", "Field notes.zip", mimeType = "application/zip")
+        ui.runOnIdle { vm.addAttachment(file) }
+        val remove = ui.onNode(hasContentDescription(
+            ui.activity.getString(R.string.chat_remove_draft_attachment, file.name)) and hasClickAction())
+        val target = remove.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.center
+        val before = vm.state.value.draft
+        val clock = ui.mainClock
+        clock.autoAdvance = false
+        try {
+            tag("chat-model-trigger").performTouchInput { click() }
+            repeat(3) { clock.advanceTimeByFrame(); ui.waitForIdle() }
+            tag("effort-dismiss").assertIsDisplayed()
+            assertTrue("The old attachment is still within the moving composer", shell.contains(target))
+            chatRoot.performTouchInput { click(target) }
+        } finally { clock.autoAdvance = true }
+        ui.waitForIdle()
+        assertEquals(before, vm.state.value.draft)
+        tag("chat-picker-bubble").assertDoesNotExist()
+        remove.assertIsDisplayed()
+        editor.assertTextEquals(draft)
+    }
+
+    @Test fun fixedModelKeepsAnInertTrackAndAUsableModelTarget() {
+        tag("chat-model-trigger").performTouchInput { click() }
+        val rail = tag("chat-model-effort").assertIsDisplayed()
+        val semantics = rail.fetchSemanticsNode().config
+        assertFalse(SemanticsActions.SetProgress in semantics)
+        assertFalse(SemanticsProperties.ProgressBarRangeInfo in semantics)
+        val track = bounds("chat-model-effort")
+        val before = vm.providers.catalog.value
+        rail.performTouchInput { swipeDown(); click(topCenter + Offset(0f, 3f)) }
+        assertEquals(before, vm.providers.catalog.value)
+        assertEquals(track, bounds("chat-model-effort"))
+        tag("chat-model-effort-title").assertTextEquals("Default")
+        tag("chat-effort-readout").performTouchInput { click() }
+        tag("chat-model-fast").assertIsNotEnabled().performTouchInput { click() }
+        tag("chat-model-reset").assertIsNotEnabled().performTouchInput { click() }
+        assertEquals(track, bounds("chat-model-effort"))
+        tag("chat-model-select").performTouchInput { click() }
+        tag("chat-model-results").assertIsDisplayed()
+        assertEquals(before, vm.providers.catalog.value)
+        assertEquals(draft, vm.state.value.draft.text)
+        back()
+        tag("chat-model-results").assertDoesNotExist()
+        editor.assertTextEquals(draft)
+    }
+
+    @Test fun floatingEffortFadesInPlaceAtMaxAndReopensWithTheModelDockCentered() {
         val model = ProviderModel("motion-flash", "V4.1 Flash", listOf(Capability("effort", "Effort", listOf("Low", "High", "Max"))))
         val provider = deepSeekProvider.copy(id = "motion-fixture", models = listOf(model))
         tag("header-actions-capsule").performTouchInput { click() }
@@ -826,38 +1237,34 @@ class ComposerPanelJourneyTest {
         val trigger = tag("chat-model-trigger")
         val rail = tag("chat-model-effort")
         trigger.performTouchInput { click(center) }
-        tag("chat-model-name").assertTextEquals(model.name)
-        rail.performTouchInput { click(Offset(width * .97f, centerY)) }
+        tag("chat-model-select").assertIsDisplayed()
+        rail.performTouchInput { click(Offset(centerX, height * .03f)) }
         tag("chat-model-effort-title").assertTextEquals("Max")
-        val open = bounds("composer-model-tray")
-        val row = bounds("composer-action-row")
-        assertTrue(shell.contains(open.center))
-        assertTrue(open.bottom <= bounds("composer-editable-text").top)
-        tag("chat-picker-bubble").assertDoesNotExist()
+        val open = bounds("chat-picker-bubble")
+        val dockCenter = shell.center.x
+        assertTrue(open.bottom < shell.top)
+        assertEquals(dockCenter, open.center.x, 1f)
+        tag("chat-model-select").assert(hasStateDescription("${model.name} Max"))
+        tag("composer-model-tray").assertDoesNotExist()
         tag("composer-environment").assertIsNotDisplayed()
         val track = bounds("chat-model-effort")
         val dp = ui.density.density
-        val knob = Offset(track.right - 27f * dp, track.center.y)
+        val knob = Offset(track.center.x, track.top + 27f * dp)
         val areas = mapOf(
             "thumb" to Rect(knob, 18f * dp),
-            "rail" to Rect(track.left, track.center.y - 2f * dp, knob.x - 19f * dp, track.center.y + 2f * dp),
+            "rail" to Rect(track.center.x - 2f * dp, knob.y + 19f * dp, track.center.x + 2f * dp, track.bottom - 18 * dp),
             "level" to bounds("chat-model-effort-title"),
-            "name" to bounds("chat-model-name"),
-            "arrow" to bounds("chat-model-name-chevron"),
         )
-        fun painted(area: Rect, image: Bitmap, name: String, shell: Rect): Rect {
+        fun painted(area: Rect, image: Bitmap, name: String): Rect {
             val found = android.graphics.Rect()
-            val referenceX = (shell.left + shell.width * .2f).roundToInt()
             for (y in area.top.toInt() until area.bottom.roundToInt()) {
-                // The editor edge can be visible through the fading model name. Sample the same scanline.
-                val floor = if (name == "name" || name == "arrow") Color.green(image.getPixel(referenceX, y)) + 18 else 100
                 for (x in area.left.toInt() until area.right.roundToInt()) {
                     val pixel = image.getPixel(x, y)
                     val r = Color.red(pixel)
                     val g = Color.green(pixel)
                     val b = Color.blue(pixel)
                     val ink = if (name == "rail" || name == "level") b - g > 30 && b - r > 12
-                        else minOf(r, g, b) > floor && maxOf(r, g, b) - minOf(r, g, b) < 24
+                        else minOf(r, g, b) > 100 && maxOf(r, g, b) - minOf(r, g, b) < 24
                     if (ink) found.union(x, y, x + 1, y + 1)
                 }
             }
@@ -865,40 +1272,39 @@ class ComposerPanelJourneyTest {
         }
         val fullFrame = windowFrame()
         capture("effort-max-open", fullFrame)
-        val original = areas.mapValues { (name, area) -> painted(area, fullFrame, name, open) }
+        val original = areas.mapValues { (name, area) -> painted(area, fullFrame, name) }
         assertTrue("All controls have visible ink at rest: $original", original.values.none { it.isEmpty })
         assertEquals(30f * dp, original.getValue("thumb").width, 3f)
         val clock = ui.mainClock
         clock.autoAdvance = false
         try {
-            trigger.performTouchInput { click(center) }
+            tag("effort-dismiss").performTouchInput { click(center) }
             clock.advanceTimeByFrame()
-            ui.onNodeWithTag("chat-model-card").assertDoesNotExist()
-            var height = open.height
-            for (step in listOf(32L, 16L)) {
-                clock.advanceTimeBy(step)
+            tag("chat-model-card").assertDoesNotExist() // the outgoing drawing has no active controls
+            var intensity = Color.red(fullFrame.getPixel(knob.x.roundToInt(), knob.y.roundToInt()))
+            repeat(3) {
+                clock.advanceTimeBy(32)
                 ui.waitForIdle()
-                val tray = bounds("composer-model-tray")
-                assertTrue("Tray height decreases from $height to $tray", tray.height > 0f && tray.height < height)
-                assertEquals("No scaling at the sides", open.width, tray.width, 1f)
-                assertEquals(row, bounds("composer-action-row"))
-                assertTrue(tray.bottom <= bounds("composer-editable-text").top)
+                assertEquals(dockCenter, shell.center.x, 1f)
+                assertEquals("The HUD must fade without sweeping across the chat", open, bounds("chat-picker-bubble"))
                 val frame = windowFrame()
-                val label = areas.getValue("level").translate(tray.topLeft - open.topLeft)
-                if (label.bottom <= tray.bottom) {
-                    val title = painted(label, frame, "level", tray)
-                    assertEquals("The title keeps its type size", original.getValue("level").width, title.width, 3f)
-                }
-                height = tray.height
+                capture("effort-max-close-$it", frame)
+                val now = Color.red(frame.getPixel(knob.x.roundToInt(), knob.y.roundToInt()))
+                assertTrue("Thumb fades at its original location: $intensity → $now", now in 1 until intensity)
+                intensity = now
             }
+            // Finish restoring the toolbar before requesting a second visit.
+            clock.advanceTimeBy(300)
+            ui.waitForIdle()
+            tag("chat-picker-bubble").assertDoesNotExist()
             trigger.performTouchInput { click(center) }
             clock.advanceTimeBy(96)
-            assertTrue("Reverse from the moving edge", bounds("composer-model-tray").height > height)
+            tag("chat-model-card").assertIsDisplayed()
         } finally { clock.autoAdvance = true }
         tag("chat-model-effort-title").assertTextEquals("Max")
-        rail.performTouchInput { swipe(Offset(width * .97f, centerY), Offset(width * .03f, centerY), 320) }
+        rail.performTouchInput { swipe(Offset(centerX, height * .03f), Offset(centerX, height * .97f), 320) }
         tag("chat-model-effort-title").assertTextEquals("Low")
-        trigger.performTouchInput { click(center) }
+        tag("effort-dismiss").performTouchInput { click(center) }
         trigger.performTouchInput { click(center) }
         tag("chat-model-effort-title").assertTextEquals("Low")
     }
@@ -921,10 +1327,12 @@ class ComposerPanelJourneyTest {
     // This observes the composited Android frame while the Compose clock is paused.
     private data class ShellInk(val fill: Int, val height: Int)
     private fun shellInk(): ShellInk {
-        // Sample the moving 6 dp shell margin, never the independent inset tray.
-        val x = (shell.left + 4 * ui.density.density).roundToInt()
+        // The browser widens from a label, so the unscaled list may paint in the
+        // old sample margin. Follow the real two-pixel rim during the transition.
+        val small = shell.height <= 49f * ui.density.density
+        val x = shell.left.roundToInt() + if (small) (14 * ui.density.density).roundToInt() else 1
         val bitmap = windowFrame()
-        val color = backingPixel(shell, bitmap)
+        val color = if (small) backingPixel(shell, bitmap) else controlRim
         var run = 0
         var longest = 0
         for (y in bitmap.height / 4 until bitmap.height) {
@@ -938,12 +1346,13 @@ class ComposerPanelJourneyTest {
         val clock = ui.mainClock
         val original = shell
         val header = bounds("floating-header")
-        val parkedInk = shellInk().height
-        assertTrue(parkedInk > original.height / 2)
         editor.performTextInputSelection(selection)
         tag("chat-model-trigger").performClick()
         tag("chat-model-select").assertIsDisplayed()
         ui.waitForIdle()
+        val modelDock = shell
+        val parkedInk = shellInk().height
+        assertTrue("Painted dock height $parkedInk in $modelDock", parkedInk > modelDock.height / 2)
         clock.autoAdvance = false
         try {
             tag("chat-model-select").performClick()
@@ -955,16 +1364,16 @@ class ComposerPanelJourneyTest {
             capture("model-interrupt")
             tag("chat-model-list").assertExists()
             val half = shell
-            assertTrue("Width grows from the parked dock", half.width > original.width)
+            assertTrue("Width grows from the model label: $modelDock → $half", half.width > modelDock.width)
             assertEquals(original.bottom, half.bottom, 1f)
             val middleRail = drawn("chat-model-providers")
-            val middleTools = drawn("composer-action-row")
+            val middleLabel = drawn("chat-model-source-label")
             val beforeBack = shellInk()
             val intermediate = beforeBack.height
             assertTrue("The drawn shell must grow: $parkedInk → $intermediate", intermediate > parkedInk + 20)
             back()
             assertEquals("The rail keeps its pose at reversal", middleRail, drawn("chat-model-providers"))
-            assertEquals("The composer buttons keep their pose at reversal", middleTools, drawn("composer-action-row"))
+            assertEquals("The model label keeps its pose at reversal", middleLabel, drawn("chat-model-source-label"))
             assertEquals("Back keeps both the current height and paint", beforeBack, shellInk())
             clock.advanceTimeByFrame()
             ui.waitForIdle()
@@ -979,7 +1388,7 @@ class ComposerPanelJourneyTest {
             val retreatingRail = drawn("chat-model-providers")
             assertTrue("The strip retreats through the lower edge", retreatingRail.top > middleRail.top)
             assertTrue("The strip shrinks back towards its center", retreatingRail.width < middleRail.width && retreatingRail.height < middleRail.height)
-            assertTrue("The old buttons return from below", drawn("composer-action-row").center.y < middleTools.center.y)
+            assertEquals("The retreating label stays centered", original.center.x, shell.center.x, 1f)
             assertTrue("The drawn shell recedes from $intermediate", shellInk().height < intermediate)
         } finally { clock.autoAdvance = true }
         tag("chat-model-list").assertDoesNotExist()
@@ -1548,17 +1957,19 @@ class ComposerPanelJourneyTest {
         val showBefore = shows
         fun begin() {
             tag("chat-model-trigger").performClick()
+            keyboard(0)
             tag("chat-model-select").assertIsDisplayed()
         }
         begin()
         val atControls = shell
-        assertTrue(atControls.height > raised.height)
+        assertTrue(atControls.height < raised.height && atControls.width < raised.width)
+        assertTrue(atControls.bottom > raised.bottom)
         clock.autoAdvance = false
         try {
             tag("chat-model-select").performClick()
-            keyboard(155)
-            clock.advanceTimeBy(64)
-            assertEquals("Waiting for the real IME", atControls.height, shell.height, 2f)
+            repeat(4) { clock.advanceTimeByFrame(); ui.waitForIdle() }
+            assertTrue("Browser grows straight out of the label", shell.height >= atControls.height)
+            assertEquals(atControls.center.x, shell.center.x, 1f)
             back()
             clock.advanceTimeBy(64)
             keyboard(260)
@@ -1574,7 +1985,6 @@ class ComposerPanelJourneyTest {
             capture("hint-model-00")
             tag("chat-model-select").performClick()
             repeat(40) { i ->
-                keyboard(if (i < 16) 260 * (15 - i) / 16 else 0)
                 clock.advanceTimeByFrame()
                 ui.waitForIdle()
                 capture("hint-model-" + (i + 1).toString().padStart(2, '0'))
@@ -1700,7 +2110,7 @@ class ComposerPanelJourneyTest {
             fun y() = ui.runOnUiThread { coords.localToWindow(Offset.Zero).y }
             val origin = y()
             assertTrue("The tracked message is visible at entry", origin in windowTop..windowBottom)
-            for (panel in listOf("tools", "model")) {
+            for (panel in listOf("tools", "model", "effort")) {
                 val samples = mutableListOf<Float>()
                 fun frame(count: Int = 1) {
                     repeat(count) {
@@ -1711,7 +2121,8 @@ class ComposerPanelJourneyTest {
                 }
                 clock.autoAdvance = false
                 try {
-                    openPanel(panel)
+                    if (panel == "effort") tag("chat-model-trigger").performTouchInput { click() }
+                    else openPanel(panel)
                     frame()
                     var entering = origin
                     for (imeHeight in listOf(210, 150, 82, 36, 12, 0)) {
@@ -1720,10 +2131,11 @@ class ComposerPanelJourneyTest {
                         if (imeHeight == 150) entering = y()
                     }
                     frame(24)
-                    tag("chat-$panel-grip").assertIsDisplayed()
+                    if (panel == "effort") tag("chat-model-effort").assertIsDisplayed()
+                    else tag("chat-$panel-grip").assertIsDisplayed()
                     val open = y()
                     val requests = shows
-                    if (panel == "tools") tapOutside(bounds("conversation-chip").center) else back()
+                    if (panel == "model") back() else tapOutside(bounds("conversation-chip").center)
                     frame()
                     val exitStart = y()
                     // The platform may deliver the first IME frame after the sheet has already retired.
@@ -3326,7 +3738,7 @@ class ComposerPanelJourneyTest {
         }
         ui.runOnIdle {
             val assistant = vm.state.value.assistants.single()
-            check(vm.updateAssistant(assistant.id, "北辰", "✦", "", null))
+            check(vm.updateAssistant(assistant.id, "北辰", "", "", null))
             vm.newConversation()
         }
         val id = ui.seedStoppedReply(vm, "为什么南极的日落这么长？", "Oxidane", search = "禁用", imageTool = "禁用")
@@ -3451,14 +3863,24 @@ class ComposerPanelJourneyTest {
         tag("status-network").performTouchInput { click() }
         checkInset(12f)
         tag("connection-page").assertIsDisplayed()
+        val beforeTuning = hides
         tag("chat-model-trigger").performTouchInput { click() }
+        ui.waitForIdle()
+        assertEquals(beforeTuning + 1, hides)
+        frame(0)
         tag("connection-page").assertDoesNotExist()
         tag("composer-environment").assertIsNotDisplayed()
-        tag("thread-indicator").assertDoesNotExist()
+        assertEquals(footer, bounds("thread-indicator"))
         tag("chat-model-card").assertIsDisplayed()
-        assertEquals(shell.left + ui.density.density * 15f, hint.fetchSemanticsNode().boundsInRoot.left, 1f)
-        hint.performTouchInput { click() }
-        tag("composer-model-tray").assertDoesNotExist()
+        tag("chat-model-select").assertIsDisplayed().assert(hasStateDescription("6.2 Astra 高"))
+        assertEquals(original.center.x, shell.center.x, 1f)
+        assertTrue(shell.width < original.width)
+        preview("effort-keyboard")
+        val beforeReturn = shows
+        tag("effort-dismiss").performTouchInput { click(center) }
+        tag("chat-picker-bubble").assertDoesNotExist()
+        assertEquals(beforeReturn + 1, shows)
+        frame(260)
         editor.assertIsFocused()
         editor.performTextReplacement("那北极呢？")
         frame(0)
@@ -3466,12 +3888,70 @@ class ComposerPanelJourneyTest {
         assertEquals(footer, bounds("thread-indicator"))
         checkInset(16f)
         preview("05-draft")
-        tag("chat-model-trigger").performTouchInput { click() }
+        tag("status-network").performTouchInput { click() }
+        tag("connection-page").assertIsDisplayed()
+        preview("effort-status")
+        val statusShell = shell
+        val handoff = ui.mainClock
+        handoff.autoAdvance = false
+        try {
+            tag("chat-model-trigger").performTouchInput { click() }
+            repeat(40) { step ->
+                handoff.advanceTimeByFrame()
+                ui.waitForIdle()
+                assertEquals(statusShell.center.x, shell.center.x, 1f)
+                preview("effort-open-$step")
+            }
+        } finally { handoff.autoAdvance = true }
+        tag("workspace-page").assertDoesNotExist()
         tag("chat-model-card").assertIsDisplayed()
         assertEquals(footer, bounds("thread-indicator"))
-        preview("07-inline")
-        tag("chat-model-trigger").performTouchInput { click() }
-        tag("composer-model-tray").assertDoesNotExist()
+        preview("07-floating")
+        val rail = tag("chat-model-effort")
+        val chipBounds = shell
+        fun level(name: String, expected: String) {
+            tag("chat-model-effort-title").assertTextEquals(expected)
+            tag("chat-model-select").assert(hasStateDescription("6.2 Astra $expected"))
+            assertEquals(chipBounds.center.x, shell.center.x, 1f)
+            assertEquals(chipBounds.bottom, shell.bottom, 1f)
+            assertEquals("那北极呢？", vm.state.value.draft.text)
+            preview(name)
+        }
+        rail.performTouchInput { click(Offset(centerX, bottom - 4f)) }
+        level("effort-low", "低")
+        val railBox = bounds("chat-model-effort")
+        val edge = 27f * dp
+        val viewport = bounds("chat-picker-viewport")
+        val titleBottom = bounds("conversation-chip").bottom
+        assertEquals("Give the title a separate breathing space", titleBottom + 24 * dp, railBox.top, 1f)
+        assertTrue(railBox.top > bounds("floating-header").bottom)
+        assertEquals("Rail clears only the bottom model label", shell.top - 11.5f * dp, railBox.bottom, 1f)
+        assertTrue("Full window rail: $railBox in $viewport", railBox.height > viewport.height * .70f)
+        val railTravel = railBox.height - 2f * edge
+        rail.performTouchInput { down(Offset(centerX, height - edge)) }
+        for (step in 0..16) {
+            val y = railBox.height - edge - railTravel * step / 16f
+            rail.performTouchInput { moveTo(Offset(centerX, y), 36) }
+            if (step % 2 == 0) {
+                assertEquals("Low", vm.providers.selection(Mode.Chat).parameters["effort"])
+                assertEquals(railBox, bounds("chat-model-effort"))
+                val bitmap = windowFrame()
+                val knob = bitmap.getPixel(railBox.center.x.roundToInt(), (railBox.top + y).roundToInt())
+                assertTrue("Thumb follows the finger between stops at $step", Color.red(knob) > 240 && Color.green(knob) > 240)
+            }
+            preview("effort-drag-$step")
+        }
+        rail.performTouchInput { up() }
+        level("effort-max", "最高")
+        assertTrue("Longer label widens the chipBounds", shell.width > chipBounds.width)
+        rail.performTouchInput { click(center) }
+        level("effort-high", "高")
+        assertEquals(chipBounds, shell)
+        tag("chat-model-select").performTouchInput { click() }
+        tag("chat-model-search-field").assertIsNotFocused()
+        preview("effort-models")
+        back()
+        tag("chat-picker-bubble").assertDoesNotExist()
         tag("thread-indicator").performTouchInput { click() }
         tag("thread-timeline").assertIsDisplayed()
         assertEquals(footer, bounds("thread-indicator"))
@@ -3493,7 +3973,7 @@ class ComposerPanelJourneyTest {
     }
 
     @Test @Config(qualifiers = "zh-rCN-w320dp-h720dp-night-xxhdpi")
-    fun inlineModelKeepsTheRealDraftAndButtonsAcrossAnOutsideTapAndSelection() {
+    fun floatingModelKeepsTheRealDraftAndButtonsAcrossAnOutsideTapAndSelection() {
         val dp = ui.density.density
         val text = "$draft\nA second line\nA third line\nLast line"
         val file = Attachment("notes", "Field notes.zip", mimeType = "application/zip")
@@ -3514,21 +3994,44 @@ class ComposerPanelJourneyTest {
             assertEquals(buttons, positions())
         }
         assertTrue(rows.height > 60f * dp)
+        capture("effort-attachment-before", directory = "OXIDANE_STATUS_PREVIEW_DIR")
         trigger.performTouchInput { click() }
-        val line = bounds("composer-editable-text")
-        assertTrue("Only one line above the toolbar: $line", line.height in 18f * dp..26f * dp)
-        assertTrue(bounds("composer-model-tray").bottom <= line.top)
-        assertPreserved()
-        trigger.performTouchInput { click() }
+        keyboard(0)
+        tag("chat-model-select").assertIsDisplayed()
+        assertEquals("Even a multiline draft becomes one model row", 48f * dp, shell.height, 1f)
+        editor.assertIsNotDisplayed()
+        tag("draft-attachments").assertIsNotDisplayed()
+        tag("chat-composer-send").assertIsNotDisplayed()
+        assertEquals(start, vm.state.value.draft)
+        assertTrue(bounds("chat-picker-bubble").bottom < shell.top)
+        capture("effort-attachment", directory = "OXIDANE_STATUS_PREVIEW_DIR")
+        val before = shows
+        // Tapping the dimmed More button dismisses only the HUD.
+        val more = bounds("header-actions-capsule").center
+        chatRoot.performTouchInput { click(more) }
+        tag("chat-picker-bubble").assertDoesNotExist()
+        ui.onNodeWithText(ui.activity.getString(R.string.conversation_timeline)).assertDoesNotExist()
+        assertEquals(before + 1, shows)
+        keyboard(260)
         tag("draft-attachments").assertIsDisplayed()
         assertEquals(rows, bounds("composer-editable-text"))
         assertEquals(dock, checkEnvironmentDock())
         assertPreserved()
         trigger.performTouchInput { click() }
-        tag("composer-editable-text").performTouchInput { click() }
-        tag("composer-model-tray").assertDoesNotExist()
-        editor.assertIsFocused().assertTextEquals(text)
+        keyboard(0)
+        tag("chat-model-select").performTouchInput { click() }
+        tag("chat-model-search-field").assertIsNotFocused()
+        val row = "chat-model-option:a/model-0"
+        tag("chat-model-results").performScrollToNode(hasTestTag(row))
+        tag(row).performTouchInput { click() }
+        tag("chat-model-select").assertIsDisplayed()
+        assertEquals(before + 1, shows)
         assertEquals(start, vm.state.value.draft)
+        tag("effort-dismiss").performTouchInput { click(center) }
+        tag("chat-picker-bubble").assertDoesNotExist()
+        assertEquals(before + 2, shows)
+        keyboard(260)
+        assertPreserved()
         tag("status-environment").performTouchInput { click() }
         tag("workspace-page").assertIsDisplayed()
         tag("chat-composer-attach").performTouchInput { click() }
@@ -3542,16 +4045,19 @@ class ComposerPanelJourneyTest {
         assertEquals(start, vm.state.value.draft)
     }
 
-    @Test fun hidingOnlyTheImeKeepsTheEmptyInlineToolbarAndRestoresTheStationaryIndicator() {
+    @Test fun hidingTheImeKeepsTheModelDockAndRestoresTheStationaryIndicator() {
         ui.runOnIdle { vm.setDraft("") }
         keyboard(0, 24)
         val footer = bounds("thread-indicator")
         val folded = shell
         editor.performClick()
         keyboard(260, 24)
-        val trigger = tag("chat-model-trigger")
-        trigger.performTouchInput { click() }
+        val raised = shell
+        val hideBefore = hides
+        val showBefore = shows
+        tag("chat-model-trigger").performTouchInput { click() }
         tag("thread-indicator").assertDoesNotExist()
+        assertEquals(hideBefore + 1, hides)
         for (inset in listOf(225, 145, 66, 32)) {
             keyboard(inset, 24)
             tag("thread-indicator").assertDoesNotExist()
@@ -3559,12 +4065,21 @@ class ComposerPanelJourneyTest {
         keyboard(0, 24)
         assertEquals(footer, bounds("thread-indicator"))
         tag("chat-model-card").assertIsDisplayed()
-        tag("chat-composer-attach").assertIsDisplayed()
-        tag("chat-composer-dictate").assertIsDisplayed()
-        toolbox.assertIsDisplayed()
-        tag("chat-composer-send").assertIsDisplayed().assertIsNotEnabled()
-        trigger.assertIsDisplayed().performTouchInput { click() }
-        tag("composer-model-tray").assertDoesNotExist()
+        tag("chat-composer-attach").assertIsNotDisplayed()
+        tag("chat-composer-dictate").assertIsNotDisplayed()
+        toolbox.assertIsNotDisplayed()
+        tag("chat-composer-send").assertIsNotDisplayed()
+        assertEquals(folded.center.x, shell.center.x, 1f)
+        assertTrue(shell.width < folded.width)
+        tag("thread-indicator").performTouchInput { click() }
+        tag("chat-picker-bubble").assertDoesNotExist()
+        tag("thread-timeline").assertDoesNotExist()
+        editor.assertIsFocused()
+        assertEquals(showBefore + 1, shows)
+        keyboard(260, 24)
+        assertEquals(raised, shell)
+        back()
+        keyboard(0, 24)
         assertEquals(footer, bounds("thread-indicator"))
         assertEquals(folded, shell)
     }
@@ -3754,8 +4269,8 @@ class ComposerPanelJourneyTest {
         fun frames(name: String, start: Rect, opening: Boolean): List<Rect> {
             val path = mutableListOf(start)
             var previousRailScale: Float? = null
-            // The horizontal trip is now only 4dp per side. Measure progress against
-            // the full sheet height, independently of the rounded width or rail.
+            // The browser leaves a narrow model label and returns to the full draft.
+            // Measure the long vertical trip independently of the shorter width animation.
             val foldedHeight = if (opening) start.height else parked.height
             var fullHeight = if (opening) 0f else start.height
             var middleInk: Int? = null
@@ -3776,14 +4291,20 @@ class ComposerPanelJourneyTest {
                 // The bottom stroke stays visible throughout the handoff.
                 val rim = sampled.getPixel(current.center.x.roundToInt(), current.bottom.roundToInt() - 1)
                 if (fullHeight == 0f && current.height > foldedHeight) {
-                    val grip = tag(if ("model" in name) "chat-model-grip" else "chat-tools-grip").fetchSemanticsNode().layoutInfo
+                    val grip = tag(if ("model" in name) "chat-model-list" else "chat-tools-grip").fetchSemanticsNode().layoutInfo
                     fullHeight = ui.runOnUiThread {
-                        generateSequence(grip.coordinates) { it.parentLayoutCoordinates }
+                        if ("model" in name) grip.coordinates.size.height.toFloat()
+                        else generateSequence(grip.coordinates) { it.parentLayoutCoordinates }
                             .first { it.size.height > foldedHeight }.size.height.toFloat()
                     }
                 }
                 val fraction = if (fullHeight == 0f) 0f else (current.height - foldedHeight) / (fullHeight - foldedHeight)
-                assertEquals("Shell edges follow panel travel", parked.left + (wide.left - parked.left) * fraction, current.left, 1f)
+                if ("model" in name && opening) {
+                    assertTrue("The model label expands within the panel edges", current.left in (wide.left - 1f)..(start.left + 1f))
+                    if (fraction > .6f) assertTrue("List text clears the rim", current.left <= parked.left + 1f)
+                } else if ("tools" in name) {
+                    assertEquals("Shell edges follow panel travel", parked.left + (wide.left - parked.left) * fraction, current.left, 1f)
+                }
                 fun checkPaint(label: String, from: Int, to: Int, actual: Int) {
                     if (i == 25) {
                         assertEquals("$name settled $label", if (opening) to else from, actual)
@@ -3807,7 +4328,7 @@ class ComposerPanelJourneyTest {
                 assertTrue("$name frame $i: $prev → $current", if (opening)
                     current.width >= prev.width - 1f && current.top <= prev.top + 1f
                     else current.width <= prev.width + 1f && current.top >= prev.top - 1f)
-                if (fraction > .02f && fraction < .95f) {
+                if ("tools" in name && fraction > .02f && fraction < .95f) {
                     val actions = drawn("composer-action-row")
                     val scale = actions.width / (restingActions.width + current.width - parked.width)
                     assertTrue("Toolbar shrinks towards its center", scale < 1f)
@@ -3848,7 +4369,7 @@ class ComposerPanelJourneyTest {
             if (id == "model") {
                 tag("chat-model-trigger").performClick()
                 tag("chat-model-select").assertIsDisplayed()
-                assertEquals("The inline selector keeps the editor outline until the shell moves", editorRim,
+                assertEquals("The model dock keeps the editor outline until the shell moves", editorRim,
                     windowFrame().getPixel(parked.center.x.roundToInt(), parked.bottom.roundToInt() - 1))
             }
             ui.waitForIdle()
@@ -3857,7 +4378,7 @@ class ComposerPanelJourneyTest {
                 capture("parked-$id-00")
                 val source = shell
                 if (id == "model") {
-                    assertTrue(source.height > parked.height)
+                    assertTrue(source.height < parked.height && source.width < parked.width)
                     assertEquals(parked.bottom, source.bottom, 1f)
                 } else assertEquals(parked, source)
                 if (id == "model") tag("chat-model-select").performClick()
@@ -3955,7 +4476,7 @@ class ComposerPanelJourneyTest {
     }
 
     @Test @Config(qualifiers = "zh-rCN-w393dp-h851dp-night-xxhdpi")
-    fun composerOrganizerOpensTheControlPanelAndPreservesTheDraft() {
+    fun composerSlidersOpenTheControlPanelAndPreserveTheDraft() {
         val tools = toolbox.assertIsEnabled().assertHasClickAction()
         val area = tools.fetchSemanticsNode().boundsInRoot
         val density = ui.density.density
@@ -3973,17 +4494,16 @@ class ComposerPanelJourneyTest {
         fun pixel(x: Float, y: Float) = frame.getPixel((left + x * unit).toInt(), (top + y * unit).toInt())
         val ink = Color.rgb(0xD1, 0xD5, 0xDB)
         val background = pixel(0f, 12f)
-        fun hasInkIn(xs: IntRange, ys: IntRange) =
-            xs.any { x -> ys.any { y -> pixel(x.toFloat(), y.toFloat()) == ink } }
-        assertTrue("Left item protrudes from the pocket", hasInkIn(4..10, 2..7))
-        assertTrue("Right item protrudes from the pocket", hasInkIn(14..20, 2..7))
-        assertEquals("Left pocket wall", ink, pixel(3.3f, 16f))
-        assertEquals("Right pocket wall", ink, pixel(20.7f, 16f))
-        assertEquals("Pocket handle", ink, pixel(12f, 14.65f))
-        assertTrue("The base spans the pocket", (7..17).all { x -> pixel(x.toFloat(), 21.95f) == ink })
-        assertEquals("The lower pocket is hollow", background, pixel(12f, 18f))
+        for ((row, knob) in listOf(7f to 15.22f, 17f to 8.78f)) {
+            assertEquals("Left track", ink, pixel(3f, row))
+            assertEquals("Right track", ink, pixel(21f, row))
+            assertEquals("Hollow knob", background, pixel(knob, row))
+            assertEquals("Top of the ring", ink, pixel(knob, row - 3.2f))
+            assertEquals("Bottom of the ring", ink, pixel(knob, row + 3.2f))
+        }
+        assertEquals("No third track", background, pixel(12f, 12f))
         assertEquals("Transparent corners", background, pixel(2f, 2f))
-        capture("composer-control-panel-organizer", frame)
+        capture("composer-permissions", frame)
         tools.performTouchInput { click(center) }
         tag("chat-tools-page").assertIsDisplayed()
         back()

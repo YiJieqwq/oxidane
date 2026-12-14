@@ -24,7 +24,11 @@ class EffortLabelAnchorTest {
     @Test fun differentLabelWidthsAndTheMissingLabelChangeOnlyTheSourceOfTheBubble() {
         val card = panel(bar)
         assertEquals((bar.top - 12).toFloat(), card.bottom, 0f)
-        assertEquals(bar.right.toFloat(), card.right, 0f)
+        assertEquals(12f, card.left, 0f)
+        assertEquals(viewport.width - 12f, card.right, 0f)
+        // A centering, content-sized model dock must not pull either edge of the HUD.
+        val chip = bar.copy(left = 200, right = 420)
+        for (direction in LayoutDirection.entries) assertEquals(card, panel(chip, direction = direction))
         for (ink in listOf(label, label.copy(left = label.left - 100), null)) {
             val source = pickerBubbleLabel(ink, null, bar, viewport)
             if (ink != null) assertEquals(ink.toRect(), source)

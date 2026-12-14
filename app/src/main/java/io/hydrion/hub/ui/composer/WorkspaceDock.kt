@@ -140,6 +140,15 @@ internal class WorkspacePanelState {
     fun open(page: Int = 0) { startAt(page); request(true) }
     fun close() = request(false)
 
+    // The picker covers the strip before its normal close animation ends.
+    // Finish that close while hidden so reversing the picker cannot expose stale rows.
+    fun finishCoveredClose() {
+        if (expanded || clock.held || clock.atStart) return
+        clock.seek(0f)
+        clock.release()
+        revision++
+    }
+
     @Composable
     fun Animate() {
         val target = expanded
@@ -159,7 +168,7 @@ internal fun rememberWorkspacePanel(conversationId: String): WorkspacePanelState
 @Composable
 internal fun WorkspaceDock(vm: HubViewModel, panel: WorkspacePanelState, name: String?, connection: ConnectionInfo,
     modifier: Modifier, stripInput: Modifier, coveringPanel: PanelTravelClock?,
-    inlineCover: Float, extraInset: Dp, editor: @Composable () -> Unit) {
+    pickerCover: Float, extraInset: Dp, editor: @Composable () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val load by vm.workspaceLoad.collectAsStateWithLifecycle()
     val chat = state.current
@@ -190,8 +199,9 @@ internal fun WorkspaceDock(vm: HubViewModel, panel: WorkspacePanelState, name: S
     val window = LocalWindowInfo.current
     val colors = MaterialTheme.colorScheme
     val fill = if (colors.darkChatPanel) HubStyle.DarkChatInset else colors.surfaceContainerHighest
-    val stripCovered = coveringPanel != null || inlineCover > 0f
-    if (active) ChatModelPickerBack(panel::close)
+    val stripCovered = coveringPanel != null || pickerCover > 0f
+    if (active && pickerCover >= 1f) SideEffect { panel.finishCoveredClose() }
+    if (active && !stripCovered) ChatModelPickerBack(panel::close)
     Layout(modifier = modifier.fillMaxWidth(), content = {
         CompositionLocalProvider(LocalGripScale provides gripScale) {
             Box(Modifier.behindToolsPage(stripCovered)) {
@@ -200,7 +210,7 @@ internal fun WorkspaceDock(vm: HubViewModel, panel: WorkspacePanelState, name: S
             }
             Box { editor() }
         }
-        if (pager != null) WorkspaceSettings(panel, pager, connection, fill) {
+        if (pager != null && pickerCover < 1f) WorkspaceSettings(panel, pager, connection, fill, pickerCover) {
             WorkspaceActions(available, canChoose = catalog != null, selected = environment != null,
                 filesAllowed = !chat.panelActionsDenied, show = show)
         }
@@ -212,7 +222,7 @@ internal fun WorkspaceDock(vm: HubViewModel, panel: WorkspacePanelState, name: S
         val fullStrip = (handle.height - overlap).coerceAtLeast(0)
         // Tools and models cover the strip as the shell grows. Measure their final
         // height without a reservation, so the travel stays constant during a drag.
-        val slideUnder = (fullStrip * inlineCover).roundToInt()
+        val slideUnder = (fullStrip * pickerCover).roundToInt()
         val reserved = if (coveringPanel == null) fullStrip - slideUnder else 0
         val capsule = children[1].measure(limits.copy(maxHeight = (limits.maxHeight - reserved).coerceAtLeast(0)))
         val covered = maxOf(slideUnder, coveringPanel?.let { (maxOf(fullStrip.toFloat(), it.dragTravel) * it.progress).roundToInt() } ?: 0)
@@ -246,7 +256,7 @@ internal fun WorkspaceDock(vm: HubViewModel, panel: WorkspacePanelState, name: S
 
 @Composable
 private fun WorkspaceSettings(panel: WorkspacePanelState, pager: PagerState, connection: ConnectionInfo,
-    fill: Color, actions: @Composable () -> Unit) {
+    fill: Color, pickerCover: Float, actions: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val surface = if (colors.darkChatPanel) fill else colors.chatPanelSurface
     val title = stringResource(if (pager.currentPage == 0) R.string.panel_workspace else R.string.status_connection)
@@ -257,7 +267,9 @@ private fun WorkspaceSettings(panel: WorkspacePanelState, pager: PagerState, con
             .layout { child, limits ->
                 val overlap = StripOverlap.roundToPx()
                 val content = child.measure(limits.copy(maxHeight = (limits.maxHeight - overlap).coerceAtLeast(0)))
-                layout(content.width, panel.reveal(content.height) + overlap) { content.place(0, 0) }
+                // The status rows leave with their header when the floating selector takes its place.
+                val revealed = minOf(panel.reveal(content.height), (content.height * (1f - pickerCover)).roundToInt())
+                layout(content.width, revealed + overlap) { content.place(0, 0) }
             }.testTag("workspace-page")
             .semantics { paneTitle = title }) {
             HorizontalPager(pager, Modifier.fillMaxWidth().testTag("status-pages"),

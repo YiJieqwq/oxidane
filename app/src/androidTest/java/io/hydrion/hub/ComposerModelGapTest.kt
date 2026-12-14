@@ -1,6 +1,7 @@
 package io.hydrion.hub
 
 import android.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -62,8 +63,12 @@ class ComposerModelGapTest {
         val layouts = mutableListOf<TextLayoutResult>()
         name.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertEquals("Fixture must exercise actual text truncation", model.id == "long", layouts.single().isLineEllipsized(0))
-        val white: (Int) -> Boolean = { minOf(Color.red(it), Color.green(it), Color.blue(it)) >= 245 }
-        ink(name, white)
+        // The chat palette uses #EDEDED instead of pure white. Check the actual
+        // configured ink and still require a bright, opaque core in the text crop.
+        val nameInk = layouts.single().layoutInput.style.color.toArgb()
+        val lightest = minOf(Color.red(nameInk), Color.green(nameInk), Color.blue(nameInk))
+        assertTrue(lightest >= 235)
+        ink(name) { minOf(Color.red(it), Color.green(it), Color.blue(it)) >= lightest - 2 }
         val label = box(node("chat-model-source-label"))
         val mic = box(node("chat-composer-dictate").assertIsEnabled().assertHasClickAction())
         val send = box(node("chat-composer-send"))
@@ -83,12 +88,14 @@ class ComposerModelGapTest {
         val disk = box(face)
         val paint = bitmap.getPixel(disk.center.x.roundToInt(), (disk.top + disk.height * .16f).roundToInt())
         assertTrue("Disk differs from composer at its corner", paint != bitmap.getPixel(disk.left.roundToInt(), disk.top.roundToInt()))
-        assertEquals("Blue enabled face / neutral disabled face", enabled, Color.blue(paint) - Color.red(paint) > 100)
+        assertEquals("Active or muted blue", if (enabled) 0xFF2B67C5.toInt() else 0xFF234170.toInt(), paint)
         val paintedDisk = ink(face) { it == paint }
-        assertEquals("Solid fill must span the send circle", 32f * density, paintedDisk.count().toFloat(), 2f)
+        assertEquals("Dark chat send face", 30f * density, disk.width, 1f)
+        assertEquals("Solid fill must span the send circle", disk.width, paintedDisk.count().toFloat(), 2f)
 
         val trailingClearance = if (rtl) disk.left else bitmap.width - disk.right
-        assertEquals("Send face stays at its original trailing inset", 10f * density, trailingClearance, tolerance)
+        assertEquals("Send centre stays at its original trailing inset", 26f * density,
+            trailingClearance + disk.width / 2, tolerance)
         val microphoneToSend = (disk.center.x - mic.center.x) * (if (rtl) -1f else 1f)
         assertEquals("The mic sits immediately before the unchanged send face", 48f * density, microphoneToSend, 2f)
         assertEquals("Microphone and send share the toolbar center line", disk.center.y, mic.center.y, tolerance)
@@ -123,16 +130,19 @@ class ComposerModelGapTest {
                 node("chat-model-trigger").performClick()
                 node("chat-model-card").assertIsDisplayed()
                 screen.runOnIdle { vm.setDraft(" ") }
-                assertEquals("Picker and color changes keep the send circle in the same place",
-                    enabledDisk, checkInk(direction, model, enabled = false))
-                node("chat-model-trigger").performClick()
+                node("effort-dismiss").performClick()
                 node("chat-model-card").assertDoesNotExist()
+                assertEquals("Exiting the HUD and changing readiness preserve the send circle",
+                    enabledDisk, checkInk(direction, model, enabled = false))
             }
         } finally {
             screen.runOnIdle {
-                vm.providers.remove(provider.id)
+                // An unpinned chat follows its default. Drop the fixture pin before removing its provider.
                 before.active[Mode.Chat]?.let { vm.providers.configure(Mode.Chat, it, before.overrides[it].orEmpty()) }
+                    ?: vm.providers.followChatDefault()
+                vm.providers.remove(provider.id)
                 vm.setDraft(originalDraft)
+                assertEquals(before.active[Mode.Chat], vm.providers.catalog.value.active[Mode.Chat])
             }
         }
     }

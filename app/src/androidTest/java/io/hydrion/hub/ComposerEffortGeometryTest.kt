@@ -69,17 +69,21 @@ class ComposerEffortGeometryTest {
             tag("chat-model-trigger").performClick()
             tag("chat-model-card").assertIsDisplayed()
             block(vm)
-            tag("chat-model-trigger").performClick()
+            tag("effort-dismiss").performClick()
+            tag("chat-model-trigger").assertIsDisplayed()
         } finally {
             screen.runOnIdle {
-                vm.providers.remove(provider.id)
+                // An unpinned chat follows its default. Drop the fixture pin before removing its provider.
                 prior.active[Mode.Chat]?.let { vm.providers.configure(Mode.Chat, it, prior.overrides[it].orEmpty()) }
+                    ?: vm.providers.followChatDefault()
+                vm.providers.remove(provider.id)
                 vm.setDraft(draft)
+                assertEquals(prior.active[Mode.Chat], vm.providers.catalog.value.active[Mode.Chat])
             }
         }
     }
 
-    @Test fun changingEffortKeepsComposerTrailingEdgeAndPickerRowInPlace() {
+    @Test fun changingEffortSizesTheCenteredDockWithoutMovingTheRail() {
         // Exercise the descender in High even when the emulator runs in Chinese.
         screen.activityRule.scenario.onActivity { activity ->
             val config = Configuration(activity.resources.configuration).apply { setLocale(Locale.ENGLISH) }
@@ -128,10 +132,17 @@ class ComposerEffortGeometryTest {
                     val left = slot.left + lines.single().getLineLeft(0)
                     val right = slot.left + lines.single().getLineRight(0)
                     val rtl = dir == LayoutDirection.Rtl
-                    assertEquals("Suffix ends at the available edge", if (rtl) area.left else area.right,
-                        if (rtl) left else right, 1f)
+                    if (lines.single().isLineEllipsized(0)) {
+                        // In the 72 dp fixture the ellipsis ink can finish before the slot edge.
+                        assertEquals(72.dp, available)
+                        assertTrue(left >= slot.left - 1f && right <= slot.right + 1f)
+                        assertEquals(if (rtl) area.left else area.right, if (rtl) slot.left else slot.right, 1f)
+                    } else {
+                        assertEquals("Suffix ends at the available edge", if (rtl) area.left else area.right,
+                            if (rtl) left else right, 1f)
+                    }
                     assertEquals("One space between visible labels", 6f,
-                        if (rtl) nameBox.left - right else left - nameBox.right, 1f)
+                        if (rtl) nameBox.left - slot.right else slot.left - nameBox.right, 1f)
                     if (modelName != "Hydrion") {
                         val layouts = mutableListOf<TextLayoutResult>()
                         name.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
@@ -149,26 +160,35 @@ class ComposerEffortGeometryTest {
     private fun checkAdjustable(choices: List<String>) {
         val model = ProviderModel("geometry", "Atlas", listOf(Capability("effort", "Effort", choices)))
         withPicker(model) { vm ->
-            fun boxes(): List<Rect> = listOf(tag("chat-model-trigger"), tag("chat-composer-dictate"), tag("chat-composer-send"),
-                tag("chat-model-name"), tag("chat-model-name-chevron"), tag("chat-model-effort")).map { it.fetchSemanticsNode().boundsInRoot }
-            val expected = boxes()
-            val card = tag("chat-model-card").fetchSemanticsNode().boundsInRoot
-            assertEquals(card.center.x, expected[3].center.x, 1f)
+            fun bounds(id: String) = tag(id).fetchSemanticsNode().boundsInRoot
+            val card = bounds("chat-model-card")
             val rtl = screen.activity.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
-            val arrowGap = if (rtl) expected[3].left - expected[4].right else expected[4].left - expected[3].right
-            val density = tag("chat-model-name").fetchSemanticsNode().layoutInfo.density.density
-            assertEquals("Chevron stays next to the model name", 3f * density, arrowGap, 1f)
+            val rail = bounds("chat-model-effort")
+            val dock = bounds("chat-model-select")
+            assertEquals(if (rtl) card.left else card.right, if (rtl) rail.left else rail.right, 1f)
+            assertTrue(rail.height > rail.width && rail.bottom < dock.top)
+            assertTrue(!rail.overlaps(bounds("chat-effort-details")))
+            val density = screen.density.density
+            val widths = mutableSetOf<Float>()
             for (index in listOf(1, 2, 0)) {
                 tag("chat-model-effort").performSemanticsAction(SemanticsActions.SetProgress) { it(index.toFloat()) }
                 tag("chat-model-effort-title").assertTextEquals(choices[index])
                 screen.runOnIdle { assertEquals(choices[index], vm.providers.selection(Mode.Chat).parameters["effort"]) }
                 val suffix = screen.onNode(hasText(choices[index]) and hasAnyAncestor(hasTestTag("chat-model-source-label")),
                     useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-                val mic = expected[1]
-                val clearance = if (rtl) suffix.left - mic.right else mic.left - suffix.right
-                assertEquals("Effort keeps the compact clearance before the microphone", 6f * density, clearance, 1f)
-                assertEquals("Trigger, adjacent actions, popup name, chevron and rail keep their bounds", expected, boxes())
+                val current = bounds("chat-model-select")
+                widths += current.width
+                assertEquals(dock.center, current.center)
+                assertEquals(dock.height, current.height, 1f)
+                assertEquals(rail, bounds("chat-model-effort"))
+                val label = bounds("chat-model-source-label")
+                assertTrue(current.contains(suffix.center))
+                assertEquals("Actual model and effort pair is centered", current.center.x, label.center.x, 1f)
+                assertEquals("Model dock follows the text with a minimum touch width",
+                    maxOf(104f * density, label.width + 48f * density), current.width, 3f)
+                tag("chat-composer-send").assertIsNotDisplayed()
             }
+            assertTrue("Different levels change the measured width", widths.size > 1)
         }
     }
 
@@ -191,13 +211,13 @@ class ComposerEffortGeometryTest {
                 assertFalse(SemanticsProperties.ProgressBarRangeInfo in semantics)
                 val before = vm.providers.catalog.value.overrides
                 rail.performTouchInput {
-                    click(Offset(width * .22f, centerY))
-                    swipe(Offset(width * .85f, centerY), Offset(width * .15f, centerY), durationMillis = 180)
+                    click(Offset(centerX, height * .22f))
+                    swipe(Offset(centerX, height * .85f), Offset(centerX, height * .15f), durationMillis = 180)
                 }
                 screen.runOnIdle { assertEquals(before, vm.providers.catalog.value.overrides) }
                 title.assertTextEquals(default)
                 val image = rail.captureToImage().asAndroidBitmap()
-                fun pixel(fraction: Float) = image.getPixel((fraction * image.width).toInt(), image.height / 2)
+                fun pixel(fraction: Float) = image.getPixel(image.width / 2, (fraction * image.height).toInt())
                 val body = pixel(.25f)
                 assertEquals(body, pixel(.75f))
                 val rgb = listOf(Color.red(body), Color.green(body), Color.blue(body))

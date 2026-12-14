@@ -83,7 +83,7 @@ class ComposerEffortColorTest {
         val title = tag("chat-model-effort-title").assertTextEquals(level)
         val pickerInk = title.style().color
         if (level == "High") assertEquals(peak, pickerInk)
-        tag("chat-model-trigger").performClick()
+        tag("effort-dismiss").performClick()
         val suffix = source(level).assertIsDisplayed()
         val style = suffix.style()
         assertEquals(level, expected[index], style.color)

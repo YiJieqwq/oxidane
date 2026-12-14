@@ -262,7 +262,7 @@ private fun Workspace(vm: HubViewModel) {
         WorkspaceDrawer(
             mode = current.mode, drawer = drawer, onClose = ::closeDrawer, workspaceCovered = blockEditorFocus,
             modifier = if (current.mode == Mode.Chat) swipeOwner.observe else Modifier,
-            gesturesEnabled = !workspaceActive && !toolsActive && !modelBrowse.active && swipeOwner.isChat,
+            gesturesEnabled = !workspaceActive && !toolsActive && !modelBrowse.active && !chatPicker.hasControls && swipeOwner.isChat,
             drawerContent = { width, visible ->
                 ConversationDrawer(
                     width = width,
@@ -309,8 +309,6 @@ private fun Workspace(vm: HubViewModel) {
                 WindowInsets(bottom = imeInsets.getBottom(LocalDensity.current)) else imeInsets
             val workspaceInput = when {
                 workspacePanel.expanded -> workspacePanel.touches.workspace(Modifier, workspacePanel::close)
-                chatPicker.page == ChatModelPickerState.Page.Controls ->
-                    chatPicker.effortTouches.workspace(Modifier, chatPicker::dismissEffort)
                 else -> Modifier
             }
             val detailBackActive = pager.settledPage > 0 && !contextCovered && !contextWindow.open && !find.open
@@ -326,7 +324,8 @@ private fun Workspace(vm: HubViewModel) {
                     modelBrowse.active -> modelBrowse.clock
                     else -> null
                 }
-                val covered = panelClock != null || workspaceActive
+                val tuning = chatPicker.hasControls
+                val covered = panelClock != null || workspaceActive && !tuning
                 val allowNavigation = !contextCovered && !find.open && !modelBrowse.active
                 val allowSwipe = allowNavigation && !contextWindow.open && !workspaceActive
                 val changingPage by remember(pager) { derivedStateOf { pager.changingPage } }
@@ -334,17 +333,21 @@ private fun Workspace(vm: HubViewModel) {
                     ime = imeInsets,
                     modifier = Modifier.fillMaxSize().then(if (changingPage) Modifier.clearAndSetSemantics { } else Modifier),
                     sharePageIme = current.mode == Mode.Chat,
-                    holdReadingPosition = chatPicker.hasControls || chatPicker.controlsVisible,
+                    pickerEntryImePx = if (tuning || modelBrowse.active || chatPicker.drawingBubble || chatPicker.controlsVisible)
+                        chatPicker.editorImePx else null,
                     panelEntryImePx = if (covered) panelClock?.entryImeHeight ?: 0 else null, dockKey = chatPicker,
-                    trackPickerAnchor = { editVisit == null && (chatPicker.page == ChatModelPickerState.Page.Options || chatPicker.drawingBubble) },
+                    trackPickerAnchor = { editVisit == null && (chatPicker.page != null || modelBrowse.active || chatPicker.drawingBubble) },
                     picker = if (current.mode == Mode.Chat && !toolsActive && !workspaceActive) {
-                        { ChatModelPicker(providers, chatPicker, suspended = editVisit != null, hideForReturn = returning,
+                        { ChatModelPicker(providers, chatPicker, chatOverride = current.modelRoutes?.get(Mode.Chat),
+                            headerBottom = contextWindow.anchor.bottom,
+                            suspended = editVisit != null, hideForReturn = returning,
                             modelBrowseProgress = { modelBrowse.progress }, modifier = Modifier.fillMaxSize().windowInsetsPadding(hostImeInsets)) }
                     } else null,
                     panelDismissLayer = if (panelClock != null) ({
                         val label = stringResource(R.string.chat_tools_back)
                         val backdrop = Modifier.fillMaxSize().drawBehind {
-                            drawRect(Color.Black.copy(alpha = .45f * panelClock.progress))
+                            val from = if (toolsActive) 0f else .33f * chatPicker.controlsProgress
+                            drawRect(Color.Black.copy(alpha = from + (.45f - from) * panelClock.progress))
                         }.testTag("composer-panel-dismiss")
                             .pushToolsOnContact(toolsPage.takeIf { toolsActive && !workspaceActive }) { chatPicker.composerBounds }
                         Spacer(backdrop.clickable(
@@ -355,6 +358,14 @@ private fun Workspace(vm: HubViewModel) {
                                 else -> chatPicker.dismiss()
                             }
                         })
+                    }) else if (tuning || chatPicker.controlsVisible) ({
+                        val label = stringResource(R.string.chat_picker_close)
+                        val hit = if (tuning) Modifier.testTag("effort-dismiss")
+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
+                                onClickLabel = label, onClick = chatPicker::dismiss) else Modifier
+                        Spacer(Modifier.fillMaxSize().drawBehind {
+                            drawRect(Color.Black.copy(alpha = .33f * chatPicker.controlsProgress))
+                        }.then(hit))
                     }) else null,
                     aboveComposer = if (current.mode == Mode.Chat && !contextCovered) ({
                         ContextWindowOverlay(contextWindow, Modifier.fillMaxSize()) { scroll ->
@@ -382,6 +393,7 @@ private fun Workspace(vm: HubViewModel) {
                                     )
                                     HubComposer(vm, state, chipLabel, selection.available,
                                         imePush = imePush,
+                                        modelHeaderBottom = contextWindow.anchor.bottom,
                                         workspacePanel = workspacePanel, environmentName = environmentName,
                                         connection = connectionInfo(selectedEntry, turn, input),
                                         stripInput = if (current.mode == Mode.Chat)
@@ -442,7 +454,7 @@ private fun Workspace(vm: HubViewModel) {
                     },
                 ) { timelineDock ->
                     Scaffold(
-                        modifier = Modifier.fillMaxSize().behindToolsPage(panelClock != null)
+                        modifier = Modifier.fillMaxSize().behindToolsPage(panelClock != null || tuning)
                             .chatPageSwipe(pager, current.mode == Mode.Chat && allowSwipe),
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
                         topBar = {
@@ -517,7 +529,8 @@ private fun Workspace(vm: HubViewModel) {
                         PageIndicator("thread-indicator", stringResource(if (timeline) R.string.status_back
                             else R.string.conversation_timeline), (-pager.getOffsetDistanceInPages(0)).coerceIn(0f, 1f),
                             Modifier.size(56.dp, 28.dp), ink = timelineScheme(LocalMessageStyle.current.tone).onSurface) {
-                            if (!changingPage) openThreadPage(if (timeline) 0 else 1)
+                            if (tuning) chatPicker.dismiss()
+                            else if (!changingPage) openThreadPage(if (timeline) 0 else 1)
                         }
                     }
                 }

@@ -8,14 +8,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -26,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -50,8 +50,8 @@ internal class ChatModelPickerState {
     var page by mutableStateOf<Page?>(null)
         private set
     val hasControls get() = page == Page.Controls || page == Page.Options
-    var controlsVisible by mutableStateOf(false)
-    val effortTouches = EffortCardTouches()
+    var controlsProgress by mutableFloatStateOf(0f)
+    val controlsVisible by derivedStateOf { controlsProgress > 0f }
     var drawingBubble by mutableStateOf(false)
     private var effortPreview by mutableStateOf<Pair<RemoteModel, String>?>(null)
 
@@ -108,6 +108,14 @@ internal class ChatModelPickerState {
         if (next != Page.Search) pendingSearchScroll = null
         page = next
     }
+    // Retain the original editor inset for the reading position across HUD ↔ model list.
+    // The list's own animation starts with a parked keyboard.
+    var editorImePx by mutableIntStateOf(0)
+        private set
+    fun openFromEditor(imeHeight: Int) {
+        editorImePx = imeHeight
+        open()
+    }
     fun open() = show(Page.Controls)
     fun models() {
         if (page == Page.Controls) show(Page.Search)
@@ -142,12 +150,13 @@ internal class ChatModelPickerState {
 
 @Composable
 internal fun ChatModelPicker(
-    store: ProviderStore, picker: ChatModelPickerState,
+    store: ProviderStore, picker: ChatModelPickerState, chatOverride: RemoteModel?, headerBottom: Float,
     suspended: Boolean, hideForReturn: Boolean, modelBrowseProgress: () -> Float,
     modifier: Modifier = Modifier,
 ) {
     val page = picker.page
     val face = when (page) {
+        ChatModelPickerState.Page.Controls -> PickerBubbleFace.Effort
         ChatModelPickerState.Page.Options -> PickerBubbleFace.List
         else -> PickerBubbleFace.Label
     }
@@ -155,22 +164,25 @@ internal fun ChatModelPicker(
     val paused = suspended || hideForReturn
     val browseTravel by rememberUpdatedState(modelBrowseProgress)
     val browsePageInFront by remember { derivedStateOf { browseTravel() > 0f } }
-    // The editor owns the primary controls. Only a secondary choice list floats above it.
     val select = stringResource(R.string.chat_controls_select_model)
     val close = stringResource(R.string.chat_picker_close)
     if (showing && !paused) ChatModelPickerBack(onBack = picker::systemBack, imeFirst = browsePageInFront)
-    if (page != ChatModelPickerState.Page.Options && !picker.drawingBubble) return
+    if (!showing && !picker.drawingBubble && !picker.modelListNavigation && !browsePageInFront) return
     val catalog by store.catalog.collectAsState()
     val entry = remember(catalog) { catalog.selectedEntry(Mode.Chat) }
     val colors = MaterialTheme.colorScheme
     val dark = colors.onSurface.luminance() > colors.surface.luminance()
 
-    // Let the draft field handle caret placement and taps. Options passes through only its text row.
+    // The screen owns the dimmed dismissal target. Only a nested options list adds a second level.
     val accessibility = if (paused || browsePageInFront) Modifier.clearAndSetSemantics {} else Modifier
     var origin by remember { mutableStateOf<IntOffset?>(null) }
+    var safeTop by remember { mutableFloatStateOf(0f) }
     Box(modifier.then(accessibility).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical))) {
-        // Measure inside the safe insets even while the picker is idle, before its first frame.
-        Spacer(Modifier.matchParentSize().onGloballyPositioned { origin = it.positionInWindow().round() })
+        // Use safe viewport coordinates for transitions without a measured toolbar.
+        Spacer(Modifier.matchParentSize().onGloballyPositioned {
+            origin = it.positionInWindow().round()
+            safeTop = it.positionInRoot().y
+        })
         if (page == ChatModelPickerState.Page.Options && !paused && !browsePageInFront) {
             PickerDismissLayer(
                 picker, close, Modifier.matchParentSize(),
@@ -189,9 +201,12 @@ internal fun ChatModelPicker(
             },
             effortBorder = if (colors.darkChatPanel) HubStyle.DarkChatControlRim else Color(0xFF3E3E3E),
             modifier = Modifier.fillMaxSize().testTag("chat-picker-viewport"),
+            headerHeight = (headerBottom - safeTop).roundToInt().coerceAtLeast(0),
             paneTitle = select,
         ) {
-            if (page == ChatModelPickerState.Page.Options && entry != null) {
+            if (page == ChatModelPickerState.Page.Controls) {
+                ComposerModelControls(store, picker, chatOverride)
+            } else if (page == ChatModelPickerState.Page.Options && entry != null) {
                 val (model, provider) = entry
                 val values = catalog.parameters(model, provider)
                 val cap = model.configureCapabilities().find { it.key == picker.optionKey }
@@ -217,15 +232,20 @@ internal fun ComposerModelControls(store: ProviderStore, picker: ChatModelPicker
     val catalog by store.catalog.collectAsState()
     val entry = remember(catalog) { catalog.selectedEntry(Mode.Chat) }
     if (entry == null) {
-        UnavailableChatModelChoices(catalog.entries(Mode.Chat).isNotEmpty(), catalog.perChatModel && chatOverride != null,
-            onModels = picker::models)
+        Box(Modifier.fillMaxWidth()) {
+            Surface(Modifier.widthIn(max = 228.dp), shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                UnavailableChatModelChoices(catalog.entries(Mode.Chat).isNotEmpty(), catalog.perChatModel && chatOverride != null,
+                    onModels = picker::models)
+            }
+        }
     } else key(picker, entry.route) {
         val (model, provider) = entry
         val values = catalog.parameters(model, provider)
-        Column(Modifier.verticalScroll(rememberScrollState()).testTag("chat-model-card")) {
+        Box(Modifier.fillMaxWidth().testTag("chat-model-card")) {
             val speeds = remember(model, provider, values) { model.chatSpeedControls(provider, values) }
             ChatModelControls(model, values, speeds = speeds, preview = picker.previewFor(entry.route),
-                onPreview = { picker.previewEffort(entry.route, it) }, onModels = picker::models,
+                onPreview = { picker.previewEffort(entry.route, it) },
                 onChoose = { capability, choice ->
                     // Back or a profile change can arrive while the rail still owns a pointer.
                     if (picker.page == ChatModelPickerState.Page.Controls &&
@@ -233,7 +253,6 @@ internal fun ComposerModelControls(store: ProviderStore, picker: ChatModelPicker
                         store.configureChatParameters(entry.route, model.choose(values, capability.key, choice))
                     }
                 },
-                onOptions = picker::options,
                 onReset = {
                     catalog.defaultEntry(Mode.Chat)?.let { default ->
                         store.configure(Mode.Chat, default.route, catalog.parameters(default.first, emptyMap()))
@@ -249,7 +268,7 @@ private fun UnavailableChatModelChoices(hasOptions: Boolean, canClearOverride: B
         Text(stringResource(if (hasOptions) R.string.model_settings_unavailable else R.string.chat_picker_no_models),
             style = MaterialTheme.typography.bodyMedium)
         if (hasOptions || canClearOverride) {
-            TextButton(onClick = onModels, modifier = Modifier.testTag("chat-model-select").focusProperties { canFocus = false }) {
+            TextButton(onClick = onModels, modifier = Modifier.testTag("chat-choose-available").focusProperties { canFocus = false }) {
                 Text(stringResource(R.string.chat_controls_select_model))
             }
         }
@@ -262,24 +281,24 @@ internal data class PickerSpace(val left: Int, val edgeY: Int, val width: Int, v
 
 private val PickerGap = 11.5.dp
 private val PickerMargin = 12.dp
+internal val ModelHeaderClearance = PickerMargin * 2
 // Reserve room for the scrollable effort or capability controls above the editor.
 private val PickerMinListHeight = 104.dp
 
-internal fun Density.pickerComposerMaxHeight(available: Int, safeTop: Int, editorAndToolbar: Int): Int {
-    val reserve = safeTop + PickerMargin.roundToPx() + PickerGap.roundToPx() + PickerMinListHeight.roundToPx()
-    return (available - reserve).coerceIn(editorAndToolbar.coerceAtMost(available), available)
-}
-
 internal fun Density.pickerSpace(
     composer: IntRect, viewport: IntSize, direction: LayoutDirection, reasoning: Boolean = false,
+    headerHeight: Int = 0,
 ): PickerSpace {
     val sideMargin = minOf(PickerMargin.roundToPx(), viewport.width / 2)
-    val preferredWidth = if (reasoning) 288.dp.roundToPx()
+    val preferredWidth = if (reasoning) viewport.width
         else (viewport.width * 0.6f).roundToInt().coerceIn(240.dp.roundToPx(), 248.dp.roundToPx())
     val width = minOf(preferredWidth, viewport.width - 2 * sideMargin)
     val endAligned = if (direction == LayoutDirection.Ltr) composer.right - width else composer.left
-    val left = endAligned.coerceIn(sideMargin, viewport.width - sideMargin - width)
-    val above = composer.top.coerceIn(0, viewport.height)
+    val left = if (reasoning) (viewport.width - width) / 2
+        else endAligned.coerceIn(sideMargin, viewport.width - sideMargin - width)
+    // The title chip is measured, including its compact layout and font scale.
+    val reserved = if (reasoning && headerHeight > 0) headerHeight + PickerMargin.roundToPx() else 0
+    val above = (composer.top - reserved).coerceIn(0, viewport.height)
     val below = viewport.height - composer.bottom.coerceIn(0, viewport.height)
     val minimum = PickerMinListHeight.roundToPx()
     val gap = PickerGap.roundToPx()
@@ -290,7 +309,8 @@ internal fun Density.pickerSpace(
     val spare = (room - minimum).coerceAtLeast(0)
     val actualGap = minOf(gap, spare)
     val maxHeight = room - actualGap - minOf(margin, spare - actualGap)
-    val edge = if (placeAbove) above - actualGap else viewport.height - below + actualGap
+    val edge = if (placeAbove) composer.top.coerceIn(0, viewport.height) - actualGap
+        else viewport.height - below + actualGap
     return PickerSpace(left, edge, width, maxHeight, placeAbove)
 }
 

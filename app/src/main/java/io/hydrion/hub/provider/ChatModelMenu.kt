@@ -134,7 +134,11 @@ internal fun ChatModelBrowsePage(
 ) {
     val catalog by store.catalog.collectAsState()
     val entries = remember(catalog.providers) { catalog.entries(Mode.Chat) }
-    val active = catalog.selectedEntry(Mode.Chat, entries)?.route
+    val selected = catalog.selectedEntry(Mode.Chat, entries)
+    val active = selected?.route
+    val options = remember(selected?.first) {
+        selected?.first?.configureCapabilities().orEmpty().filterNot { it.key == "effort" || it.key == "speed" }
+    }
     val open = picker.modelListNavigation
     val interactive = open && !suspended && !hideForReturn
     if (interactive) ChatModelPickerBack(onBack = picker::systemBack, imeFirst = true)
@@ -199,6 +203,20 @@ internal fun ChatModelBrowsePage(
             picker.clearSearchQuery()
             browsingScroll.requestScrollToItem(favoritesIndex)
         }))
+        // Keep provider-specific parameters in the browser, away from the effort HUD.
+        if (options.isNotEmpty() && query.isEmpty() && selected != null) {
+            val values = catalog.parameters(selected.first, selected.second)
+            LazyRow(Modifier.fillMaxWidth().testTag("chat-model-extra-options"),
+                contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(options, key = { it.key }) { cap ->
+                    val value = values[cap.key] ?: cap.choices.first()
+                    OutlinedButton(onClick = { picker.options(cap) }, enabled = interactive && settled,
+                        modifier = Modifier.testTag("chat-model-option-${cap.key}")) {
+                        Text("${chatCapabilityLabel(cap)} · ${chatOptionLabel(cap, value)}", maxLines = 1)
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(8.dp))
         BoxWithConstraints(Modifier.weight(1f, fill = false).fillMaxWidth().padding(horizontal = 12.dp)) {
             val room = maxHeight

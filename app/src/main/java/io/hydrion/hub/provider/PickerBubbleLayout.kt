@@ -21,15 +21,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.lerp as lerpRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -54,26 +52,26 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal const val PickerBubbleMotionMillis = ChatPanelMotionMillis
+internal const val EffortFadeMillis = 195
 
 internal val ColorScheme.pickerBubbleHighlight: Color get() = onSurface.copy(alpha = 0.18f)
 
 private data class BubbleTargets(
     val label: Rect, val effort: Rect, val list: Rect, val composer: IntRect, val above: Boolean, val travelX: Int = 0,
 ) {
-    fun bounds(weights: Offset) = translatedPickerBounds(label, effort, list, weights, travelX)
+    // Only the compact options list travels to its anchor. The two distant HUD
+    // columns would otherwise sweep across the conversation as the keyboard moves.
+    fun bounds(weights: Offset) = if (weights.y == 0f) effort
+        else translatedPickerBounds(label, effort, list, weights, travelX)
 }
 
-private data class PagePlacement(val topLeft: Offset, val scale: Float = 1f)
-
-private fun BubbleTargets.pagePlacement(face: PickerBubbleFace, w: Offset, slide: Float): PagePlacement {
+private fun BubbleTargets.pageOrigin(face: PickerBubbleFace, w: Offset, slide: Float): Offset {
+    if (face == PickerBubbleFace.Effort && w.y == 0f) return effort.topLeft
     val panel = if (face == PickerBubbleFace.Effort) effort else list
     // The capability page still slides sideways when it replaces the effort controls.
     val dx = if (face == PickerBubbleFace.Effort) -w.y * slide else (1f - w.y) * slide
     val offset = Offset(travelX + dx, pickerContentShiftY(dx, panel, composer, above))
-    if (face != PickerBubbleFace.Effort || panel.isEmpty) return PagePlacement(panel.topLeft + offset)
-    val frame = lerpRect(label, effort, (w.x + w.y).coerceIn(0f, 1f))
-    val scale = minOf(frame.width / effort.width, frame.height / effort.height, 1f)
-    return PagePlacement(frame.center - (effort.center - effort.topLeft) * scale + offset, scale)
+    return panel.topLeft + offset
 }
 
 private fun bubbleRadius(bounds: Rect, panelRadius: Float, coverage: Float): Float {
@@ -91,7 +89,7 @@ internal fun PickerBubbleLayout(
     picker: ChatModelPickerState, face: PickerBubbleFace, origin: IntOffset?, hideForReturn: Boolean,
     modelBrowseProgress: () -> Float, browsingModels: Boolean,
     listColor: Color, effortColor: Color, effortBorder: Color,
-    modifier: Modifier, paneTitle: String, content: @Composable () -> Unit,
+    modifier: Modifier, paneTitle: String, headerHeight: Int = 0, content: @Composable () -> Unit,
 ) {
     val motion = remember(picker) { Animatable(Offset.Zero, Offset.VectorConverter) }
     val durationScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
@@ -117,7 +115,8 @@ internal fun PickerBubbleLayout(
         if (hideForReturn || shared) motion.snapTo(if (hideForReturn) Offset.Zero else face.weights) else {
             val delta = face.weights - motion.value
             val distance = maxOf(abs(delta.x), abs(delta.y), abs(delta.x + delta.y))
-            motion.animateTo(face.weights, tween((PickerBubbleMotionMillis * distance).roundToInt(), easing = ChatPickerEasing))
+            val duration = if (motion.value.y == 0f && face.weights.y == 0f) EffortFadeMillis else PickerBubbleMotionMillis
+            motion.animateTo(face.weights, tween((duration * distance).roundToInt(), easing = ChatPickerEasing))
         }
     }
     val atSource by remember(motion, leg) { derivedStateOf { weights() == Offset.Zero } }
@@ -133,7 +132,7 @@ internal fun PickerBubbleLayout(
     val measuredTravel = LocalPickerModelTravelX.current
     val effortInk = rememberGraphicsLayer()
     val listInk = rememberGraphicsLayer()
-    var effortSize by remember(picker) { mutableStateOf(IntSize.Zero) }
+    var effortBounds by remember(picker) { mutableStateOf(Rect.Zero) }
     var listSize by remember(picker) { mutableStateOf(IntSize.Zero) }
     val colors = MaterialTheme.colorScheme
     val currentInk = if (face == PickerBubbleFace.Effort) effortInk else listInk
@@ -142,7 +141,7 @@ internal fun PickerBubbleLayout(
     if (face == PickerBubbleFace.List) SideEffect { lastListColor = listColor }
 
     Layout(modifier = modifier, content = {
-        BubbleSurface(picker.effortTouches, targets, weights, shellAlpha, colors.pickerBubbleHighlight, effortColor,
+        BubbleSurface(targets, weights, shellAlpha, colors.pickerBubbleHighlight, effortColor,
             if (face == PickerBubbleFace.List) listColor else lastListColor, effortBorder,
             colors.outlineVariant, colors.darkChatPanel,
             hideForReturn, if (shared) PickerBubbleFace.Label else face, velocity = {
@@ -151,8 +150,7 @@ internal fun PickerBubbleLayout(
                     if (scale > 0f) motion.velocity / scale else Offset.Zero
                 } else Offset.Zero
             })
-        // Paint effort in viewport coordinates, including over its source label. Its hit region
-        // stays outside the composer. A retired page contributes only its last drawing.
+        // A retired page contributes only its last drawing, never a live touch target.
         Spacer(Modifier.fillMaxSize().drawBehind {
             val w = weights()
             if (hideForReturn || w == Offset.Zero) return@drawBehind
@@ -161,12 +159,15 @@ internal fun PickerBubbleLayout(
             fun paint(page: PickerBubbleFace, ink: GraphicsLayer, alpha: Float) {
                 if (alpha <= 0f || ink.size == IntSize.Zero) return
                 ink.alpha = alpha
-                val placement = scene.pagePlacement(page, w, 14.dp.toPx())
-                translate(placement.topLeft.x, placement.topLeft.y) {
-                    scale(placement.scale, pivot = Offset.Zero) { drawLayer(ink) }
-                }
+                val position = scene.pageOrigin(page, w, 14.dp.toPx())
+                translate(position.x, position.y) { drawLayer(ink) }
             }
-            if (w.x > 0f || (face != PickerBubbleFace.List && w.y > 0f)) {
+            if (w.y == 0f) {
+                // Keep both sides still while fading, even as the draft returns underneath.
+                clipRect(bottom = scene.composer.top.toFloat().coerceIn(0f, size.height)) {
+                    paint(PickerBubbleFace.Effort, effortInk, w.x)
+                }
+            } else if (w.x > 0f || face != PickerBubbleFace.List) {
                 val radius = bubbleRadius(rect, HubShapes.SmallRadius.toPx(), w.x + w.y)
                 clipPath(Path().apply { addRoundRect(RoundRect(rect, CornerRadius(radius))) }) {
                     if (face == PickerBubbleFace.Effort) paint(PickerBubbleFace.List, listInk, w.y)
@@ -177,8 +178,8 @@ internal fun PickerBubbleLayout(
         })
         if (face != PickerBubbleFace.Label) {
             val pageSemantics = if (shared) Modifier.clearAndSetSemantics {} else Modifier.semantics { this.paneTitle = paneTitle }
-            val pageHit = if (face == PickerBubbleFace.Effort) picker.effortTouches.card(pageSemantics) else pageSemantics
-            Box(pageHit.drawWithContent {
+            // Only the information panel and vertical rail own touches. Keep their gap open.
+            Box(pageSemantics.drawWithContent {
                 currentInk.record { this@drawWithContent.drawContent() }
                 if (face == PickerBubbleFace.List) {
                     currentInk.alpha = 1f
@@ -200,7 +201,7 @@ internal fun PickerBubbleLayout(
         val label = if (localBar != null) measuredLabel?.translate(IntOffset(-travel, 0))
             else origin?.let { picker.modelLabelBounds?.translate(-it) }
         val trigger = if (localBar == null) origin?.let { picker.triggerBounds?.translate(-it) } else null
-        val effort = pickerSpace(anchor, viewport, layoutDirection, reasoning = true)
+        val effort = pickerSpace(anchor, viewport, layoutDirection, reasoning = true, headerHeight = headerHeight)
         val list = pickerSpace(anchor, viewport, layoutDirection)
         val space = if (face == PickerBubbleFace.Effort) effort else list
         val live = children.getOrNull(2)?.measure(
@@ -208,11 +209,11 @@ internal fun PickerBubbleLayout(
         )
         if (live != null) {
             val size = IntSize(live.width, live.height)
-            if (face == PickerBubbleFace.Effort) effortSize = size else listSize = size
+            if (face == PickerBubbleFace.Effort) effortBounds = effort.panelRect(size.height) else listSize = size
         }
         val scene = BubbleTargets(
             pickerBubbleLabel(label, trigger, anchor, viewport, layoutDirection),
-            effort.panelRect(effortSize.height), list.panelRect(live?.height?.takeIf { face == PickerBubbleFace.List } ?: listSize.height),
+            effortBounds, list.panelRect(live?.height?.takeIf { face == PickerBubbleFace.List } ?: listSize.height),
             anchor, space.above, travel,
         )
         targets.value = scene
@@ -225,20 +226,16 @@ internal fun PickerBubbleLayout(
                 val panel = if (face == PickerBubbleFace.Effort) scene.effort else scene.list
                 live.placeWithLayer(panel.left.roundToInt() + scene.travelX, panel.top.roundToInt()) {
                     val w = weights()
-                    val placement = scene.pagePlacement(face, w, 14.dp.toPx())
-                    transformOrigin = TransformOrigin(0f, 0f)
-                    scaleX = placement.scale
-                    scaleY = placement.scale
-                    translationX = placement.topLeft.x - panel.left - scene.travelX
-                    translationY = placement.topLeft.y - panel.top
+                    val position = scene.pageOrigin(face, w, 14.dp.toPx())
+                    translationX = position.x - panel.left - scene.travelX
+                    translationY = position.y - panel.top
                     alpha = if (hideForReturn) 0f else if (face == PickerBubbleFace.Effort) 1f else w.y
                     val rect = scene.bounds(w)
                     val hit = if (face != PickerBubbleFace.Effort) rect
                         else if (scene.above) rect.copy(bottom = scene.composer.top.toFloat().coerceIn(rect.top, rect.bottom))
                         else rect.copy(top = scene.composer.bottom.toFloat().coerceIn(rect.top, rect.bottom))
-                    val inverse = if (placement.scale > 0f) 1f / placement.scale else 0f
-                    shape = BubbleClip(Rect((hit.topLeft - placement.topLeft) * inverse, (hit.bottomRight - placement.topLeft) * inverse),
-                        bubbleRadius(rect, HubShapes.SmallRadius.toPx(), w.x + w.y) * inverse)
+                    val radius = if (w.y == 0f) 0f else bubbleRadius(rect, HubShapes.SmallRadius.toPx(), w.x + w.y)
+                    shape = BubbleClip(hit.translate(-position), radius)
                     clip = true
                 }
             }
@@ -251,13 +248,13 @@ internal fun PickerBubbleLayout(
 // at its final width, so neither the LazyColumn nor the surrounding chat reflows during a morph.
 @Composable
 private fun BubbleSurface(
-    touches: EffortCardTouches, targets: State<BubbleTargets>, weights: () -> Offset, shellAlpha: () -> Float, highlight: Color, effort: Color, list: Color,
+    targets: State<BubbleTargets>, weights: () -> Offset, shellAlpha: () -> Float, highlight: Color, effort: Color, list: Color,
     effortBorder: Color, listBorder: Color, darkChat: Boolean, hidden: Boolean, face: PickerBubbleFace, velocity: () -> Offset,
 ) {
     val trailPath = remember { Path() }
     Layout(modifier = Modifier.drawWithContent {
         drawContent()
-        if (hidden) return@drawWithContent
+        if (hidden || weights().y <= 0f) return@drawWithContent
         val speed = velocity()
         if (speed == Offset.Zero) return@drawWithContent
         val w = weights()
@@ -271,10 +268,11 @@ private fun BubbleSurface(
     }, content = {
         Spacer(Modifier.testTag("chat-picker-bubble").drawBehind {
             val w = weights()
+            if (w.y <= 0f) return@drawBehind
             val cover = (w.x + w.y).coerceIn(0f, 1f)
             val listPart = if (cover > 0f) (w.y / cover).coerceIn(0f, 1f) else 0f
             val radius = CornerRadius(bubbleRadius(Rect(Offset.Zero, size), HubShapes.SmallRadius.toPx(), cover))
-            // Paint an opaque card before its label crosses the environment name.
+            // Only a capability list needs a common fill. The HUD draws its own controls.
             val fillProgress = if (darkChat) (cover * 2f).coerceAtMost(1f) else cover
             val surface = lerp(highlight, lerp(effort, list, listPart), fillProgress)
             drawRoundRect(surface, cornerRadius = radius)
@@ -294,8 +292,8 @@ private fun BubbleSurface(
                     cornerRadius = CornerRadius((radius.x - stroke / 2).coerceAtLeast(0f)), style = Stroke(stroke))
             }
         })
-        if (face != PickerBubbleFace.Label) CompositionLocalProvider(LocalViewConfiguration provides exactPickerHitBounds()) {
-            Spacer(if (face == PickerBubbleFace.Effort) touches.card(Modifier) else Modifier.pointerInput(Unit) {})
+        if (face == PickerBubbleFace.List) CompositionLocalProvider(LocalViewConfiguration provides exactPickerHitBounds()) {
+            Spacer(Modifier.pointerInput(Unit) {})
         }
     }) { children, limits ->
         val w = weights()
@@ -315,8 +313,8 @@ private fun BubbleSurface(
             if (!hidden) {
                 shell.placeWithLayer(x, y) {
                     shape = RoundedCornerShape(radius)
-                    alpha = shellAlpha()
-                    shadowElevation = 6.dp.toPx() * cover
+                    alpha = shellAlpha() * w.y
+                    shadowElevation = 6.dp.toPx() * w.y
                 }
                 if (hit != null && hit.height > 0) hit.placeWithLayer(x, hitY) {
                     shape = BubbleClip(rect.translate(-x.toFloat(), -hitY.toFloat()), radius)

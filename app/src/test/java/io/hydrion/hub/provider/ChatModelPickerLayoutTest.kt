@@ -59,19 +59,27 @@ class ChatModelPickerLayoutTest {
         assertEquals(composer.right, result.left + result.width)
     }
 
-    @Test fun reasoningAndModelListClearTheSameMultilineComposerAtPhoneDensity() {
+    @Test fun reasoningStaysAtTheScreenEdgesAsTheModelLabelChangesWidth() {
         val scale = Density(942f / 410f)
         val size = IntSize(942, 1220)
-        for (top in listOf(974, 760, 530)) {
-            val composer = IntRect(29, top, 913, 1192)
-            val list = scale.pickerSpace(composer, size, LayoutDirection.Ltr)
-            val panel = scale.pickerSpace(composer, size, LayoutDirection.Ltr, reasoning = true)
-            assertTrue(panel.above && list.above)
-            assertEquals(top - 26, panel.edgeY)
-            assertEquals(list.edgeY, panel.edgeY)
-            assertEquals(composer.right, panel.left + panel.width)
-            assertEquals(list.left + list.width, panel.left + panel.width)
-            assertEquals(662, panel.width)
+        for (direction in LayoutDirection.entries) for (left in listOf(29, 187, 350)) {
+            val composer = IntRect(left, 974, size.width - left, 1084)
+            val panel = scale.pickerSpace(composer, size, direction, reasoning = true)
+            assertTrue(panel.above)
+            assertEquals(composer.top - 26, panel.edgeY)
+            assertEquals(28, panel.left)
+            assertEquals(886, panel.width)
+        }
+    }
+
+    @Test fun fullHeightEffortLeavesBothTheTitleAndModelLabelClear() {
+        val scale = Density(3f)
+        val dock = IntRect(385, 2140, 815, 2284)
+        for (height in listOf(74, 92, 114)) {
+            val frame = scale.pickerSpace(dock, IntSize(1200, 2370), LayoutDirection.Ltr,
+                reasoning = true, headerHeight = 3 * height)
+            assertEquals(3 * (height + 24), frame.edgeY - frame.maxHeight)
+            assertEquals(dock.top - 35, frame.edgeY)
         }
     }
 
@@ -83,16 +91,13 @@ class ChatModelPickerLayoutTest {
         assertEquals(148, result.edgeY)
     }
 
-    @Test fun shortWindowLimitsComposerHeightWhileThePickerIsOpen() {
+    @Test fun compactModelLabelLeavesRoomForTheRailInALandscapeWindow() {
         val scale = Density(1f)
-        val limit = scale.pickerComposerMaxHeight(300, safeTop = 24, editorAndToolbar = 106)
-        val viewport = IntSize(600, 276)
-        val composer = IntRect(12, viewport.height - limit, 588, viewport.height - 12)
-        val panel = scale.pickerSpace(composer, viewport, LayoutDirection.Ltr, reasoning = true)
-        assertEquals(148, limit)
-        assertEquals(104, panel.maxHeight)
-        assertEquals(composer.top - 12, panel.edgeY)
-        assertEquals(106, scale.pickerComposerMaxHeight(164, safeTop = 24, editorAndToolbar = 106))
+        val panel = scale.pickerSpace(IntRect(210, 200, 390, 248), IntSize(600, 276),
+            LayoutDirection.Ltr, reasoning = true)
+        assertTrue(panel.above)
+        assertEquals(188, panel.edgeY)
+        assertEquals(176, panel.maxHeight)
     }
 
     @Test fun veryShortWindowUsesOnlyThePixelsOutsideTheComposer() {
