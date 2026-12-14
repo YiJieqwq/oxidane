@@ -1,5 +1,5 @@
 <resources>
-    <string name="chat_message_hint" translatable="false">Message %1$s</string>
+    <string name="chat_message_hint">Message %1$s</string>
     <string name="turn_attachment_no_viewer">No app can open this attachment.</string>
     <string name="turn_attachment_access_denied">Permission to open this attachment has been denied.</string>
     <string name="turn_code_label">Code</string>

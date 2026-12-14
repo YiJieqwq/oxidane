@@ -60,7 +60,9 @@ internal fun Modifier.composerGrip(width: Dp, height: Dp): Modifier {
 internal class WorkspacePanelState {
     val touches = EffortCardTouches()
     private val clock = PanelTravelClock()
-    private var height = 0f
+    // The first pull can precede measurement. Publish the measured travel so a held
+    // finger updates the editor width and label ink without another pointer event.
+    private var height by mutableFloatStateOf(0f)
     private var origin = 0f
     private var distance by mutableFloatStateOf(0f)
     private var revision by mutableIntStateOf(0)
@@ -71,6 +73,9 @@ internal class WorkspacePanelState {
     val progress get() = if (clock.held && height > 0f) {
         (origin + distance / height).coerceIn(0f, 1f)
     } else clock.progress
+
+    // Bring up the strip and the clipped settings as a single surface by the first row.
+    val surfaceAlpha get() = (progress * 3f).coerceIn(0f, 1f)
 
     fun reveal(px: Int): Int {
         height = px.toFloat()
@@ -243,11 +248,12 @@ internal fun WorkspaceDock(vm: HubViewModel, panel: WorkspacePanelState, name: S
 private fun WorkspaceSettings(panel: WorkspacePanelState, pager: PagerState, connection: ConnectionInfo,
     fill: Color, actions: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val surface = if (colors.darkChatPanel) HubStyle.DarkWorkspaceOptions else colors.chatPanelSurface
+    val surface = if (colors.darkChatPanel) fill else colors.chatPanelSurface
     val title = stringResource(if (pager.currentPage == 0) R.string.panel_workspace else R.string.status_connection)
     val interactive = panel.interactive
     MaterialTheme(colorScheme = toolPanelScheme()) {
-        Box(panel.statusSurface(Modifier.fillMaxWidth().padding(horizontal = StripInset)).clipToBounds().background(fill)
+        Box(panel.statusSurface(Modifier.fillMaxWidth().padding(horizontal = StripInset)).clipToBounds()
+            .graphicsLayer { alpha = panel.surfaceAlpha }.background(fill)
             .layout { child, limits ->
                 val overlap = StripOverlap.roundToPx()
                 val content = child.measure(limits.copy(maxHeight = (limits.maxHeight - overlap).coerceAtLeast(0)))

@@ -47,7 +47,7 @@ class FloatingChatChromeTest {
     }
 
     private fun checkHintLayout(shell: ComposeRect, baselineDp: Float, folded: Boolean = false) {
-        val hint = screen.onNode(hasAnyAncestor(hasTestTag("composer-capsule")) and hasText("Message ", substring = true), useUnmergedTree = true)
+        val hint = screen.onNode(hasAnyAncestor(hasTestTag("composer-capsule")) and hasText(screen.activity.getString(R.string.chat_message_hint, ""), substring = true), useUnmergedTree = true)
         val layouts = mutableListOf<TextLayoutResult>()
         hint.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val layout = layouts.single()
@@ -69,8 +69,8 @@ class FloatingChatChromeTest {
         val compact = bounds("composer-capsule")
         assertDp("compact height", 49.25f, compact.height)
         checkHintLayout(compact, 30.5f, folded = true)
-        assertDp("compact left margin", 35f, compact.left - panel.left)
-        assertDp("compact right margin", 35f, panel.right - compact.right)
+        assertDp("compact left margin", 34f, compact.left - panel.left)
+        assertDp("compact right margin", 34f, panel.right - compact.right)
         val nav = screen.runOnIdle {
             ViewCompat.getRootWindowInsets(screen.activity.window.decorView)!!
                 .getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
@@ -95,8 +95,8 @@ class FloatingChatChromeTest {
         val expanded = bounds("composer-capsule")
         assertDp("expanded height", 94.25f, expanded.height)
         checkHintLayout(expanded, 35f)
-        assertDp("expanded left margin", 12.25f, expanded.left - panel.left)
-        assertDp("expanded right margin", 12.25f, panel.right - expanded.right)
+        assertDp("expanded left margin", 12f, expanded.left - panel.left)
+        assertDp("expanded right margin", 12f, panel.right - expanded.right)
         val shellBottom = screen.onNodeWithTag("composer-capsule", true).fetchSemanticsNode().boundsInWindow.bottom
         assertDp("space above IME", 12.25f, keyboardTop - shellBottom)
         screen.onNodeWithTag("thread-indicator").assertDoesNotExist()
@@ -189,9 +189,10 @@ class FloatingChatChromeTest {
                 travel in 0.25f..0.75f
             }
             assertTrue("The toolbar must have a rendered intermediate height: $frames", middle != null)
-            assertTrue("Entering a draft without the IME must keep its side margins",
-                frames.all { it.bounds.left == start.left && it.bounds.right == start.right })
             requireNotNull(middle)
+            assertTrue("Entering a draft widens the editor around its centre",
+                start.width < middle.bounds.width && middle.bounds.width < end.bounds.width &&
+                    frames.all { abs(it.bounds.center.x - start.center.x) <= 1f })
             assertTrue("The moving tool stroke must fade in: $frames", middle.ink in 50 until end.ink - 2)
             assertTrue("The tool must translate within the changing capsule: $frames", middle.glyphX + density < end.glyphX)
             screen.onNodeWithContentDescription(screen.activity.getString(R.string.panel_open_toolbox)).assertIsDisplayed()
@@ -304,14 +305,16 @@ class FloatingChatChromeTest {
                 }
                 assertShade("below header", pixel(gapX, header.bottom + 12f * density), .39f, .08f)
                 assertEquals("$tone clears below header", ink, pixel(gapX, header.bottom + 58f * density))
+                val strip = bounds("composer-environment")
                 for (x in listOf(capsule.left - 5f * density, capsule.right + 5f * density)) {
-                    assertEquals("$tone clear above composer", ink, pixel(x, capsule.top - 30f * density))
-                    assertShade("at composer top", pixel(x, capsule.top), .45f, .05f)
+                    assertEquals("$tone clear above status", ink, pixel(x, strip.top - 30f * density))
+                    assertShade("behind transparent status", pixel(x, strip.top), .82f, .05f)
                     assertShade("at composer bottom", pixel(x, capsule.bottom), .88f, .05f)
                     assertGradient("beside the composer", pixel(x, capsule.bottom + 3f * density), pixel(x, capsule.center.y))
                 }
                 val chrome = Color.parseColor("#303030")
-                assertEquals("$tone header remains above the fade", chrome, pixel(left.center.x, left.top + 7f * density))
+                assertEquals("$tone has no button plate", pixel(gapX, left.top + 7f * density),
+                    pixel(left.center.x, left.top + 7f * density))
                 assertEquals("$tone composer remains above the fade", chrome, pixel(capsule.center.x, capsule.bottom - 6f * density))
             }
             screen.runOnIdle {

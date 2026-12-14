@@ -46,6 +46,7 @@ import io.hydrion.hub.ui.messages.MessageTone
 import io.hydrion.hub.ui.messages.timelineScheme
 import io.hydrion.hub.ui.theme.capsuleEdge
 import io.hydrion.hub.ui.theme.chatControlEdge
+import io.hydrion.hub.ui.theme.ChatLabelWeight
 import io.hydrion.hub.ui.theme.ChatStrongWeight
 import io.hydrion.hub.ui.theme.HubStyle
 import io.hydrion.hub.ui.theme.HubShapes
@@ -95,6 +96,14 @@ private fun Modifier.headerEdge(colors: ColorScheme, chatPalette: Boolean): Modi
 }
 
 @Composable
+private fun HeaderButton(modifier: Modifier, chat: Boolean, chatPalette: Boolean, content: @Composable () -> Unit) {
+    val colors = if (chat) timelineScheme(LocalMessageStyle.current.tone) else MaterialTheme.colorScheme
+    Surface(if (chat) modifier else modifier.headerEdge(colors, chatPalette),
+        shape = CircleShape, color = if (chat) Color.Transparent else colors.capsuleFill(colors.surfaceContainerHigh, chatPalette),
+        contentColor = colors.headerInk(chatPalette), content = content)
+}
+
+@Composable
 internal fun Header(
     mode: Mode, locked: Boolean, title: String, pinned: Boolean, contextUsage: ContextUsage, assistant: LocalAssistant? = null,
     onMode: (Mode) -> Unit, onDrawer: () -> Unit, onNew: () -> Unit,
@@ -109,7 +118,7 @@ internal fun Header(
             .padding(start = ChatHeaderLayout.SidePadding, top = ChatHeaderLayout.TopPadding,
                 end = ChatHeaderLayout.SidePadding, bottom = 6.dp),
     ) {
-        SwipeHeaderStart(lerp(44.dp, 56.dp, fraction), fraction, chatPalette, page, onDrawer) { onPage(0) }
+        SwipeHeaderStart(lerp(44.dp, 56.dp, fraction), fraction, chat, chatPalette, page, onDrawer) { onPage(0) }
         // Symmetric gutters keep the title fixed while the left button morphs on a page change.
         Box(Modifier.fillMaxWidth().padding(horizontal = 62.dp), contentAlignment = Alignment.TopCenter) {
             ConversationIdentity(assistant ?: LocalAssistant.Default,
@@ -119,13 +128,11 @@ internal fun Header(
         Box(Modifier.align(Alignment.TopEnd)) {
             var more by remember(contextWindow, page) { mutableStateOf(false) }
             val colors = MaterialTheme.colorScheme
-            Surface(Modifier.size(ChatHeaderLayout.ActionSize).testTag("header-actions-capsule")
-                .headerEdge(colors, chatPalette), shape = CircleShape,
-                color = colors.capsuleFill(colors.surfaceContainerHigh, chatPalette),
-                contentColor = colors.headerInk(chatPalette)) {
+            HeaderButton(Modifier.size(ChatHeaderLayout.ActionSize).testTag("header-actions-capsule"), chat, chatPalette) {
                 IconButton(onClick = { contextWindow.open = false; more = true }) {
-                    Icon(Icons.Outlined.MoreVert, stringResource(R.string.header_actions),
-                        Modifier.size(23.dp).testTag("header-more-icon"))
+                    val icon = if (chat) painterResource(R.drawable.lucide_ellipsis) else rememberVectorPainter(Icons.Outlined.MoreVert)
+                    Icon(icon, stringResource(R.string.header_actions),
+                        Modifier.size(if (chat) 21.dp else 23.dp).testTag("header-more-icon"))
                 }
             }
             DropdownMenu(expanded = more, onDismissRequest = { more = false },
@@ -160,14 +167,11 @@ internal fun Header(
 }
 
 @Composable
-private fun SwipeHeaderStart(width: Dp, f: Float, chatPalette: Boolean, page: Int, onDrawer: () -> Unit, onHome: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
+private fun SwipeHeaderStart(width: Dp, f: Float, chat: Boolean, chatPalette: Boolean, page: Int, onDrawer: () -> Unit, onHome: () -> Unit) {
     val home = stringResource(R.string.thread_home)
     val label = if (page == 0) "打开侧栏" else home
     val tag = if (page == 0) "header-drawer-capsule" else "header-previous-page"
-    Surface(Modifier.size(width, ChatHeaderLayout.ActionSize).testTag(tag).headerEdge(colors, chatPalette),
-        shape = CircleShape, color = colors.capsuleFill(colors.surfaceContainerHigh, chatPalette),
-        contentColor = colors.headerInk(chatPalette)) {
+    HeaderButton(Modifier.size(width, ChatHeaderLayout.ActionSize).testTag(tag), chat, chatPalette) {
         Box(Modifier.fillMaxSize().clickable(role = Role.Button, onClick = if (page == 0) onDrawer else onHome)
             .semantics { contentDescription = label }, contentAlignment = Alignment.CenterStart) {
             if (f > 0f) Box(Modifier.offset(x = lerp((-12).dp, 8.dp, f)).alpha(f)) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, Modifier.size(18.dp)) }
@@ -190,8 +194,8 @@ private fun ConversationIdentity(assistant: LocalAssistant, title: String, chat:
     val reading = stringResource(usage.sourceLabel) + " · " + ratio
     // On short screens this also leaves space for the summary above an open IME.
     val compact = LocalConfiguration.current.screenHeightDp <= 680
-    val diameter = if (compact) 36.dp else 64.dp
-    val overlap = if (compact) 4.dp else 6.dp
+    val diameter = if (compact) 36.dp else if (chat) 48.dp else 64.dp
+    val overlap = if (chat) 0.dp else if (compact) 4.dp else 6.dp
     val canOpen = chat || locked
     val open = { if (chat) window.open = !window.open else onRename() }
     Column(Modifier.widthIn(max = 290.dp),
@@ -206,13 +210,15 @@ private fun ConversationIdentity(assistant: LocalAssistant, title: String, chat:
         Box(Modifier.testTag("conversation-chip")
             .then(if (chat) Modifier.onGloballyPositioned { window.anchor = it.boundsInRoot() } else Modifier)
             .clip(CircleShape)
-            .background(base.copy(alpha = if (colors.darkHeader) .86f else .91f))
-            .border(.65.dp, colors.onSurface.copy(alpha = if (colors.darkHeader) .16f else .13f), CircleShape)
+            .then(if (chat) Modifier else Modifier
+                .background(base.copy(alpha = if (colors.darkHeader) .86f else .91f))
+                .border(.65.dp, colors.onSurface.copy(alpha = if (colors.darkHeader) .16f else .13f), CircleShape))
             .clickable(enabled = canOpen, role = Role.Button, onClickLabel = action, onClick = open)
-            .heightIn(min = if (compact) 26.dp else 38.dp).padding(horizontal = 12.dp, vertical = 2.dp), contentAlignment = Alignment.Center) {
-            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = if (compact) 14.sp else 16.sp,
-                lineHeight = if (compact) 18.sp else 21.sp,
-                letterSpacing = 0.sp, fontWeight = ChatStrongWeight, color = colors.headerInk(chatPalette))
+            .heightIn(min = if (compact) 26.dp else if (chat) 32.dp else 38.dp)
+            .padding(horizontal = 12.dp, vertical = 2.dp), contentAlignment = Alignment.Center) {
+            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = if (compact || chat) 14.sp else 16.sp,
+                lineHeight = if (compact) 18.sp else if (chat) 20.sp else 21.sp,
+                letterSpacing = 0.sp, fontWeight = if (chat) ChatLabelWeight else ChatStrongWeight, color = colors.headerInk(chatPalette))
         }
     }
 }

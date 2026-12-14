@@ -18,6 +18,9 @@ internal class ChatEdgeBrushes(private val background: Color) {
             val header = bands.headerStop
             topGradient = Brush.verticalGradient(
                 0f to background, header * .45f to background.copy(alpha = .94f),
+                // The title floats on the page. Keep the text behind it subdued, then
+                // resume the normal fade just below the header.
+                header * .88f to background.copy(alpha = .90f),
                 header to background.copy(alpha = ChatEdgeFade.HeaderEdgeAlpha),
                 (header + (1f - header) * ChatEdgeFade.TopTailStop) to background.copy(alpha = ChatEdgeFade.TopTailAlpha),
                 1f to clear, endY = bands.topLength,
@@ -33,7 +36,8 @@ internal class ChatEdgeBrushes(private val background: Color) {
             previous.capsuleTopStop != bands.capsuleTopStop || previous.capsuleBottomStop != bands.capsuleBottomStop) {
             val stops = buildList {
                 add(0f to clear)
-                add(bands.capsuleTopStop to background.copy(alpha = ChatEdgeFade.ComposerEdgeAlpha))
+                // The first line of the dock is transparent while its pages are closed.
+                add(bands.capsuleTopStop to background.copy(alpha = .82f))
                 add(bands.capsuleBottomStop to background.copy(alpha = .88f))
                 if (bands.capsuleBottomStop < 1f) add(1f to background)
             }

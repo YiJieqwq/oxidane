@@ -12,9 +12,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -96,6 +96,7 @@ internal fun ConnectionLabel(info: ConnectionInfo, modifier: Modifier = Modifier
     DockLabel(info.mode, modifier) {
         StatusIcon("connection", 16.dp, info.state.good, showDot = true) {
             val color = LocalContentColor.current
+            val accent = if (color.luminance() > .18f) Color(0xFF76C9FF) else Color(0xFF0864B6)
             Canvas(Modifier.size(15.dp)) {
                 val unit = size.minDimension / 24f
                 fun point(x: Float, y: Float) = Offset(x * unit, y * unit)
@@ -114,7 +115,6 @@ internal fun ConnectionLabel(info: ConnectionInfo, modifier: Modifier = Modifier
                 } else {
                     drawLine(color, a + d, b - d, line, StrokeCap.Round)
                     if (info.state == LinkState.Receiving || info.state == LinkState.Pending) {
-                        val accent = transferAccent(color)
                         drawLine(accent, point(6f, 9f), point(10f, 9f), line, StrokeCap.Round)
                         drawLine(accent, point(10f, 9f), point(10f, 13f), line, StrokeCap.Round)
                         drawLine(accent, point(14f, 11f), point(14f, 15f), line, StrokeCap.Round)
@@ -125,8 +125,6 @@ internal fun ConnectionLabel(info: ConnectionInfo, modifier: Modifier = Modifier
         }
     }
 }
-
-private fun transferAccent(ink: Color) = if (ink.luminance() > .5f) Color(0xFF76C9FF) else Color(0xFF0864B6)
 
 @Composable
 private fun DockLabel(label: String, modifier: Modifier, icon: @Composable () -> Unit) {
@@ -145,7 +143,8 @@ private fun StatusIcon(tag: String, size: Dp, good: Boolean?, showDot: Boolean, 
     Box(Modifier.size(size).testTag("$tag-icon"), contentAlignment = Alignment.Center) {
         icon()
         if (showDot) {
-            val lightInk = ink.luminance() > .5f
+            // Both muted and full-strength foregrounds use the same contrast family.
+            val lightInk = ink.luminance() > .18f
             val dot = when (good) {
                 true -> if (lightInk) Color(0xFF73C878) else Color(0xFF23652D)
                 false -> if (lightInk) Color(0xFFFF7474) else Color(0xFFBA1A1A)

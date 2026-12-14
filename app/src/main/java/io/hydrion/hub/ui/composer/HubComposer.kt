@@ -564,12 +564,14 @@ internal fun HubComposer(
             }
         }
     }
-    // Keep side margins independent of the paging shortcut under the dock.
-    val restingInset = if (chat) ChatFieldMetrics.restingInset(rowGate) else 35.dp
+    // Let the strip and editor share one width, including during a reversed drag.
+    // Widening an empty editor must not reveal a second row or move the footer.
+    val restingInset = if (chat) lerp(ChatFieldMetrics.restingInset(0f), HubStyle.PageMargin,
+        maxOf(rowGate, workspacePanel.progress, controlsReveal)) else 35.dp
     val expandedSide = if (chat) HubStyle.ExpandedChatComposerInset else 12.25.dp
     val normalSide = lerp(restingInset, expandedSide, expansion)
-    // Bottom insets have already been consumed by the host. A parked draft keeps its dock.
-    val compactGap = ChatFieldMetrics.dockGap(restingInset, with(density) { nav.toDp() })
+    val dockInset = if (chat) ChatFieldMetrics.restingInset(rowGate) else 35.dp
+    val compactGap = ChatFieldMetrics.dockGap(dockInset, with(density) { nav.toDp() })
     val restingGap = if (chat) maxOf(28.dp, compactGap + 6.dp) else compactGap
     val normalGap = lerp(restingGap, 12.25.dp, expansion)
     var lastEditorSide by remember { mutableStateOf(normalSide) }

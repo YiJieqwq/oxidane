@@ -203,15 +203,15 @@ fun MessageList(
                     }
                     if (msg.role == Role.User) {
                         UserTurn(msg, state.current, needle, vm, state.isGenerating, open)
-                    } else AssistantTurn(msg, state.current, needle, vm, state.isGenerating,
-                        state.assistants.find { it.id == state.current.assistantId }, open)
+                    } else AssistantTurn(msg, state.current, needle, vm, state.isGenerating, open)
                 }
             }
             item(key = "timeline-bottom") { Spacer(Modifier.height(1.dp)) }
         }
         actionSheet?.let { sheet ->
             messages.firstOrNull { it.id == actionOwner }?.let { target ->
-                ChatTurnOverlay(target, state.current, vm, state.isGenerating, sheet) { actionSheet = it }
+                ChatTurnOverlay(target, state.current, vm, state.isGenerating, sheet,
+                    state.assistants.find { it.id == state.current.assistantId }) { actionSheet = it }
             }
         }
     }
@@ -271,36 +271,32 @@ internal fun messageTime(time: Long, includeDate: Boolean = false): String {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun UserTurn(msg: Message, chat: Conversation, query: String, vm: HubViewModel, busy: Boolean,
+internal fun UserTurn(msg: Message, chat: Conversation, query: String, vm: HubViewModel, busy: Boolean,
     open: (Message, TurnSheet) -> Unit) {
     val mode = chat.mode
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(if (mode == Mode.Chat) 8.dp else 0.dp)) {
         if (mode == Mode.Chat) {
-            val context = LocalContext.current
-            val profile by remember(context) { LocalProfileStore.shared(context).profile }.collectAsState()
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TurnByline(profile.name.ifBlank { stringResource(R.string.drawer_you) },
-                    Modifier.weight(1f, fill = false))
-                ProfileAvatar(profile, Modifier.size(24.dp).testTag("turn-user-avatar"), colors.primary.copy(alpha = .1f)) {
-                    Icon(painterResource(R.drawable.lucide_user), null, Modifier.size(14.dp), tint = colors.primary)
-                }
-            }
+            val more = { open(msg, TurnSheet.More) }
             if (msg.attachments.isNotEmpty()) {
                 Column(Modifier.padding(start = 24.dp), horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    msg.attachments.forEach { MessageAttachment(it, query, chat = true) }
+                    msg.attachments.forEach { MessageAttachment(it, query, chat = true, onMore = more) }
                 }
             }
             if (msg.text.isNotEmpty()) {
                 UserBubble(msg, query, mode, Modifier.combinedClickable(
                     onClickLabel = stringResource(if (busy) R.string.turn_more else R.string.turn_edit),
                     onClick = { open(msg, if (busy) TurnSheet.More else TurnSheet.Edit) },
-                    onLongClickLabel = stringResource(R.string.turn_more), onLongClick = { open(msg, TurnSheet.More) }
+                    onLongClickLabel = stringResource(R.string.turn_more), onLongClick = more
                 ))
             }
-            ChatTurnActions(msg, chat, vm, busy, open)
+            chat.versions[msg.id]?.let { group ->
+                ReplyVersionSwitcher(group.selected, group.others.size + 1, enabled = !busy) { index ->
+                    vm.chooseMessageVersion(msg.id, index)
+                }
+            }
         } else {
             UserBubble(msg, query, mode)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -314,7 +310,7 @@ private fun UserTurn(msg: Message, chat: Conversation, query: String, vm: HubVie
 @Composable
 internal fun UserBubble(msg: Message, query: String, mode: Mode, modifier: Modifier = Modifier) {
     val chat = mode == Mode.Chat
-    val bubble = if (chat) RoundedCornerShape(16.dp) else RoundedCornerShape(
+    val bubble = if (chat) chatUserShape else RoundedCornerShape(
         HubShapes.LargeRadius, HubShapes.LargeRadius, HubShapes.SmallRadius, HubShapes.LargeRadius)
     val bounds = if (chat) Modifier.padding(start = 24.dp).widthIn(max = (LocalConfiguration.current.screenWidthDp * .75f).dp)
         else Modifier.widthIn(max = (LocalConfiguration.current.screenWidthDp * .81f).dp)
@@ -338,8 +334,9 @@ private fun ChatUserText(text: AnnotatedString) {
     )
     var paragraph by remember { mutableStateOf<TextLayoutResult?>(null) }
     Layout(content = { Text(text, style = type, onTextLayout = { paragraph = it }) }) { children, constraints ->
-        val inset = 12.dp.roundToPx()
-        val child = children.single().measure(constraints.offset(-2 * inset, -2 * inset))
+        val horizontal = 16.dp.roundToPx()
+        val vertical = 12.dp.roundToPx()
+        val child = children.single().measure(constraints.offset(-2 * horizontal, -2 * vertical))
         val lines = paragraph
         var left = 0
         var width = child.width
@@ -356,9 +353,9 @@ private fun ChatUserText(text: AnnotatedString) {
             // leading outside it for fallback scripts. The full native text always fits inside.
             height = (lines.lastBaseline - lines.firstBaseline).roundToInt() + ceil(type.lineHeight.toPx()).toInt()
         }
-        val outerWidth = constraints.constrainWidth(width + 2 * inset)
-        val outerHeight = constraints.constrainHeight(maxOf(child.height, height + 2 * inset))
-        layout(outerWidth, outerHeight) { child.place(inset - left, (outerHeight - child.height) / 2) }
+        val outerWidth = constraints.constrainWidth(width + 2 * horizontal)
+        val outerHeight = constraints.constrainHeight(maxOf(child.height, height + 2 * vertical))
+        layout(outerWidth, outerHeight) { child.place(horizontal - left, (outerHeight - child.height) / 2) }
     }
 }
 
@@ -383,8 +380,24 @@ internal fun ReplyAvatar(msg: Message, assistant: LocalAssistant?, size: Dp, mod
 }
 
 @Composable
+internal fun RowScope.TurnAuthor(msg: Message, assistant: LocalAssistant?) {
+    if (msg.role == Role.User) {
+        val context = LocalContext.current
+        val profile by remember(context) { LocalProfileStore.shared(context).profile }.collectAsState()
+        val primary = MaterialTheme.colorScheme.primary
+        ProfileAvatar(profile, Modifier.size(24.dp).testTag("turn-user-avatar"), primary.copy(alpha = .1f)) {
+            Icon(painterResource(R.drawable.lucide_user), null, Modifier.size(14.dp), tint = primary)
+        }
+        TurnByline(profile.name.ifBlank { stringResource(R.string.drawer_you) }, Modifier.weight(1f))
+    } else {
+        ReplyAvatar(msg, assistant, 24.dp, Modifier.testTag("turn-assistant-avatar"))
+        TurnByline(assistant.personalized()?.name ?: msg.model.ifBlank { "HydrionHub" }, Modifier.weight(1f))
+    }
+}
+
+@Composable
 internal fun AssistantTurn(msg: Message, chat: Conversation, query: String, vm: HubViewModel, busy: Boolean,
-    assistant: LocalAssistant? = null, open: (Message, TurnSheet) -> Unit) {
+    open: (Message, TurnSheet) -> Unit) {
     val mode = chat.mode
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(horizontal = if (mode == Mode.Chat) assistantTextInset else 0.dp),
@@ -396,9 +409,6 @@ internal fun AssistantTurn(msg: Message, chat: Conversation, query: String, vm: 
                 style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             Text(messageTime(msg.createdAt), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             ImageMessageActions(msg, vm, busy)
-        } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ReplyAvatar(msg, assistant, 24.dp, Modifier.testTag("turn-assistant-avatar"))
-            TurnByline(assistant.personalized()?.name ?: msg.model.ifBlank { "HydrionHub" })
         }
         if (mode == Mode.Image && msg.thought.isNotBlank()) {
             val thinking = msg.remoteModel != null && msg.status.isActive && msg.text.isEmpty()
@@ -445,7 +455,7 @@ internal fun AssistantTurn(msg: Message, chat: Conversation, query: String, vm: 
             }
             Generation.Completed -> Unit
         }
-        if (mode == Mode.Chat) ChatTurnActions(msg, chat, vm, busy, open)
+        if (mode == Mode.Chat && !msg.status.isActive) ReplyActions(msg, chat, vm, busy, open)
     }
 }
 
@@ -535,12 +545,18 @@ internal fun openMessageAttachment(launch: () -> Unit, onFailure: (Int) -> Unit)
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun MessageAttachment(attachment: Attachment, query: String, chat: Boolean = false) {
+internal fun MessageAttachment(attachment: Attachment, query: String, chat: Boolean = false, onMore: (() -> Unit)? = null) {
     val context = LocalContext.current
     val uri = remember(attachment.uri) {
         attachment.uri?.let(Uri::parse)?.takeIf { isMessageAttachmentTarget(it.scheme, it.authority) }
     }
+    // An attachment can be the only visible part of a user turn. Keep the original
+    // file tap, but give both the preview and its filename the message's long press.
+    val moreLabel = if (onMore == null) null else stringResource(R.string.turn_more)
+    val details = if (onMore == null) Modifier else Modifier.combinedClickable(
+        onClickLabel = moreLabel, onClick = onMore, onLongClickLabel = moreLabel, onLongClick = onMore)
     val imageKey = attachment.imageKey
     if (imageKey != null) {
         val width = attachment.width?.coerceAtLeast(1) ?: 1024
@@ -548,16 +564,18 @@ internal fun MessageAttachment(attachment: Attachment, query: String, chat: Bool
         val size = pictureSize(imageKey, Extent(width, height))
         val aspect = size?.let { it.width.toFloat() / it.height } ?: 1f
         GeneratedPicture(imageKey, width, height, attachment.name,
-            Modifier.width(100.dp).aspectRatio(aspect.coerceIn(.67f, 1.75f)).clip(HubShapes.Small))
+            Modifier.width(100.dp).aspectRatio(aspect.coerceIn(.67f, 1.75f)).clip(HubShapes.Small).then(details))
     } else if (attachment.mimeType?.startsWith("image/") == true) {
         val preview = if (uri == null) PicturePreview.Failed else rememberAttachmentPreview(uri.toString())
         BitmapPreview(
-            preview, attachment.name, Modifier.width(128.dp).height(90.dp).clip(HubShapes.Small),
+            preview, attachment.name, Modifier.width(128.dp).height(90.dp).clip(HubShapes.Small).then(details),
             fit = false, failureLabel = stringResource(R.string.turn_image_preview_failed),
         )
     }
     Row(
-        modifier = if (uri == null) Modifier else Modifier.clip(HubShapes.Small).clickable {
+        modifier = if (uri == null) details else Modifier.clip(HubShapes.Small).combinedClickable(
+            onLongClickLabel = moreLabel, onLongClick = onMore,
+        ) {
             openMessageAttachment(
                 launch = {
                     context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, attachment.mimeType ?: "*/*")

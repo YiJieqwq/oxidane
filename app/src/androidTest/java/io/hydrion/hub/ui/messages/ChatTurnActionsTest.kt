@@ -17,6 +17,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
@@ -41,7 +43,6 @@ class ChatTurnActionsTest {
 
     private val prompt = "初稿-" + UUID.randomUUID().toString().take(8)
     private val edited = prompt.replace("初稿", "修订")
-    private val userCopy get() = hasContentDescription(screen.activity.getString(R.string.turn_copy))
     private val assistantMenu get() = hasContentDescription(screen.activity.getString(R.string.turn_more_reply))
 
     @After
@@ -118,13 +119,17 @@ class ChatTurnActionsTest {
         turnControl(1, thought).performClick()
         screen.onNode(details).assertDoesNotExist()
 
-        turnControl(0, userCopy).performClick()
+        fun messageAction(label: Int) {
+            turnControl(0, hasTestTag("message-user-bubble")).performTouchInput { longClick() }
+            screen.onNodeWithText(screen.activity.getString(label)).performScrollTo().assertIsEnabled().performClick()
+        }
+        messageAction(R.string.turn_copy)
         awaitClipboard { it == prompt }
         turnControl(0, hasTestTag("message-user-bubble")).performClick()
         screen.onNode(hasSetTextAction() and hasText(prompt)).performTextReplacement("discarded")
         screen.onNodeWithText(screen.activity.getString(R.string.settings_cancel)).performClick()
         turnControl(0, hasText(prompt))
-        turnControl(0, hasContentDescription(screen.activity.getString(R.string.turn_edit))).performClick()
+        messageAction(R.string.turn_edit)
         screen.onNode(hasSetTextAction() and hasText(prompt)).performTextReplacement(edited)
         screen.onNodeWithText(screen.activity.getString(R.string.settings_save)).assertIsEnabled().performClick()
         turnControl(0, hasText(edited))

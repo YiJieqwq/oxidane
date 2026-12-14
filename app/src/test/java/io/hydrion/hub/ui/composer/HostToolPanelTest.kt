@@ -184,24 +184,24 @@ class HostToolPanelTest {
             assertChatTextStyle(style, weight = weight)
             assertEquals(24.sp, style.lineHeight)
         }
-        assertEditorType(hint("Message HydrionHub").assertIsDisplayed(), 400)
+        assertEditorType(hint("问问HydrionHub").assertIsDisplayed(), 400)
         screen.onNodeWithContentDescription("打开侧栏").performClick()
         screen.onNodeWithContentDescription(label(R.string.drawer_assistants)).performClick()
         screen.onNodeWithTag("assistant-row-" + other.id).performClick()
         awaitUi { vm.state.value.current.assistantId == other.id }
-        assertEditorType(hint("Message 月笺").assertIsDisplayed(), 400)
-        hint("Message HydrionHub").assertDoesNotExist()
+        assertEditorType(hint("问问月笺").assertIsDisplayed(), 400)
+        hint("问问HydrionHub").assertDoesNotExist()
         val editor = hasContentDescription("消息输入框") and hasSetTextAction()
         screen.onNode(editor).performTextReplacement("一段草稿 · Draft")
         assertEditorType(screen.onNode(editor), 380)
         open()
         screen.onNodeWithTag("tools-search-field").assertDoesNotExist()
-        hint("Message 月笺").assertDoesNotExist()
+        hint("问问月笺").assertDoesNotExist()
         // The drawer-selected assistant's draft returns after a tap on the exposed scrim.
         screen.onNodeWithTag("composer-panel-dismiss").performTouchInput { click(percentOffset(.5f, .06f)) }
         awaitUi { screen.onAllNodesWithTag("chat-tools-page").fetchSemanticsNodes().isEmpty() }
         screen.onNode(editor).assertTextContains("一段草稿 · Draft").performTextClearance()
-        assertEditorType(hint("Message 月笺").assertIsDisplayed(), 400)
+        assertEditorType(hint("问问月笺").assertIsDisplayed(), 400)
         val blank = vm.state.value.copy(assistants = listOf(other.copy(name = "  ")))
         assertEquals(LocalAssistant.Default.name, blank.composerAssistantName)
         assertEquals(LocalAssistant.Default.name, blank.copy(assistants = emptyList()).composerAssistantName)

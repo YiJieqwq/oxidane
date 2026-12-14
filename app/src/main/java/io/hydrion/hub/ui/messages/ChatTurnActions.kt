@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -109,46 +110,25 @@ private fun SheetAction(id: Int, @DrawableRes icon: Int, enabled: Boolean = true
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ChatTurnActions(msg: Message, chat: Conversation, vm: HubViewModel, busy: Boolean,
+internal fun ReplyActions(msg: Message, chat: Conversation, vm: HubViewModel, busy: Boolean,
     open: (Message, TurnSheet) -> Unit) {
-    val user = msg.role == Role.User
-    if (msg.status.isActive) {
-        TurnTimestamp(msg)
-        return
-    }
     val copyText = rememberPlainTextCopier(R.string.turn_text_copied)
     val group = chat.versions[msg.id]
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
-        FlowRow(Modifier.fillMaxWidth().testTag("turn-actions-${msg.id}"),
-            horizontalArrangement = Arrangement.spacedBy(6.dp, if (user) Alignment.End else Alignment.Start),
+    Column(Modifier.fillMaxWidth()) {
+        FlowRow(Modifier.fillMaxWidth().testTag("turn-actions-${msg.id}").alpha(.72f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (msg.text.isNotBlank()) {
-                TurnIcon(R.drawable.lucide_copy, if (user) R.string.turn_copy else R.string.turn_copy_reply) {
-                    copyText(msg.text)
-                }
+                TurnIcon(R.drawable.lucide_copy, R.string.turn_copy_reply) { copyText(msg.text) }
             }
-            TurnIcon(R.drawable.lucide_refresh_cw, if (user) R.string.turn_resend else R.string.turn_retry,
+            TurnIcon(R.drawable.lucide_refresh_cw, R.string.turn_retry,
                 !busy && chat.canRetryChatMessage(msg)) { open(msg, TurnSheet.Retry) }
-            if (user) {
-                TurnIcon(R.drawable.lucide_pencil, R.string.turn_edit, !busy) { open(msg, TurnSheet.Edit) }
-            } else if (msg.text.isNotBlank()) {
-                TurnIcon(R.drawable.lucide_languages, R.string.turn_translate) { open(msg, TurnSheet.Translate) }
-            }
-            val more = @Composable {
-                TurnIcon(R.drawable.lucide_ellipsis, if (user) R.string.turn_more else R.string.turn_more_reply) {
-                    open(msg, TurnSheet.More)
-                }
-            }
-            if (group != null) more()
-            // Keep the time with the last action when larger text wraps the toolbar.
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (group == null) more() else ReplyVersionSwitcher(group.selected, group.others.size + 1, enabled = !busy) { index ->
-                    vm.chooseMessageVersion(msg.id, index)
-                }
-                TurnTimestamp(msg)
+            TurnIcon(R.drawable.lucide_ellipsis, R.string.turn_more_reply) { open(msg, TurnSheet.More) }
+            if (group != null) ReplyVersionSwitcher(group.selected, group.others.size + 1, enabled = !busy) { index ->
+                vm.chooseMessageVersion(msg.id, index)
             }
         }
-        if (!user) ReplyUsageButton(msg, Modifier.testTag("turn-usage-row-${msg.id}"))
+        ReplyUsageButton(msg, Modifier.testTag("turn-usage-row-${msg.id}"))
     }
 }
 
@@ -243,7 +223,7 @@ private fun AssistantReplyEditor(msg: Message, chat: Conversation, vm: HubViewMo
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChatTurnOverlay(msg: Message, chat: Conversation, vm: HubViewModel, busy: Boolean,
-    sheet: TurnSheet, show: (TurnSheet?) -> Unit) {
+    sheet: TurnSheet, assistant: LocalAssistant? = null, show: (TurnSheet?) -> Unit) {
     val user = msg.role == Role.User
     val group = chat.versions[msg.id]
     val retryAllowed = chat.canRetryChatMessage(msg)
@@ -263,12 +243,31 @@ internal fun ChatTurnOverlay(msg: Message, chat: Conversation, vm: HubViewModel,
             Column(Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp.dp * .8f - 16.dp).coerceAtLeast(1.dp))
                 .verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TurnAuthor(msg, assistant)
+                    TurnTimestamp(msg)
+                }
+                if (user) SheetGroup {
+                    if (msg.text.isNotBlank()) {
+                        val copyText = rememberPlainTextCopier(R.string.turn_text_copied)
+                        SheetAction(R.string.turn_copy, R.drawable.lucide_copy) { copyText(msg.text); close() }
+                        SheetDivider()
+                    }
+                    SheetAction(R.string.turn_edit, R.drawable.lucide_pencil, !busy) { show(TurnSheet.Edit) }
+                    SheetDivider()
+                    SheetAction(R.string.turn_resend, R.drawable.lucide_refresh_cw, !busy && retryAllowed) { show(TurnSheet.Retry) }
+                }
                 if (msg.text.isNotBlank()) SheetGroup {
                     SheetAction(R.string.turn_select_copy, R.drawable.lucide_text_cursor_input) { show(TurnSheet.SelectText) }
                     SheetDivider()
                     SheetAction(R.string.turn_copy_markdown_source, R.drawable.lucide_code) { copySource(msg.text); close() }
                     SheetDivider()
                     SheetAction(R.string.turn_web_preview, R.drawable.lucide_book_open_text) { show(TurnSheet.WebPreview) }
+                    if (!user) {
+                        SheetDivider()
+                        SheetAction(R.string.turn_translate, R.drawable.lucide_languages) { show(TurnSheet.Translate) }
+                    }
                 }
                 SheetGroup {
                     if (!user) {

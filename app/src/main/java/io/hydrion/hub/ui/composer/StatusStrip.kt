@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -42,6 +43,8 @@ import io.hydrion.hub.R
 import io.hydrion.hub.ui.PageIndicator
 import io.hydrion.hub.ui.behindToolsPage
 import io.hydrion.hub.ui.theme.HubStyle
+import io.hydrion.hub.ui.messages.LocalMessageStyle
+import io.hydrion.hub.ui.messages.timelineScheme
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -125,10 +128,13 @@ internal fun StatusStrip(name: String?, ready: Boolean?, connection: ConnectionI
     val fraction = pager?.let { (-it.getOffsetDistanceInPages(0)).coerceIn(0f, 1f) } ?: 0f
     // Keep the initial contact, the live drag and the tap boundary on the same split.
     val horizontal = rememberDraggableState { pager?.dispatchRawDelta(it * direction) }
-    Surface(modifier = Modifier.fillMaxWidth().padding(horizontal = StripInset).then(input),
-        color = fill, contentColor = if (colors.darkChatPanel) HubStyle.DarkChatInk else colors.onSurface,
+    val reveal = panel.progress
+    val restingInk = if (colors.darkChatPanel) Color(0xFF9C9FA6) else timelineScheme(LocalMessageStyle.current.tone).onSurfaceVariant
+    val panelInk = if (colors.darkChatPanel) HubStyle.DarkChatInk else colors.onSurface
+    Surface(modifier = Modifier.fillMaxWidth().padding(horizontal = StripInset).then(input).padding(bottom = StripOverlap),
+        color = fill.copy(alpha = panel.surfaceAlpha), contentColor = lerpColor(restingInk, panelInk, reveal),
         shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp)) {
-        Box(Modifier.padding(bottom = StripOverlap).fillMaxWidth().heightIn(min = EnvironmentStripHeight)
+        Box(Modifier.fillMaxWidth().heightIn(min = EnvironmentStripHeight)
             .testTag("composer-environment").keepToolEditorFocus()
             .onSizeChanged { width.intValue = it.width }
             .pullStatusPanel(panel) { x ->
@@ -198,7 +204,7 @@ private fun SlidingLabels(panel: WorkspacePanelState, page: Float, label: String
         // Vacate the opposite side before expanding a long name into that space.
         val travel = ((reveal - .22f) / .78f).coerceIn(0f, 1f)
         val split = (width * EnvironmentShare).roundToInt()
-        val inset = 12.dp.roundToPx()
+        val inset = 6.dp.roundToPx()
         val safeWidth = (width - 2 * 48.dp.roundToPx()).coerceAtLeast(0)
         val content = children.mapIndexed { index, child ->
             val room = (if (index == 0) split else width - split) - inset - 3.dp.roundToPx()

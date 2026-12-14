@@ -705,7 +705,8 @@ class NormalThreadChatTest : PlainChatFixture() {
             }
             bubble(source.id, R.string.turn_previous)
             assertEquals(source.sourceId, screen.runOnIdle { vm.state.value.current.messages.first().sourceId })
-            bubble(source.id, R.string.turn_more)
+            screen.onNode(hasTestTag("message-user-bubble") and hasAnyAncestor(hasTestTag("message-turn-" + source.id)))
+                .performScrollTo().performTouchInput { longClick() }
             activate(R.string.turn_delete_version)
             screen.onNode(hasText(app.getString(R.string.drawer_delete)) and hasClickAction()).assertIsDisplayed().performClick()
             await { store.load().history.single { it.id == original }.messages.first().text == replacement &&

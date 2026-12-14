@@ -20,7 +20,9 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -103,8 +105,7 @@ class EditedMessageBranchTest {
                 var sheet by remember(chat.id) { mutableStateOf<TurnSheet?>(null) }
                 MaterialTheme {
                     Column {
-                        UserBubble(target, "", chat.mode)
-                        ChatTurnActions(target, chat, vm, state.isGenerating) { _, action -> sheet = action }
+                        UserTurn(target, chat, "", vm, state.isGenerating) { _, action -> sheet = action }
                         val catalog by vm.providers.catalog.collectAsState()
                         val currentModel = catalog.selectedModel(Mode.Chat)
                         HubComposer(vm, state, ChatTriggerLabel(currentModel?.name.orEmpty()), currentModel != null,
@@ -124,7 +125,7 @@ class EditedMessageBranchTest {
             }
             val editor = hasSetTextAction() and hasAnyAncestor(isDialog())
             fun edit(text: String) {
-                screen.onNodeWithContentDescription(label(R.string.turn_edit)).performClick()
+                screen.onNodeWithTag("message-user-bubble").performClick()
                 screen.onNode(editor).performTextReplacement(text)
             }
             val storedHistory = disk.path.readBytes()
@@ -197,7 +198,8 @@ class EditedMessageBranchTest {
             }
             screen.onNodeWithText(label(R.string.settings_cancel)).performClick()
             screen.onNode(hasSetTextAction() and hasText(draft.text)).assertIsDisplayed()
-            screen.onNodeWithContentDescription(label(R.string.turn_resend)).performClick()
+            screen.onNodeWithTag("message-user-bubble").performTouchInput { longClick() }
+            screen.onNodeWithText(label(R.string.turn_resend)).performScrollTo().performClick()
             screen.onNodeWithText(oldLabel, substring = true).assertIsDisplayed()
             screen.onNodeWithText(label(R.string.settings_cancel)).performClick()
             screen.runOnIdle { assertEquals(draft, vm.state.value.draft) }

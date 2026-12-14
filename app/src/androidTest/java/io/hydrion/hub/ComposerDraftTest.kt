@@ -158,10 +158,10 @@ class ComposerDraftTest {
         val panel = screen.onNodeWithTag("floating-header", true).fetchSemanticsNode().boundsInRoot
         val rootBottom = screen.onRoot().fetchSemanticsNode().boundsInRoot.bottom
         val nav = screen.runOnIdle { ViewCompat.getRootWindowInsets(view)!!.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom }
-        assertEquals("draft left margin", 35f, (shell.left - panel.left) / density, 1.5f)
-        assertEquals("draft right margin", 35f, (panel.right - shell.right) / density, 1.5f)
+        assertEquals("draft left margin", 16f, (shell.left - panel.left) / density, 1.5f)
+        assertEquals("draft right margin", 16f, (panel.right - shell.right) / density, 1.5f)
         assertEquals("single-line draft height", 94.25f, shell.height / density, 1.5f)
-        assertEquals("draft clearance from screen edge", maxOf(35f, nav / density + 8f),
+        assertEquals("draft clearance above the page indicator", maxOf(41f, nav / density + 28f),
             (rootBottom - shell.bottom) / density, 1.5f)
 
         screen.onNode(input).performClick().performTextInput("中")

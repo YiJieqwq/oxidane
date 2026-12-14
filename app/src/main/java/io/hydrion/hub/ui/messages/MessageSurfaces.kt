@@ -133,6 +133,7 @@ internal fun MessageCard(
 
 internal enum class ChatSurface { UserBubble, ThoughtAndTools, Translation }
 
+internal val chatUserShape = RoundedCornerShape(22.dp)
 private val chatTintedShape = RoundedCornerShape(16.dp)
 private val replyChainShape = RoundedCornerShape(20.dp)
 
@@ -140,7 +141,7 @@ private fun uneditedUserFill(scheme: ColorScheme, dark: Boolean): Color {
     val stockAccent = if (dark) HubStyle.Blue else lightTimeline.primary
     val stockCanvas = if (dark) HubStyle.Background else lightTimeline.background
     if (scheme.primary == stockAccent && scheme.background == stockCanvas) {
-        return if (dark) Color(0xFF161F22) else Color(0xFFECF3F5)
+        return if (dark) Color(0xFF232426) else Color(0xFFECF3F5)
     }
     return scheme.primary.copy(alpha = if (dark) .15f else .08f)
 }
@@ -163,7 +164,11 @@ internal fun ChatTintedSurface(target: ChatSurface, modifier: Modifier, content:
     val fixedDarkCard = thoughtOrTools && dark
     val palette = if (user) style.renderPalette.user else style.renderPalette.assistant
     val defaults = defaultMessagePalette(style.tone)
-    val shape = if (target == ChatSurface.ThoughtAndTools) replyChainShape else chatTintedShape
+    val shape = when (target) {
+        ChatSurface.UserBubble -> chatUserShape
+        ChatSurface.ThoughtAndTools -> replyChainShape
+        ChatSurface.Translation -> chatTintedShape
+    }
     val useMaterial = if (user) !style.usesAutomaticUserTint else style.material != CardMaterial.Solid || palette != defaults.assistant
     if (useMaterial && !fixedDarkCard) {
         MessageCard(palette, modifier, shape, outlined = !thoughtOrTools, content = content)
@@ -188,7 +193,7 @@ internal fun AssistantBody(text: String, query: String, mode: Mode,
     val chat = mode == Mode.Chat
     val type = MaterialTheme.typography.bodyLarge
     val body = if (chat) type.copy(fontSize = 15.7.sp, lineHeight = 23.55.sp, letterSpacing = 0.sp) else type
-    val prose = if (chat) body.forChatText(proseWeight) else body
+    val prose = if (chat) body.forChatText(proseWeight).copy(lineHeight = 26.sp) else body
     if (style.assistantBubble) {
         val shape = if (chat) chatTintedShape else HubShapes.Small
         MessageCard(colors, Modifier.testTag("message-assistant-body"), shape = shape) {

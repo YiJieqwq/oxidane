@@ -81,6 +81,7 @@ import io.hydrion.hub.ui.composer.rememberToolsPageState
 import io.hydrion.hub.ui.composer.ModelEditorComposerBridge
 import io.hydrion.hub.ui.messages.ProvideMessageStyle
 import io.hydrion.hub.ui.messages.LocalMessageStyle
+import io.hydrion.hub.ui.messages.timelineScheme
 import io.hydrion.hub.ui.messages.MessageTone
 import io.hydrion.hub.ui.messages.containsVisibleBody
 import io.hydrion.hub.ui.messages.MessageList
@@ -515,7 +516,7 @@ private fun Workspace(vm: HubViewModel) {
                         val timeline = pager.settledPage == 1
                         PageIndicator("thread-indicator", stringResource(if (timeline) R.string.status_back
                             else R.string.conversation_timeline), (-pager.getOffsetDistanceInPages(0)).coerceIn(0f, 1f),
-                            Modifier.size(56.dp, 28.dp)) {
+                            Modifier.size(56.dp, 28.dp), ink = timelineScheme(LocalMessageStyle.current.tone).onSurface) {
                             if (!changingPage) openThreadPage(if (timeline) 0 else 1)
                         }
                     }
