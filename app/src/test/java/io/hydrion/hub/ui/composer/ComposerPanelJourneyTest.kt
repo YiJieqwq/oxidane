@@ -907,6 +907,97 @@ class ComposerPanelJourneyTest {
     }
 
     @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun effortSecondFingerOnReadoutLiftsFirst() = interruptEffort("chat-effort-readout", secondUpFirst = true)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun effortFirstFingerLiftsBeforeReadout() = interruptEffort("chat-effort-readout", secondUpFirst = false)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun effortSecondFingerInGapLiftsFirst() = interruptEffort(null, secondUpFirst = true)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun effortFirstFingerLiftsBeforeGap() = interruptEffort(null, secondUpFirst = false)
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun effortBothFingersOnRailCancelInEitherOrder() {
+        interruptEffort("chat-model-effort", secondUpFirst = false)
+        interruptEffort("chat-model-effort", secondUpFirst = true)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun effortSecondFingerCannotTapAnActionOrReviveTheDrag() {
+        val route = RemoteModel("demo-chat", "demo-reason")
+        ui.runOnIdle { vm.providers.configure(Mode.Chat, route, mapOf("effort" to "Low", "speed" to "Standard")) }
+        editor.performClick().performTextInputSelection(selection)
+        keyboard(290, 24)
+        tag("chat-model-trigger").performTouchInput { click() }
+        keyboard(0, 24)
+        val original = vm.providers.selection(Mode.Chat)
+        val track = bounds("chat-model-effort")
+        for (action in listOf("chat-model-fast", "chat-model-reset", "chat-model-select")) {
+            val other = tag(action).assertIsEnabled().fetchSemanticsNode().boundsInRoot.center
+            // One input batch, with no recomposition between the two downs.
+            chatRoot.performTouchInput {
+                down(track.center)
+                moveTo(track.topCenter + Offset(0f, 9f))
+                down(1, other)
+                up(1)
+                advanceEventTime(240)
+                moveTo(track.center)
+            }
+            tag("chat-model-select").assert(hasStateDescription("Hydrion 低"))
+            tag("chat-model-effort").assert(hasStateDescription("低"))
+            chatRoot.performTouchInput { up() }
+            assertEquals(action, original, ui.runOnIdle { vm.providers.selection(Mode.Chat) })
+        }
+        tag("effort-dismiss").performTouchInput { click(center) }
+        keyboard(290, 24)
+        editor.assertIsFocused().assertTextEquals(draft)
+        assertEquals(selection, editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+    }
+
+    private fun interruptEffort(target: String?, secondUpFirst: Boolean) {
+        val route = RemoteModel("demo-chat", "demo-reason")
+        ui.runOnIdle { vm.providers.configure(Mode.Chat, route, mapOf("effort" to "Low", "speed" to "Standard")) }
+        val draftBefore = vm.state.value.draft
+        fun stored() = ui.runOnIdle { vm.providers.selection(Mode.Chat).parameters["effort"] }
+        tag("chat-model-trigger").performTouchInput { click() }
+        val rail = tag("chat-model-effort")
+        val track = bounds("chat-model-effort")
+        val details = bounds("chat-effort-details")
+        val other = target?.let { bounds(it).center } ?: Offset((details.right + track.left) / 2, track.center.y)
+        assertEquals(target == "chat-model-effort", track.contains(other))
+        if (target == null) assertTrue(other.x > details.right && other.x < track.left)
+        val high = track.topCenter + Offset(0f, 9f)
+        val low = track.bottomCenter - Offset(0f, 9f)
+        chatRoot.performTouchInput { down(low); moveTo(high, 240) }
+        rail.assert(hasStateDescription("高"))
+        assertEquals("Low", stored())
+        chatRoot.performTouchInput { down(1, other) }
+        val onContact = rail.fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        chatRoot.performTouchInput {
+            advanceEventTime(32)
+            up(if (secondUpFirst) 1 else 0)
+            advanceEventTime(240)
+            if (secondUpFirst) {
+                moveTo(track.center, 64)
+                moveTo(high, 64)
+            }
+            up(if (secondUpFirst) 0 else 1)
+        }
+        assertEquals("A cancelled preview must not be saved", "Low", stored())
+        assertEquals("Cancel on second down, before either up", "低", onContact)
+        rail.assert(hasStateDescription("低"))
+        tag("chat-model-select").assert(hasStateDescription("Hydrion 低"))
+        assertEquals(draftBefore, vm.state.value.draft)
+        chatRoot.performTouchInput { down(low); moveTo(high, 200); up() }
+        assertEquals("High", stored())
+        chatRoot.performTouchInput { click(Offset((details.right + track.left) / 2, track.center.y)) }
+        tag("chat-picker-bubble").assertDoesNotExist()
+        editor.assertTextEquals(draftBefore.text)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
     fun aCustomEffortFitsTheDockAndChangingModelKeepsTheKeyboardParked() {
         fun preview(id: String) = capture("hud-$id", directory = "OXIDANE_STATUS_PREVIEW_DIR")
         val levels = listOf("Low", "Medium", "High", "Persistent")

@@ -331,7 +331,9 @@ private fun Workspace(vm: HubViewModel) {
                 val changingPage by remember(pager) { derivedStateOf { pager.changingPage } }
                 ChatComposerLayers(
                     ime = imeInsets,
-                    modifier = Modifier.fillMaxSize().then(if (changingPage) Modifier.clearAndSetSemantics { } else Modifier),
+                    modifier = Modifier.fillMaxSize()
+                        .then(if (chatPicker.page == ChatModelPickerState.Page.Controls) chatPicker.effortTouches else Modifier)
+                        .then(if (changingPage) Modifier.clearAndSetSemantics { } else Modifier),
                     sharePageIme = current.mode == Mode.Chat,
                     pickerEntryImePx = if (tuning || modelBrowse.active || chatPicker.drawingBubble || chatPicker.controlsVisible)
                         chatPicker.editorImePx else null,

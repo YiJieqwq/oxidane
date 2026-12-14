@@ -3,6 +3,7 @@ package io.hydrion.hub.provider
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -23,6 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.positionInRoot
@@ -54,6 +57,20 @@ internal class ChatModelPickerState {
     val controlsVisible by derivedStateOf { controlsProgress > 0f }
     var drawingBubble by mutableStateOf(false)
     private var effortPreview by mutableStateOf<Pair<RemoteModel, String>?>(null)
+
+    // The rail, capsules, scrim and model dock have separate hit paths. At their
+    // common ancestor, cancel a live rail drag before any child can act on a
+    // second down. Keep consuming through the last up, even after preview clears.
+    val effortTouches = Modifier.pointerInput(this) {
+        awaitEachGesture {
+            var cancelled = false
+            do {
+                val changes = awaitPointerEvent(PointerEventPass.Initial).changes
+                if (changes.size > 1 && effortPreview != null) cancelled = true
+                if (cancelled) changes.forEach { it.consume() }
+            } while (changes.any { it.pressed })
+        }
+    }
 
     fun previewFor(route: RemoteModel?): String? = effortPreview?.takeIf { it.first == route }?.second
 
