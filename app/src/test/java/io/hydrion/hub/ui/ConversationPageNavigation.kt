@@ -18,7 +18,7 @@ import org.junit.Assert.assertTrue
 // visible reading area before a real tap, even if Compose considers it already displayed.
 internal fun ComposeTestRule.tapInChat(node: SemanticsNodeInteraction): SemanticsNodeInteraction {
     val top = onNodeWithTag("floating-header", true).fetchSemanticsNode().boundsInRoot.bottom
-    val bottom = onNodeWithTag("composer-environment", true).fetchSemanticsNode().boundsInRoot.top
+    val bottom = onNodeWithTag("composer-capsule", true).fetchSemanticsNode().boundsInRoot.top
     val y = node.performScrollTo().fetchSemanticsNode().boundsInRoot.center.y
     if (y !in top..bottom) onNodeWithTag("message-timeline")
         .performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> assertTrue(scroll(0f, y - (top + bottom) / 2)) }

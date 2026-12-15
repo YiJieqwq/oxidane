@@ -134,7 +134,7 @@ class HostToolPanelTest {
     private fun closeTools() {
         screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
         screen.onNodeWithTag("chat-tools-page").assertDoesNotExist()
-        screen.onNodeWithTag("composer-environment").assertIsDisplayed()
+        screen.onNodeWithTag("header-status").assertIsDisplayed()
     }
 
     private fun workspace() {
@@ -185,7 +185,7 @@ class HostToolPanelTest {
             assertEquals(24.sp, style.lineHeight)
         }
         assertEditorType(hint("问问HydrionHub").assertIsDisplayed(), 400)
-        screen.onNodeWithContentDescription("打开侧栏").performClick()
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
         screen.onNodeWithContentDescription(label(R.string.drawer_assistants)).performClick()
         screen.onNodeWithTag("assistant-row-" + other.id).performClick()
         awaitUi { vm.state.value.current.assistantId == other.id }
@@ -411,7 +411,7 @@ class HostToolPanelTest {
         Files.write(Files.createDirectory(root.resolve("docs")).resolve("guide.txt"), "Synthetic fixture".toByteArray())
         screen.onNode(hasText("Fixture environment") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
         awaitUi { vm.state.value.current.environmentId == env.id }
-        val strip = hasTestTag("composer-environment") and hasContentDescription("Work environment, Fixture environment")
+        val strip = hasTestTag("status-environment") and hasContentDescription("Work environment, Fixture environment")
         awaitUi { screen.onAllNodes(strip, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         screen.onNode(strip, useUnmergedTree = true).assertIsDisplayed()
 
@@ -563,7 +563,7 @@ class HostToolPanelTest {
         screen.onNode(hasText("Panel environment") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
         // The name comes from the binding. The dot arrives independently after the file layout check.
         awaitUi {
-            screen.onAllNodes(hasAnyAncestor(hasTestTag("workspace-label")) and hasText("Panel environment"), true)
+            screen.onAllNodes(hasTestTag("workspace-label") and hasText("Panel environment"), true)
                 .fetchSemanticsNodes().isNotEmpty() &&
                 screen.onAllNodesWithTag("workspace-status", true).fetchSemanticsNodes().isNotEmpty()
         }
@@ -589,7 +589,7 @@ class HostToolPanelTest {
             near(16f, icon.bottom - icon.top)
         }
 
-        screen.onNode(hasAnyAncestor(hasTestTag("workspace-label")) and hasText("Panel environment"), true).assertIsDisplayed()
+        screen.onNode(hasTestTag("workspace-label") and hasText("Panel environment"), true).assertIsDisplayed()
         act("Environment").assertTextContains(label(R.string.status_switch))
         closeWorkspace()
         open()
@@ -754,7 +754,7 @@ class HostToolPanelTest {
         val darkHeading = textInk(R.string.panel_agent_tools)
         enable("Time")
         val darkSelected = textInk(R.string.panel_time)
-        val workspaceFill = 0xFF202020.toInt()
+        val workspaceFill = 0xFF1B2B3E.toInt()
         assertTrue("Workspace options keep their own backing and contrast",
             ColorUtils.calculateContrast(workspaceInk(workspaceFill), workspaceFill) >= 4.5)
         for (color in listOf(darkPlain, darkHeading, darkSelected)) {
@@ -852,11 +852,11 @@ class HostToolPanelTest {
             screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performClick()
         }
         fun newChat() {
-            screen.onNodeWithContentDescription("打开侧栏").performClick()
+            screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
             screen.onNodeWithTag("drawer-new-chat").performClick()
         }
         fun visit(title: String) {
-            screen.onNodeWithContentDescription("打开侧栏").performClick()
+            screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
             screen.onNode(hasText(title) and hasAnyAncestor(hasTestTag("drawer-conversation-list"))).performScrollTo().performClick()
             awaitUi { vm.state.value.current.title == title }
         }

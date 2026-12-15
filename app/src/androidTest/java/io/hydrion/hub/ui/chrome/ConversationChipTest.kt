@@ -21,6 +21,10 @@ import io.hydrion.hub.model.Mode
 import io.hydrion.hub.model.TokenUsage
 import io.hydrion.hub.model.LocalAssistant
 import io.hydrion.hub.R
+import io.hydrion.hub.ui.composer.ConnectionInfo
+import io.hydrion.hub.ui.composer.HeaderStatus
+import io.hydrion.hub.ui.composer.LinkState
+import io.hydrion.hub.ui.composer.rememberWorkspacePanel
 import io.hydrion.hub.ui.theme.HydrionTheme
 import java.util.Locale
 import org.junit.Assert.*
@@ -30,7 +34,7 @@ import org.junit.Test
 class ConversationChipTest {
     @get:Rule val screen = createAndroidComposeRule<MainActivity>()
 
-    @Test fun centresTheTitleUnderTheAssistantWithoutRepeatingEnvironmentDetails() {
+    @Test fun keepsTheAssistantBesideBothRowsAndCentresTheMeasuredPill() {
         val bound = Conversation(title = "A long conversation title for a shared writing workspace", environmentId = "sample")
         val empty = Conversation(title = "Unbound chat")
         val chat = mutableStateOf(empty)
@@ -46,6 +50,11 @@ class ConversationChipTest {
                             Header(mode = Mode.Chat, locked = true, title = current.title, pinned = false,
                                 contextUsage = ContextUsage(TokenUsage(inputTokens = 123400), 150000), contextWindow = remember { ContextWindowState() },
                                 assistant = LocalAssistant.Default,
+                                status = { room ->
+                                    HeaderStatus(current.environmentId, null,
+                                        ConnectionInfo("WebSocket", "Offline", "Responses", LinkState.Idle),
+                                        rememberWorkspacePanel(current.id), room) {}
+                                },
                                 onMode = {}, onDrawer = {}, onNew = {}, onRename = {}, onPin = {}, onFind = {}, onDelete = {})
                         }
                     }
@@ -61,13 +70,20 @@ class ConversationChipTest {
             .apply { setLocale(Locale.SIMPLIFIED_CHINESE) })
         val ratio = chinese.getString(R.string.context_used_of, "123400", "150000")
         avatar.assertIsDisplayed().assert(hasStateDescription(chinese.getString(R.string.context_reported) + " · " + ratio))
-        val icon = avatar.fetchSemanticsNode().boundsInRoot
+        val identity = screen.onNodeWithTag("header-identity", true)
+        val initial = identity.fetchSemanticsNode().boundsInRoot
         for (item in listOf(empty, bound, empty)) {
             screen.runOnIdle { chat.value = item }
             val title = chip.assertIsDisplayed().assertTextContains(item.title).fetchSemanticsNode().boundsInRoot
-            assertEquals(icon.center.x, title.center.x, 1f)
-            assertTrue(title.top < icon.bottom && icon.bottom < title.center.y)
-            assertEquals(icon, avatar.fetchSemanticsNode().boundsInRoot)
+            val icon = avatar.fetchSemanticsNode().boundsInRoot
+            val plate = identity.fetchSemanticsNode().boundsInRoot
+            val detail = screen.onNodeWithTag("header-status", true).fetchSemanticsNode().boundsInRoot
+            assertTrue(icon.right < title.left)
+            assertEquals(title.left, detail.left, 1f)
+            assertEquals(title.bottom, detail.top, 1f)
+            assertEquals(icon.center.y, plate.center.y, 1f)
+            assertEquals(initial.center.x, plate.center.x, 1f)
+            if (item == empty) assertEquals(initial, plate)
             val layouts = mutableListOf<TextLayoutResult>()
             screen.onNodeWithText(item.title, useUnmergedTree = true)
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }

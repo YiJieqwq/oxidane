@@ -231,9 +231,6 @@ internal fun HubComposer(
     timelineFraction: Float = if (pageSearch == null) 0f else 1f,
     workspacePanel: WorkspacePanelState = rememberWorkspacePanel(state.current.id),
     imePush: ComposerImePush? = null,
-    environmentName: String? = null,
-    connection: ConnectionInfo = connectionInfo(null, null, null),
-    stripInput: Modifier = Modifier,
     chatPicker: ChatModelPickerState? = null,
     modelEditorBridge: ModelEditorComposerBridge? = null,
     chatTools: ToolsPageState? = null,
@@ -526,7 +523,6 @@ internal fun HubComposer(
         if (remaining > 0f) controlsMotion.animateTo(goal, tween((245 * remaining).roundToInt(), easing = LinearEasing))
     }
     val controlsTravel = controlsMotion.value
-    val stripCover = FastOutSlowInEasing.transform((controlsTravel / .4f).coerceIn(0f, 1f))
     val compact = FastOutSlowInEasing.transform(controlsTravel)
     SideEffect { chatPicker?.controlsProgress = compact }
     // Let the sides clear the list before its labels fade in. Vertical travel keeps
@@ -574,7 +570,7 @@ internal fun HubComposer(
             }
         }
     }
-    // Let the strip and editor share one width, including during a reversed drag.
+    // Retain the short empty editor and its width transition while status details open.
     // Widening an empty editor must not reveal a second row or move the footer.
     val restingInset = if (chat) lerp(ChatFieldMetrics.restingInset(0f), HubStyle.PageMargin,
         maxOf(rowGate, workspacePanel.progress)) else 35.dp
@@ -662,10 +658,7 @@ internal fun HubComposer(
             modifier = if (chatPicker == null) Modifier else Modifier.pickerCapsuleBounds().onGloballyPositioned {
                 chatPicker.composerBounds = IntRect(it.positionInWindow().round(), it.size)
             },
-            environment = { dock, editor ->
-                WorkspaceDock(vm, workspacePanel, environmentName, connection, dock, stripInput,
-                    if (panelContent != null) panelClock else null, stripCover, sideInset - expandedSide, editor)
-            },
+            extraInset = sideInset - expandedSide,
             darkChat = darkChat,
             shape = shape,
             color = fill,

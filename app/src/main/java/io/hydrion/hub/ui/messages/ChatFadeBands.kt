@@ -6,6 +6,7 @@ internal data class ChatFadeBands(
     val headerStop: Float,
     val capsuleTopStop: Float,
     val capsuleBottomStop: Float,
+    val floatingPills: Boolean = false,
 )
 
 /** Portion of the chat edge fades visible between the floating header and composer. */
@@ -27,7 +28,7 @@ internal object ChatEdgeFade {
 /** Lengths are viewport pixels. Stops are relative to their own gradient. */
 internal fun chatFadeBands(
     height: Float, headerHeight: Float, bottomBarHeight: Float,
-    capsuleTop: Float?, capsuleBottom: Float?, density: Float,
+    capsuleTop: Float?, capsuleBottom: Float?, density: Float, floatingPills: Boolean = false,
 ): ChatFadeBands {
     val header = headerHeight.coerceIn(0f, height)
     // Global placement can briefly lag the IME's newest viewport. Use the measured
@@ -36,8 +37,8 @@ internal fun chatFadeBands(
         capsuleTop >= 0f && capsuleBottom <= height && capsuleBottom > capsuleTop
     val top = if (valid) requireNotNull(capsuleTop) else height - bottomBarHeight.coerceIn(0f, height)
     val bottom = if (valid) requireNotNull(capsuleBottom) else height
-    val aboveComposer = ChatEdgeFade.AboveComposerDp * density
-    val topLength = if (header > 0f) header + ChatEdgeFade.BelowHeaderDp * density else 0f
+    val aboveComposer = (if (floatingPills) 10f else ChatEdgeFade.AboveComposerDp) * density
+    val topLength = if (header > 0f) header + (if (floatingPills) 4f else ChatEdgeFade.BelowHeaderDp) * density else 0f
     val bottomLength = if (top < height) height - top + aboveComposer else 0f
     // Reserve a clear reading band when the keyboard or a multiline draft takes most of the window.
     val scale = ChatEdgeFade.scaleToViewport(height, topLength, bottomLength, density)
@@ -46,5 +47,6 @@ internal fun chatFadeBands(
         if (topLength > 0f) header / topLength else 0f,
         if (bottomLength > 0f) aboveComposer / bottomLength else 0f,
         if (bottomLength > 0f) 1f - (height - bottom) / bottomLength else 0f,
+        floatingPills,
     )
 }

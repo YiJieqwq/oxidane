@@ -40,7 +40,8 @@ data class MessageStyle(
     val assistantBubble: Boolean = false,
     val material: CardMaterial = CardMaterial.Solid,
     val chosenUserPalettes: Set<MessageTone> = emptySet(),
-    val colorCodeReasoningEffort: Boolean = false
+    val colorCodeReasoningEffort: Boolean = false,
+    val blueGlassHeader: Boolean = true,
 ) {
     val palette: MessagePalette get() = when (tone) {
         MessageTone.Dark -> dark
@@ -87,6 +88,7 @@ internal fun MessageStyle.toPreferences(includeChoices: Boolean = true): Map<Str
     putCard("light.assistant", light.assistant)
     putCard("light.user", light.user)
     if (includeChoices) {
+        put("blueGlassHeader", blueGlassHeader.toString())
         put("colorCodeReasoningEffort", colorCodeReasoningEffort.toString())
         put("dark.user.chosen", (MessageTone.Dark in chosenUserPalettes).toString())
         put("light.user.chosen", (MessageTone.Light in chosenUserPalettes).toString())
@@ -116,6 +118,7 @@ internal fun readMessageStyle(fields: Map<String, *>, fallback: MessageStyle = M
         tone = MessageTone.entries.find { it.name == fields["tone"] } ?: fallback.tone,
         material = CardMaterial.entries.find { it.name == fields["material"] } ?: fallback.material,
         assistantBubble = (fields["assistantBubble"] as? String)?.toBooleanStrictOrNull() ?: fallback.assistantBubble,
+        blueGlassHeader = (fields["blueGlassHeader"] as? String)?.toBooleanStrictOrNull() ?: fallback.blueGlassHeader,
         colorCodeReasoningEffort = (fields["colorCodeReasoningEffort"] as? String)?.toBooleanStrictOrNull()
             ?: fallback.colorCodeReasoningEffort,
         dark = palette("dark", fallback.dark), light = palette("light", fallback.light),

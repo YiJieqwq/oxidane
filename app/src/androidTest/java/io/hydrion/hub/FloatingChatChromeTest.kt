@@ -260,9 +260,9 @@ class FloatingChatChromeTest {
             assertDp("system inset consumed once", 0f, headerInWindow.top - safeTop)
             val left = bounds("header-drawer-capsule")
             val right = bounds("header-actions-capsule")
-            val title = bounds("conversation-chip")
-            assertDp("header top clearance", 12f, minOf(left.top, right.top, title.top) - header.top)
-            assertDp("header bottom clearance", 6f, header.bottom - maxOf(left.bottom, right.bottom, title.bottom))
+            val title = bounds("header-identity")
+            assertDp("header top clearance", 5f, minOf(left.top, right.top, title.top) - header.top)
+            assertDp("header bottom clearance", 5f, header.bottom - maxOf(left.bottom, right.bottom, title.bottom))
             assertDp("both header capsule tops align", 0f, left.top - right.top)
             assertDp("both header capsule bottoms align", 0f, left.bottom - right.bottom)
             val capsule = bounds("composer-capsule")
@@ -303,18 +303,17 @@ class FloatingChatChromeTest {
                     val shade = 1f - chroma.toFloat() / (Color.red(ink) - Color.green(ink))
                     assertEquals("$tone $name", expected, shade, tolerance)
                 }
-                assertShade("below header", pixel(gapX, header.bottom + 12f * density), .39f, .08f)
-                assertEquals("$tone clears below header", ink, pixel(gapX, header.bottom + 58f * density))
-                val strip = bounds("composer-environment")
+                assertEquals("$tone clears below header", ink, pixel(gapX, header.bottom + 12f * density))
+                screen.onNodeWithTag("composer-environment", true).assertDoesNotExist()
                 for (x in listOf(capsule.left - 5f * density, capsule.right + 5f * density)) {
-                    assertEquals("$tone clear above status", ink, pixel(x, strip.top - 30f * density))
-                    assertShade("behind transparent status", pixel(x, strip.top), .82f, .05f)
-                    assertShade("at composer bottom", pixel(x, capsule.bottom), .88f, .05f)
+                    assertEquals("$tone clear above composer", ink, pixel(x, capsule.top - 12f * density))
+                    assertShade("at composer top", pixel(x, capsule.top), .26f, .05f)
+                    assertShade("at composer bottom", pixel(x, capsule.bottom), .64f, .05f)
                     assertGradient("beside the composer", pixel(x, capsule.bottom + 3f * density), pixel(x, capsule.center.y))
                 }
                 val chrome = Color.parseColor("#303030")
-                assertEquals("$tone has no button plate", pixel(gapX, left.top + 7f * density),
-                    pixel(left.center.x, left.top + 7f * density))
+                val face = pixel(left.center.x, left.top + 7f * density)
+                assertTrue("$tone button has its own contrast", face != pixel(gapX, left.top + 7f * density))
                 assertEquals("$tone composer remains above the fade", chrome, pixel(capsule.center.x, capsule.bottom - 6f * density))
             }
             screen.runOnIdle {

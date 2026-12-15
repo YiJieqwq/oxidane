@@ -306,7 +306,7 @@ class ReplyBubbleInteractionTest {
     fun appearancePagePreviewsTheChatThoughtCardInBothStates() {
         setStyle(MessageStyle(tone = MessageTone.Dark, material = CardMaterial.Frosted))
         awaitHost { screen.onAllNodesWithTag("header-drawer-capsule").fetchSemanticsNodes().isNotEmpty() }
-        screen.onNodeWithContentDescription("打开侧栏").performClick()
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
         screen.onNodeWithTag("drawer-settings").performClick()
         screen.onNodeWithText(label(R.string.settings_style)).performScrollTo().performClick()
         val tag = "message-thought"
@@ -666,7 +666,7 @@ class ReplyBubbleInteractionTest {
     fun purplePresetsApplyInSolidAndFrostedFromTheSettingsScreen() {
         setStyle(MessageStyle())
         awaitHost { screen.onAllNodesWithTag("header-drawer-capsule").fetchSemanticsNodes().isNotEmpty() }
-        screen.onNodeWithContentDescription("打开侧栏").performClick()
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
         screen.onNodeWithTag("drawer-settings").performClick()
         screen.onNodeWithText(label(R.string.settings_style)).performScrollTo().performClick()
         fun choose(text: String) = screen.onNode(hasText(text) and hasClickAction()).performScrollTo().performClick()

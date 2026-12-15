@@ -7,6 +7,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MessageStyleTest {
+    @Test fun headerChoiceIsAnIndependentLocalPreference() {
+        val gray = MessageStyle(blueGlassHeader = false)
+        val blue = gray.copy(blueGlassHeader = true)
+        assertEquals(gray, readMessageStyle(gray.toPreferences()))
+        assertEquals(blue, readMessageStyle(gray.toPreferences() - "blueGlassHeader"))
+        assertEquals(gray, readMessageStyle(mapOf("blueGlassHeader" to "?"), gray))
+        assertEquals(gray.toPreferences(includeChoices = false), blue.toPreferences(includeChoices = false))
+    }
+
     @Test fun choosingAnUnchangedPresetSurvivesReloadOnlyForItsToneAndResetReturnsToAutomatic() {
         val fresh = MessageStyle()
         val otherSettings = fresh.copy(assistantBubble = true)

@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -84,20 +85,20 @@ internal fun connectionInfo(entry: Pair<ProviderModel, Provider>?, turn: Message
 
 @Composable
 internal fun WorkspaceLabel(label: String, ready: Boolean?, modifier: Modifier = Modifier) {
-    DockLabel(label, modifier) {
-        StatusIcon("workspace", 18.dp, ready, showDot = ready != null) {
-            Icon(painterResource(R.drawable.ic_header_environment), null, Modifier.size(17.dp))
+    DockLabel(label, modifier, "workspace-label") {
+        StatusIcon("workspace", 14.dp, ready, showDot = ready != null) {
+            Icon(painterResource(R.drawable.ic_header_environment), null, Modifier.size(14.dp))
         }
     }
 }
 
 @Composable
-internal fun ConnectionLabel(info: ConnectionInfo, modifier: Modifier = Modifier) {
-    DockLabel(info.mode, modifier) {
-        StatusIcon("connection", 16.dp, info.state.good, showDot = true) {
+internal fun ConnectionLabel(info: ConnectionInfo, caption: String, modifier: Modifier) {
+    DockLabel(caption, modifier, "connection-label") {
+        StatusIcon("connection", 13.dp, info.state.good, showDot = true) {
             val color = LocalContentColor.current
             val accent = if (color.luminance() > .18f) Color(0xFF76C9FF) else Color(0xFF0864B6)
-            Canvas(Modifier.size(15.dp)) {
+            Canvas(Modifier.size(13.dp)) {
                 val unit = size.minDimension / 24f
                 fun point(x: Float, y: Float) = Offset(x * unit, y * unit)
                 val line = 1.85f * unit
@@ -127,12 +128,12 @@ internal fun ConnectionLabel(info: ConnectionInfo, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun DockLabel(label: String, modifier: Modifier, icon: @Composable () -> Unit) {
-    Row(modifier.heightIn(min = 30.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+private fun DockLabel(label: String, modifier: Modifier, tag: String, icon: @Composable () -> Unit) {
+    Row(modifier.height(with(LocalDensity.current) { 20.sp.toDp().coerceAtLeast(17.dp) }), horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically) {
         icon()
-        Text(label, Modifier.weight(1f, fill = false), fontSize = 13.sp, lineHeight = 18.sp,
-            letterSpacing = 0.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, Modifier.weight(1f, fill = false).testTag(tag).wrapContentHeight(unbounded = true),
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -153,7 +154,7 @@ private fun StatusIcon(tag: String, size: Dp, good: Boolean?, showDot: Boolean, 
             // Physical lower right even with a right-to-left label.
             val halo = if (colors.darkChatPanel) HubStyle.DarkChatInset else colors.surfaceContainerHighest
             Box(Modifier.align(AbsoluteAlignment.BottomRight).absoluteOffset(x = 2.dp, y = 2.dp)
-                .size(8.dp).background(halo, CircleShape).padding(1.dp)) {
+                .size(7.dp).background(halo, CircleShape).padding(1.dp)) {
                 Spacer(Modifier.fillMaxSize().testTag("$tag-status").background(dot, CircleShape))
             }
         }

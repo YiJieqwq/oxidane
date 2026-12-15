@@ -172,7 +172,7 @@ class ComposerToolsTest {
             repeat(2) { n ->
                 open()
                 screen.waitUntil(15_000) { !imeVisible() }
-                tap(screen.onNodeWithContentDescription("打开侧栏"))
+                tap(screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)))
                 card.assertDoesNotExist()
                 screen.onNodeWithTag("drawer-settings").assertDoesNotExist()
                 screen.waitUntil(15_000) { imeVisible() }

@@ -28,7 +28,7 @@ class ProviderFlowTest {
     }
 
     @Test fun saveAcrossTabsAndDiscardSubsequentEdits() {
-        screen.onNodeWithContentDescription("打开侧栏").performClick()
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
         screen.onNodeWithTag("drawer-settings").performClick()
         screen.onNodeWithText(screen.activity.getString(io.hydrion.hub.R.string.settings_chat)).performClick()
         screen.onNodeWithText(screen.activity.getString(R.string.model_settings_chat_providers)).assertIsDisplayed()

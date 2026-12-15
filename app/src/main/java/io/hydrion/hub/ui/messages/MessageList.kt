@@ -234,7 +234,7 @@ private fun Modifier.chatEdgeFades(
         ?.takeIf { it.right > 0 && it.left < size.width }
     val bands = chatFadeBands(
         size.height, bars.calculateTopPadding().toPx(), bars.calculateBottomPadding().toPx(),
-        capsule?.top?.toFloat(), capsule?.bottom?.toFloat(), density,
+        capsule?.top?.toFloat(), capsule?.bottom?.toFloat(), density, floatingPills = true,
     )
     val bottomStart = size.height - bands.bottomLength
     val reveal = ChatEdgeFade.ScrollRevealDp.dp.toPx()

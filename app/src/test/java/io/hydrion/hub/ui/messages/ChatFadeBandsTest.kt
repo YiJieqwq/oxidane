@@ -5,6 +5,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatFadeBandsTest {
+    @Test fun chatPillsReleaseTheTranscriptFourDpBelowAndTenDpAbove() {
+        for (scale in listOf(1f, 2f, 3f)) {
+            val bands = chatFadeBands(869f * scale, 108f * scale, 101f * scale, 768f * scale, 817f * scale,
+                scale, floatingPills = true)
+            assertEquals(112f * scale, bands.topLength, .01f)
+            assertEquals(111f * scale, bands.bottomLength, .01f)
+            assertEquals(108f * scale, bands.topLength * bands.headerStop, .01f)
+            assertEquals(10f * scale, bands.bottomLength * bands.capsuleTopStop, .01f)
+        }
+    }
+
     private fun checkBands(height: Float, header: Float, top: Float, bottom: Float, density: Float) {
         val bands = chatFadeBands(height, header, height - top + 20f, top, bottom, density)
         val start = height - bands.bottomLength

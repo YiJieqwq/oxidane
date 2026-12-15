@@ -22,7 +22,7 @@ class MessageStyleSettingsTest {
         val store = MessageStyleStore.shared(screen.activity.applicationContext)
         val previous = store.style.value
         try {
-            screen.onNodeWithContentDescription("打开侧栏").performClick()
+            screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
             screen.onNodeWithTag("drawer-settings").performClick()
             control(screen.activity.getString(io.hydrion.hub.R.string.settings_style)).performScrollTo().performClick()
             control("重置").performClick()

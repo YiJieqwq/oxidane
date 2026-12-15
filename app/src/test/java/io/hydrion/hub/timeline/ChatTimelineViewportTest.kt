@@ -367,13 +367,15 @@ class ChatTimelineViewportTest : PlainChatFixture() {
             val axis = rect("timeline-rail")
             val lag = if (inset == 144) ((260 - inset) * inset / 260f * .28f).toInt() else 0
             assertEquals(list.bottom - inset, rows.bottom, 1f)
-            assertEquals(rect("composer-environment").top - lag, axis.bottom, 1f)
+            assertEquals(rect("composer-capsule").top - lag, axis.bottom, 1f)
             assertEquals(list.top, rows.top, 1f)
-            // The capsule narrows into its dock as the keyboard closes. With no navigation inset
-            // the footer space contracts to the normal margin above the IME.
-            val parkedShare = ((bar.left - 12f) / (parked.left - 12f)).coerceIn(0f, 1f)
-            val gap = 12.25f + (parked.left + 6f - 12.25f) * parkedShare
-            assertEquals(list.bottom - inset - gap, bar.bottom, 1.5f)
+            // The filled draft has a 16dp side inset but retains 41dp for the page indicator.
+            // Its four-pixel width range cannot distinguish early dismissal from a parked field.
+            val opened = if (inset == 144) 2f * inset / 260f - 1f else 1f
+            val gap = 41f + (12.25f - 41f) * opened
+            assertEquals(41f, list.bottom - parked.bottom, 1f)
+            assertEquals(16f + (12f - 16f) * opened, bar.left, .51f)
+            assertEquals("IME inset $inset", list.bottom - inset - gap, bar.bottom, 1.5f)
             if (checkRim()) paintedBehindSearch = true
         }
         assertTrue("Timeline content should be visible through the fade above the search capsule", paintedBehindSearch)
@@ -402,7 +404,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         val root = screen.onRoot()
         val width = rect("conversation-pages").width
         val left = rect("header-drawer-capsule")
-        val title = rect("conversation-chip")
+        val title = rect("header-identity")
         val right = rect("header-actions-capsule")
         val initialMore = rect("header-more-icon").center
         val dock = rect("composer-capsule")
@@ -423,12 +425,12 @@ class ChatTimelineViewportTest : PlainChatFixture() {
             val r = rect("header-actions-capsule")
             val h = rect("composer-capsule")
             assertEquals(left.left, l.left, 0f)
-            assertEquals(left.width + 12f * f, l.width, 1f)
+            assertEquals(left.width + 4f * f, l.width, 1f)
             assertEquals("More stays in the same place on both pages", right, r)
             assertEquals(initialMore, rect("header-more-icon").center)
             tag("header-data-icon").assertDoesNotExist()
             tag("header-new-icon").assertDoesNotExist()
-            assertEquals("Identity stays centred while the back arrow grows", title, rect("conversation-chip"))
+            assertEquals("Identity stays centred while the back arrow grows", title, rect("header-identity"))
             assertEquals(width / 2f, title.center.x, 1f)
             assertEquals(title.center.x, rect("thread-indicator").center.x, 1f)
             assertEquals(dock.width, h.width, 0f)
@@ -585,8 +587,8 @@ class ChatTimelineViewportTest : PlainChatFixture() {
 
     private fun checkRim(timelineFraction: Float = 1f): Boolean {
         val r = tag("composer-capsule").fetchSemanticsNode().boundsInWindow
-        val strip = tag("composer-environment").fetchSemanticsNode().boundsInWindow
-        val header = tag("conversation-chip").fetchSemanticsNode().boundsInWindow
+        tag("composer-environment").assertDoesNotExist()
+        val header = tag("header-identity").fetchSemanticsNode().boundsInWindow
         return screen.runOnIdle {
             val bitmap = screen.activity.window.decorView.drawToBitmap()
             try {
@@ -608,14 +610,13 @@ class ChatTimelineViewportTest : PlainChatFixture() {
                 // The same two physical pixels surround both editor faces throughout the swipe.
                 sample(rim, y + 1)
                 sample(fill, y + 4)
-                // The smaller title plate has a translucent face and its own light rim.
+                // The header has its own rim and stays put across pages.
                 val headerX = header.center.x.roundToInt()
-                // The circular avatar overlaps the top centre. The lower rim remains exposed on both pages.
                 val headerEdge = header.bottom.roundToInt() - 1
                 val edge = Color(bitmap.getPixel(headerX, headerEdge)).red
                 val face = Color(bitmap.getPixel(headerX, headerEdge - 3)).red
                 assertTrue("title stroke $edge > $face", edge > face)
-                bitmap.getPixel(x, strip.top.roundToInt() - 1) != android.graphics.Color.BLACK
+                bitmap.getPixel(x, y - 6) != android.graphics.Color.BLACK
             } finally { bitmap.recycle() }
         }
     }

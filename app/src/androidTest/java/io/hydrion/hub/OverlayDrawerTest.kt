@@ -77,7 +77,7 @@ class OverlayDrawerTest {
 
     @Test fun swipingTheEmptyFieldSwitchesScopeWithoutClosingTheDrawerAndHistoryReturnsToIt() {
         fun field(res: Int) = screen.onNode(hasContentDescription(screen.activity.getString(res)) and hasSetTextAction())
-        screen.onNodeWithContentDescription("打开侧栏").performClick()
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
         val topics = field(R.string.drawer_search)
         val global = field(R.string.drawer_global_search)
         topics.performTouchInput { swipeLeft() }
@@ -241,7 +241,7 @@ class OverlayDrawerTest {
             }
             // Start the shell in the other chat before exercising the history return.
             screen.activityRule.scenario.recreate()
-            val menu = screen.onNodeWithContentDescription("打开侧栏")
+            val menu = screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar))
             val history = screen.onNodeWithContentDescription(screen.activity.getString(R.string.drawer_history))
             menu.assertIsDisplayed().performTouchInput { click(center) }
             history.assertIsDisplayed().performTouchInput { click(center) }
@@ -349,7 +349,7 @@ class OverlayDrawerTest {
                 val strip = (width - sheet.size.width) / 2f
                 click(Offset(if (rtl) strip else width - strip, center.y))
             }
-            screen.onNodeWithContentDescription("打开侧栏").assertIsDisplayed()
+            screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).assertIsDisplayed()
             assertEquals(origin, node("drawer-workspace").positionInRoot)
             assertEquals(replyTop, node("message-turn-$reply").positionInRoot.y, 1f)
             screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction()).assertTextContains(draft)

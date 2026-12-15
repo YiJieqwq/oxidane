@@ -42,6 +42,7 @@ import io.hydrion.hub.model.Mode
 import io.hydrion.hub.provider.ChatModelPicker
 import io.hydrion.hub.provider.ChatModelBrowsePage
 import io.hydrion.hub.provider.ChatModelPickerBack
+import io.hydrion.hub.provider.chatModelPickerPreImeBack
 import io.hydrion.hub.provider.ChatModelPickerState
 import io.hydrion.hub.provider.ChatPickerEasing
 import io.hydrion.hub.provider.ConfigureSheet
@@ -51,6 +52,7 @@ import io.hydrion.hub.provider.chatSpeedControls
 import io.hydrion.hub.provider.chatProtocol
 import io.hydrion.hub.provider.ProviderSettings
 import io.hydrion.hub.ui.chrome.Header
+import io.hydrion.hub.ui.chrome.rememberHeaderBackdrop
 import io.hydrion.hub.ui.chrome.ConversationTimelinePage
 import io.hydrion.hub.ui.chrome.InteractionContextWindow
 import io.hydrion.hub.ui.chrome.ThreadOverview
@@ -76,6 +78,9 @@ import io.hydrion.hub.ui.composer.pushComposerOnContact
 import io.hydrion.hub.ui.composer.pushToolsOnContact
 import io.hydrion.hub.ui.composer.HubComposer
 import io.hydrion.hub.ui.composer.connectionInfo
+import io.hydrion.hub.ui.composer.HeaderStatus
+import io.hydrion.hub.ui.composer.HeaderStatusPanel
+import io.hydrion.hub.ui.composer.workspaceReady
 import io.hydrion.hub.ui.composer.rememberWorkspacePanel
 import io.hydrion.hub.ui.composer.rememberToolsPageState
 import io.hydrion.hub.ui.composer.ModelEditorComposerBridge
@@ -246,6 +251,9 @@ private fun Workspace(vm: HubViewModel) {
     val contextCovered = drawerOpening || environmentSettings || settings || toolsActive || chatPicker.page != null || editVisit != null ||
         assistantEditor != null || renameId != null || deleteId != null || configure
     LaunchedEffect(contextWindow, contextCovered) { if (contextCovered) contextWindow.open = false }
+    LaunchedEffect(workspacePanel, contextCovered, contextWindow.open) {
+        if (contextCovered || contextWindow.open) workspacePanel.dismissCovered()
+    }
     BackHandler(enabled = !settings && (drawerOpening || find.open)) {
         if (drawerOpening) closeDrawer() else find = ConversationFind()
     }
@@ -300,6 +308,8 @@ private fun Workspace(vm: HubViewModel) {
                 key(vm.environments.revision.collectAsStateWithLifecycle().value) {
                     conversationEnvironmentName(current, vm.environments::getEnvironment)
                 } else null
+            val ready = workspaceReady(vm, workspacePanel, current.environmentId)
+            val connection = connectionInfo(selectedEntry, turn, input)
             val threadAgent = assistant?.takeIf { current.mode == Mode.Chat && load == WorkspaceLoad.Ready }
             val manageContext = threadAgent?.let { owner -> { configureAgent(owner.id, atLimit = true) } }
             // Legacy IMEs can remove the entire inset between composition and layout.
@@ -309,9 +319,10 @@ private fun Workspace(vm: HubViewModel) {
                 WindowInsets(bottom = imeInsets.getBottom(LocalDensity.current)) else imeInsets
             val workspaceInput = when {
                 workspacePanel.expanded -> workspacePanel.touches.workspace(Modifier, workspacePanel::close)
+                    .chatModelPickerPreImeBack(true, workspacePanel::close)
                 else -> Modifier
             }
-            val detailBackActive = pager.settledPage > 0 && !contextCovered && !contextWindow.open && !find.open
+            val detailBackActive = pager.settledPage > 0 && !workspaceActive && !contextCovered && !contextWindow.open && !find.open
             val search = timelineSearch.takeIf { pager.settledPage == 1 }
             Box(
                 Modifier.fillMaxSize().then(workspaceInput)
@@ -325,7 +336,7 @@ private fun Workspace(vm: HubViewModel) {
                     else -> null
                 }
                 val tuning = chatPicker.hasControls
-                val covered = panelClock != null || workspaceActive && !tuning
+                val covered = panelClock != null
                 val allowNavigation = !contextCovered && !find.open && !modelBrowse.active
                 val allowSwipe = allowNavigation && !contextWindow.open && !workspaceActive
                 val changingPage by remember(pager) { derivedStateOf { pager.changingPage } }
@@ -369,15 +380,19 @@ private fun Workspace(vm: HubViewModel) {
                             drawRect(Color.Black.copy(alpha = .33f * chatPicker.controlsProgress))
                         }.then(hit))
                     }) else null,
-                    aboveComposer = if (current.mode == Mode.Chat && !contextCovered) ({
-                        ContextWindowOverlay(contextWindow, Modifier.fillMaxSize()) { scroll ->
-                            ThreadOverview(current, state.composerAssistantName, environmentName, reading, scroll,
-                                configureAgent = threadAgent?.let { owner -> { configureAgent(owner.id) } },
-                                rename = if (state.modeLocked) ({ contextWindow.open = false; renameId = current.id }) else null,
-                                manageEnvironment = if (load == WorkspaceLoad.Ready) ({
-                                    contextWindow.open = false
-                                    environmentSettings = true
-                                }) else null, manageContext = manageContext)
+                    aboveComposer = if (!contextCovered) ({
+                        if (workspaceActive) {
+                            HeaderStatusPanel(vm, workspacePanel, environmentName, connection, contextWindow.anchor.bottom)
+                        } else if (current.mode == Mode.Chat) {
+                            ContextWindowOverlay(contextWindow, Modifier.fillMaxSize()) { scroll ->
+                                ThreadOverview(current, state.composerAssistantName, environmentName, reading, scroll,
+                                    configureAgent = threadAgent?.let { owner -> { configureAgent(owner.id) } },
+                                    rename = if (state.modeLocked) ({ contextWindow.open = false; renameId = current.id }) else null,
+                                    manageEnvironment = if (load == WorkspaceLoad.Ready) ({
+                                        contextWindow.open = false
+                                        environmentSettings = true
+                                    }) else null, manageContext = manageContext)
+                            }
                         }
                     }) else null,
                     composer = {
@@ -396,11 +411,7 @@ private fun Workspace(vm: HubViewModel) {
                                     HubComposer(vm, state, chipLabel, selection.available,
                                         imePush = imePush,
                                         modelHeaderBottom = contextWindow.anchor.bottom,
-                                        workspacePanel = workspacePanel, environmentName = environmentName,
-                                        connection = connectionInfo(selectedEntry, turn, input),
-                                        stripInput = if (current.mode == Mode.Chat)
-                                            Modifier.chatPageDrag(pager, enabled = allowSwipe && !covered && !awayFromChat)
-                                        else Modifier,
+                                        workspacePanel = workspacePanel,
                                         fast = remember(selectedEntry, selection.parameters) {
                                             selectedEntry?.let { (model, provider) ->
                                                 model.chatSpeedControls(provider, selection.parameters).selected != null
@@ -455,6 +466,7 @@ private fun Workspace(vm: HubViewModel) {
                         }
                     },
                 ) { timelineDock ->
+                    val backdrop = rememberHeaderBackdrop()
                     Scaffold(
                         modifier = Modifier.fillMaxSize().behindToolsPage(panelClock != null || tuning)
                             .chatPageSwipe(pager, current.mode == Mode.Chat && allowSwipe),
@@ -465,7 +477,12 @@ private fun Workspace(vm: HubViewModel) {
                                     Header(
                                         mode = current.mode, locked = state.modeLocked, title = current.title, pinned = current.pinned,
                                         contextUsage = reading, contextWindow = contextWindow, page = pager.settledPage,
-                                        fraction = pager.chromeFraction,
+                                        fraction = pager.chromeFraction, backdrop = backdrop,
+                                        status = { room ->
+                                            HeaderStatus(environmentName, ready, connection, workspacePanel, room) {
+                                                contextWindow.open = false
+                                            }
+                                        },
                                         onPage = { openThreadPage(it) },
                                         onExportThread = if (vm.threadStore != null && load == WorkspaceLoad.Ready &&
                                             state.history.any { it.id == current.id }) ({ exportThread(current.id) }) else null,
@@ -490,7 +507,7 @@ private fun Workspace(vm: HubViewModel) {
                         bottomBar = { Spacer(Modifier.height(timelineDock)) },
                         snackbarHost = { SnackbarHost(snackbar) }
                     ) { bars ->
-                        ConversationPages(pager, allowSwipe && !swipeOwner.isChat, bars, timeline = {
+                        ConversationPages(pager, allowSwipe && !swipeOwner.isChat, bars, modifier = backdrop?.source ?: Modifier, timeline = {
                             CompositionLocalProvider(LocalThreadPageSearch provides timelineSearch.takeIf {
                                 pager.settledPage == 1 && !pager.isScrollInProgress
                             }) {

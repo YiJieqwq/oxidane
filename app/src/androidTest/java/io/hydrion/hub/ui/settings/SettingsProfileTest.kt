@@ -35,7 +35,7 @@ class SettingsProfileTest {
     @Test fun cancelDiscardsProfileEdits() {
         val store = LocalProfileStore.shared(screen.activity)
         val original = store.profile.value
-        screen.onNodeWithContentDescription("打开侧栏").performClick()
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
         screen.onNodeWithTag("drawer-settings").performClick()
         screen.onNodeWithTag("settings-profile").performClick()
         screen.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextReplacement("Discard this")

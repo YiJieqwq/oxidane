@@ -1,11 +1,9 @@
 package io.hydrion.hub.ui.composer
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -19,7 +17,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
@@ -36,14 +36,11 @@ import io.hydrion.hub.model.WorkspaceLoad
 import io.hydrion.hub.provider.ChatModelPickerBack
 import io.hydrion.hub.provider.EffortCardTouches
 import io.hydrion.hub.runtime.ProotPreparation
-import io.hydrion.hub.ui.behindToolsPage
+import io.hydrion.hub.ui.messages.LocalMessageStyle
+import androidx.compose.foundation.border
 import io.hydrion.hub.ui.theme.HubStyle
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-internal val EnvironmentStripHeight = 36.dp
-internal val StripOverlap = 10.dp
-internal val StripInset = 10.dp
 
 private val LocalGripScale = staticCompositionLocalOf<State<Float>?> { null }
 
@@ -54,14 +51,27 @@ internal fun Modifier.composerGrip(width: Dp, height: Dp): Modifier {
     return size(width, height).graphicsLayer { scaleX = scale?.value ?: 1f }
 }
 
-/** The strip can be pulled from either end of the existing panel animation.
+@Composable
+internal fun ComposerFrame(modifier: Modifier, extraInset: Dp, editor: @Composable () -> Unit) {
+    val scale = remember { mutableFloatStateOf(1f) }
+    Layout(modifier = modifier.fillMaxWidth(), content = {
+        CompositionLocalProvider(LocalGripScale provides scale, content = editor)
+    }) { children, limits ->
+        val full = limits.maxWidth + 2 * extraInset.roundToPx().coerceAtLeast(0)
+        scale.floatValue = limits.maxWidth.toFloat() / full.coerceAtLeast(1)
+        val capsule = children.single().measure(limits)
+        layout(capsule.width, capsule.height) { capsule.place(0, 0) }
+    }
+}
+
+/** Pull the status panel down from either subtitle or back up from its contents.
  * Keep the finger's travel in pixels until the lazily opened settings have a measured height. */
 @Stable
 internal class WorkspacePanelState {
     val touches = EffortCardTouches()
     private val clock = PanelTravelClock()
     // The first pull can precede measurement. Publish the measured travel so a held
-    // finger updates the editor width and label ink without another pointer event.
+    // finger updates the editor width without another pointer event.
     private var height by mutableFloatStateOf(0f)
     private var origin = 0f
     private var distance by mutableFloatStateOf(0f)
@@ -74,7 +84,7 @@ internal class WorkspacePanelState {
         (origin + distance / height).coerceIn(0f, 1f)
     } else clock.progress
 
-    // Bring up the strip and the clipped settings as a single surface by the first row.
+    // Bring up the heading and the clipped settings as a single surface by the first row.
     val surfaceAlpha get() = (progress * 3f).coerceIn(0f, 1f)
 
     fun reveal(px: Int): Int {
@@ -92,7 +102,7 @@ internal class WorkspacePanelState {
     var closingPointer: PointerId? = null
         private set
 
-    // Only interrupt an existing close. A settled strip keeps its normal click/drag arbitration.
+    // Only interrupt an existing close. A settled panel keeps its normal click/drag arbitration.
     fun catchClose(pointer: PointerId): Boolean {
         if (expanded || clock.held || clock.atStart) return false
         closingPointer = pointer
@@ -134,19 +144,20 @@ internal class WorkspacePanelState {
         revision++
     }
 
-    var initialPage by mutableIntStateOf(0)
-        private set
-    fun startAt(page: Int) { if (!active) initialPage = page }
-    fun open(page: Int = 0) { startAt(page); request(true) }
+    val pager = PagerState(pageCount = { 2 })
+    var refresh by mutableIntStateOf(0)
+    fun startAt(page: Int) { if (!active) pager.requestScrollToPage(page) }
+    fun open(page: Int) {
+        pager.requestScrollToPage(page)
+        request(true)
+    }
     fun close() = request(false)
 
-    // The picker covers the strip before its normal close animation ends.
-    // Finish that close while hidden so reversing the picker cannot expose stale rows.
-    fun finishCoveredClose() {
-        if (expanded || clock.held || clock.atStart) return
+    fun dismissCovered() {
+        if (!active) return
+        request(false)
         clock.seek(0f)
         clock.release()
-        revision++
     }
 
     @Composable
@@ -163,84 +174,57 @@ internal class WorkspacePanelState {
 internal fun rememberWorkspacePanel(conversationId: String): WorkspacePanelState =
     remember(conversationId) { WorkspacePanelState() }.also { it.Animate() }
 
-/** The existing editor (or picker) keeps its full measurement and focus throughout a drag.
- * A short window can move it down behind the keyboard instead of crushing the settings list. */
+/** The header uses the same layout check as the terminal. No verdict during a
+ * pending check or for an unbound conversation. */
 @Composable
-internal fun WorkspaceDock(vm: HubViewModel, panel: WorkspacePanelState, name: String?, connection: ConnectionInfo,
-    modifier: Modifier, stripInput: Modifier, coveringPanel: PanelTravelClock?,
-    pickerCover: Float, extraInset: Dp, editor: @Composable () -> Unit) {
+internal fun workspaceReady(vm: HubViewModel, panel: WorkspacePanelState, id: String?): Boolean? {
+    id ?: return null
+    val store = vm.environments
+    val revision by store.revision.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { panel.refresh++ }
+    return panelData(Triple(store, id, revision), panel.refresh) { store.prepare(id) is ProotPreparation.Ready }
+        ?.getOrDefault(false)
+}
+
+/** A popover attached to the header. It does not take height from the editor or
+ * change the reading position when the user moves between its two pages. */
+@Composable
+internal fun HeaderStatusPanel(vm: HubViewModel, panel: WorkspacePanelState, name: String?,
+    connection: ConnectionInfo, anchorBottom: Float) {
     val state by vm.state.collectAsStateWithLifecycle()
     val load by vm.workspaceLoad.collectAsStateWithLifecycle()
     val chat = state.current
     val store = vm.environments
     val revision by store.revision.collectAsStateWithLifecycle()
-    var refresh by remember { mutableIntStateOf(0) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
-
-    // Use the same read-only layout check as the terminal, even with the drawer shut.
-    // An unbound workspace and a pending check have no verdict.
-    val ready = chat.environmentId?.let { id ->
-        panelData(Triple(store, id, revision), refresh) { store.prepare(id) is ProotPreparation.Ready }
-            ?.getOrDefault(false)
-    }
-    val active = panel.active
-    val catalog = if (active) panelData(store to revision, refresh) { store.catalog() } else null
+    val catalog = panelData(store to revision, panel.refresh) { store.catalog() }
     val environment = catalog?.getOrNull()?.environments?.find { it.id == chat.environmentId }
     val available = load == WorkspaceLoad.Ready
-    var destination by remember(chat.id, chat.assistantId, chat.environmentId, active) {
-        mutableStateOf<HostToolPage?>(null)
-    }
-    // The pager can retain its first callback across a rebind. Capture the actual
-    // destination state for this binding, not an equal reference to a local function.
+    var destination by remember(chat.id, chat.assistantId, chat.environmentId) { mutableStateOf<HostToolPage?>(null) }
     val show: (HostToolPage) -> Unit = { if (panel.interactive) destination = it }
-    val pager = if (active) key(panel) { rememberPagerState(initialPage = panel.initialPage) { 2 } } else null
-    val gripScale = remember { mutableFloatStateOf(1f) }
-    val top = WindowInsets.statusBars
-    val window = LocalWindowInfo.current
     val colors = MaterialTheme.colorScheme
-    val fill = if (colors.darkChatPanel) HubStyle.DarkChatInset else colors.surfaceContainerHighest
-    val stripCovered = coveringPanel != null || pickerCover > 0f
-    if (active && pickerCover >= 1f) SideEffect { panel.finishCoveredClose() }
-    if (active && !stripCovered) ChatModelPickerBack(panel::close)
-    Layout(modifier = modifier.fillMaxWidth(), content = {
-        CompositionLocalProvider(LocalGripScale provides gripScale) {
-            Box(Modifier.behindToolsPage(stripCovered)) {
-                StatusStrip(name, ready, connection, panel, pager, fill, if (active) panel.statusSurface(stripInput) else stripInput)
-                if (stripCovered) BlockPanelTouches(Modifier.matchParentSize())
+    val blue = LocalMessageStyle.current.blueGlassHeader
+    val fill = when {
+        !colors.darkChatPanel -> colors.surfaceContainerHighest
+        blue -> Color(0xFF1B2B3E)
+        else -> HubStyle.DarkChatInset
+    }
+    val edge = if (blue) Color(0x405E9FD1) else colors.onSurface.copy(alpha = .12f)
+    val density = LocalDensity.current
+    var top by remember { mutableFloatStateOf(0f) }
+    if (panel.expanded) ChatModelPickerBack(panel::close)
+    Box(Modifier.fillMaxSize().onGloballyPositioned { top = it.positionInRoot().y }
+        .padding(top = with(density) { (anchorBottom - top).coerceAtLeast(0f).toDp() } + 6.dp,
+            start = 10.dp, end = 10.dp, bottom = 6.dp), contentAlignment = Alignment.TopCenter) {
+        val shape = RoundedCornerShape(20.dp)
+        Surface(Modifier.widthIn(max = 440.dp).fillMaxWidth().graphicsLayer { alpha = panel.surfaceAlpha }
+            .border(.67.dp, edge, shape), shape = shape, color = fill, shadowElevation = 5.dp) {
+            Column(Modifier.fillMaxWidth()) {
+                StatusHeading(panel, name, connection)
+                WorkspaceSettings(panel, panel.pager, connection, fill) {
+                    WorkspaceActions(available, canChoose = catalog != null, selected = environment != null,
+                        filesAllowed = !chat.panelActionsDenied, show = show)
+                }
             }
-            Box { editor() }
-        }
-        if (pager != null && pickerCover < 1f) WorkspaceSettings(panel, pager, connection, fill, pickerCover) {
-            WorkspaceActions(available, canChoose = catalog != null, selected = environment != null,
-                filesAllowed = !chat.panelActionsDenied, show = show)
-        }
-    }) { children, limits ->
-        val expandedWidth = limits.maxWidth + 2 * extraInset.roundToPx().coerceAtLeast(0)
-        gripScale.floatValue = limits.maxWidth.toFloat() / expandedWidth.coerceAtLeast(1)
-        val overlap = StripOverlap.roundToPx()
-        val handle = children[0].measure(limits)
-        val fullStrip = (handle.height - overlap).coerceAtLeast(0)
-        // Tools and models cover the strip as the shell grows. Measure their final
-        // height without a reservation, so the travel stays constant during a drag.
-        val slideUnder = (fullStrip * pickerCover).roundToInt()
-        val reserved = if (coveringPanel == null) fullStrip - slideUnder else 0
-        val capsule = children[1].measure(limits.copy(maxHeight = (limits.maxHeight - reserved).coerceAtLeast(0)))
-        val covered = maxOf(slideUnder, coveringPanel?.let { (maxOf(fullStrip.toFloat(), it.dragTravel) * it.progress).roundToInt() } ?: 0)
-        val strip = (fullStrip - covered).coerceIn(0, (limits.maxHeight - capsule.height).coerceAtLeast(0))
-        val base = strip + capsule.height
-        val topInset = maxOf(top.getTop(this) + 8.dp.roundToPx(), window.containerSize.height / 8)
-        val available = (limits.maxHeight - topInset).coerceAtLeast(base)
-        // Keep a normal draft docked. A taller picker can slide below the viewport,
-        // leaving at least half of a short window for the scrollable settings.
-        val keep = minOf(capsule.height, 216.dp.roundToPx(), (available - strip) / 2)
-        val room = available - strip - keep
-        val settings = children.getOrNull(2)?.measure(limits.copy(maxHeight = room + overlap))
-        val slide = ((settings?.height ?: 0) - overlap).coerceAtLeast(0)
-        val height = (base + slide).coerceAtMost(available)
-        layout(limits.maxWidth, height) {
-            if (strip > 0) handle.placeWithLayer(0, 0) { alpha = strip.toFloat() / fullStrip }
-            settings?.place(0, strip)
-            capsule.place(0, strip + slide)
         }
     }
     destination?.let { page ->
@@ -248,7 +232,7 @@ internal fun WorkspaceDock(vm: HubViewModel, panel: WorkspacePanelState, name: S
             HostToolDestination(page, vm, chat, catalog?.getOrNull(), environment,
                 onSettings = { show(HostToolPage.Settings) }) {
                 destination = null
-                refresh++
+                panel.refresh++
             }
         }
     }
@@ -256,20 +240,16 @@ internal fun WorkspaceDock(vm: HubViewModel, panel: WorkspacePanelState, name: S
 
 @Composable
 private fun WorkspaceSettings(panel: WorkspacePanelState, pager: PagerState, connection: ConnectionInfo,
-    fill: Color, pickerCover: Float, actions: @Composable () -> Unit) {
+    fill: Color, actions: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val surface = if (colors.darkChatPanel) fill else colors.chatPanelSurface
     val title = stringResource(if (pager.currentPage == 0) R.string.panel_workspace else R.string.status_connection)
     val interactive = panel.interactive
     MaterialTheme(colorScheme = toolPanelScheme()) {
-        Box(panel.statusSurface(Modifier.fillMaxWidth().padding(horizontal = StripInset)).clipToBounds()
-            .graphicsLayer { alpha = panel.surfaceAlpha }.background(fill)
+        Box(panel.statusSurface(Modifier.fillMaxWidth()).clipToBounds()
             .layout { child, limits ->
-                val overlap = StripOverlap.roundToPx()
-                val content = child.measure(limits.copy(maxHeight = (limits.maxHeight - overlap).coerceAtLeast(0)))
-                // The status rows leave with their header when the floating selector takes its place.
-                val revealed = minOf(panel.reveal(content.height), (content.height * (1f - pickerCover)).roundToInt())
-                layout(content.width, revealed + overlap) { content.place(0, 0) }
+                val content = child.measure(limits)
+                layout(content.width, panel.reveal(content.height)) { content.place(0, 0) }
             }.testTag("workspace-page")
             .semantics { paneTitle = title }) {
             HorizontalPager(pager, Modifier.fillMaxWidth().testTag("status-pages"),

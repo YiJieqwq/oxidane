@@ -238,7 +238,7 @@ class ComposerModeSwitchTest {
                     val sourceMode = screen.runOnIdle { store.state.value.current.mode }
                     val title = "${mode.name} $suffix"
                     val row = hasText(title) and hasContentDescription(mode.name) and hasClickAction()
-                    screen.onNodeWithContentDescription("打开侧栏").performTouchInput { click(center) }
+                    screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performTouchInput { click(center) }
                     await("drawer fully open $sourceMode -> $mode row ${id.take(8)}") {
                         val (visible, width) = sheetExposure() ?: return@await false
                         width > 0 && visible >= width - 1f && screen.onNode(row).isDisplayed()

@@ -14,12 +14,16 @@ internal class ChatEdgeBrushes(private val background: Color) {
 
     fun top(bands: ChatFadeBands): Brush {
         val previous = topBands
-        if (previous == null || previous.topLength != bands.topLength || previous.headerStop != bands.headerStop) {
+        if (previous == null || previous.floatingPills != bands.floatingPills || previous.topLength != bands.topLength || previous.headerStop != bands.headerStop) {
             val header = bands.headerStop
-            topGradient = Brush.verticalGradient(
+            // The chat controls carry their own contrast. Protect the status icons,
+            // then fade out by the bottom of the capsules, before the first full line.
+            topGradient = if (bands.floatingPills) Brush.verticalGradient(
+                0f to background.copy(alpha = .74f), header * .4f to background.copy(alpha = .54f),
+                header * .76f to background.copy(alpha = .18f), header to background.copy(alpha = .04f),
+                1f to clear, endY = bands.topLength,
+            ) else Brush.verticalGradient(
                 0f to background, header * .45f to background.copy(alpha = .94f),
-                // The title floats on the page. Keep the text behind it subdued, then
-                // resume the normal fade just below the header.
                 header * .88f to background.copy(alpha = .90f),
                 header to background.copy(alpha = ChatEdgeFade.HeaderEdgeAlpha),
                 (header + (1f - header) * ChatEdgeFade.TopTailStop) to background.copy(alpha = ChatEdgeFade.TopTailAlpha),
@@ -32,13 +36,12 @@ internal class ChatEdgeBrushes(private val background: Color) {
 
     fun bottom(bands: ChatFadeBands, viewportHeight: Float): Brush {
         val previous = bottomBands
-        if (previous == null || bottomViewportHeight != viewportHeight || previous.bottomLength != bands.bottomLength ||
+        if (previous == null || previous.floatingPills != bands.floatingPills || bottomViewportHeight != viewportHeight || previous.bottomLength != bands.bottomLength ||
             previous.capsuleTopStop != bands.capsuleTopStop || previous.capsuleBottomStop != bands.capsuleBottomStop) {
             val stops = buildList {
                 add(0f to clear)
-                // The first line of the dock is transparent while its pages are closed.
-                add(bands.capsuleTopStop to background.copy(alpha = .82f))
-                add(bands.capsuleBottomStop to background.copy(alpha = .88f))
+                add(bands.capsuleTopStop to background.copy(alpha = if (bands.floatingPills) .26f else .82f))
+                add(bands.capsuleBottomStop to background.copy(alpha = if (bands.floatingPills) .64f else .88f))
                 if (bands.capsuleBottomStop < 1f) add(1f to background)
             }
             bottomGradient = Brush.verticalGradient(

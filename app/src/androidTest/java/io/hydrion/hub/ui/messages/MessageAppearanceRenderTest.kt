@@ -138,7 +138,7 @@ class MessageAppearanceRenderTest {
             frosted.getOrDefault(parseColor(assistant.background), 0) < frosted.values.sum() / 4)
 
         apply(style)
-        screen.onNodeWithContentDescription("打开侧栏").performClick()
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
         screen.onNodeWithTag("drawer-settings").performClick()
         screen.onNodeWithText(screen.activity.getString(io.hydrion.hub.R.string.settings_style)).performScrollTo().performClick()
         assertInk(pixels("message-user-bubble"), user.background, user.border, user.text)

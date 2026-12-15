@@ -135,8 +135,8 @@ internal fun ChatComposerLayers(
         val bar = subcompose(WorkspaceLayer.Composer, composer).single()
             .measure(contentLimits.copy(minWidth = 0, minHeight = 0))
         val editorTop = limits.maxHeight - bar.height
-        // Folding the status strip to make room for the floating picker must not move the
-        // reading viewport, including during the handoff to the full model browser.
+        // Keep the reading viewport stationary while handing off to the floating picker
+        // and then to the full model browser.
         val timelineBottom = if (entryImePx != null) pageSlot.lastTimelineBottomPx ?: editorTop
             else dockReturn?.measure(editorTop) ?: editorTop
         val timelineDock = (limits.maxHeight - timelineBottom).coerceIn(0, limits.maxHeight)

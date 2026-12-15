@@ -7,9 +7,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
@@ -17,42 +15,37 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.lerp
+import androidx.compose.ui.unit.sp
 import io.hydrion.hub.R
 import io.hydrion.hub.ui.PageIndicator
 import io.hydrion.hub.ui.behindToolsPage
-import io.hydrion.hub.ui.theme.HubStyle
+import io.hydrion.hub.ui.chrome.ChatHeaderLayout
 import io.hydrion.hub.ui.messages.LocalMessageStyle
-import io.hydrion.hub.ui.messages.timelineScheme
+import io.hydrion.hub.ui.messages.MessageTone
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.roundToInt
-
-private const val EnvironmentShare = .55f
 
 private fun Density.releasePanel(panel: WorkspacePanelState, velocityY: Float) {
-    panel.settle(-velocityY, 700.dp.toPx(), 42.dp.toPx())
+    panel.settle(velocityY, 700.dp.toPx(), 42.dp.toPx())
 }
 
 // During close the controls are inert. Pin the surface on down, before touch slop,
@@ -77,7 +70,7 @@ internal fun WorkspacePanelState.statusSurface(modifier: Modifier): Modifier = t
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val point = event.changes.singleOrNull() ?: break
                 if (closingPointer != down.id || point.id != down.id || point.isConsumed) break
-                // Both points use this frame's local coordinates, even as the strip moves.
+                // Both points use this frame's local coordinates, even as the panel moves.
                 val delta = point.positionChange()
                 motion += delta
                 velocity.addPointerInputChange(point)
@@ -91,8 +84,8 @@ internal fun WorkspacePanelState.statusSurface(modifier: Modifier): Modifier = t
                     if (motion.getDistance() <= viewConfiguration.touchSlop) continue
                     if (abs(motion.x) >= abs(motion.y)) break
                     dragging = true
-                    pull(-motion.y)
-                } else pull(-delta.y)
+                    pull(motion.y)
+                } else pull(delta.y)
             }
         } finally {
             if (closingPointer == down.id) close()
@@ -102,127 +95,107 @@ internal fun WorkspacePanelState.statusSurface(modifier: Modifier): Modifier = t
 
 @Composable
 internal fun Modifier.pullStatusPanel(panel: WorkspacePanelState, enabled: Boolean = true,
-    onStart: (Float) -> Unit = {}): Modifier {
+    onStart: () -> Unit = {}): Modifier {
     val density = LocalDensity.current
-    return draggable(rememberDraggableState { panel.pull(-it) }, Orientation.Vertical, enabled = enabled,
-        onDragStarted = { onStart(it.x) },
+    return draggable(rememberDraggableState { panel.pull(it) }, Orientation.Vertical, enabled = enabled,
+        onDragStarted = { onStart() },
         onDragStopped = { velocity -> density.releasePanel(panel, velocity) })
 }
 
+/** Separate targets in the second line, sharing the same panel and page state.
+ * The title and avatar above retain their conversation overview action. */
 @Composable
-internal fun StatusStrip(name: String?, ready: Boolean?, connection: ConnectionInfo,
-    panel: WorkspacePanelState, pager: PagerState?, fill: Color, input: Modifier) {
-    val colors = MaterialTheme.colorScheme
+internal fun HeaderStatus(name: String?, ready: Boolean?, connection: ConnectionInfo,
+    panel: WorkspacePanelState, room: Dp, onEnter: () -> Unit) {
     val label = name ?: stringResource(R.string.panel_unbound)
     val work = stringResource(R.string.panel_work)
     val status = ready?.let { stringResource(if (it) R.string.workspace_ready else R.string.workspace_error) }
     val network = stringResource(R.string.status_connection)
     val link = stringResource(connection.state.label)
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val direction = if (rtl) 1f else -1f
-    val scope = rememberCoroutineScope()
-    val open = panel.interactive
+    val style = LocalMessageStyle.current
+    val ink = when {
+        style.tone != MessageTone.Dark -> if (style.blueGlassHeader) Color(0xFF405F7B) else Color(0xFF555B63)
+        style.blueGlassHeader -> Color(0xFFA6B6C7)
+        else -> Color(0xFFB1B2B6)
+    }
+    @Composable fun Modifier.target(page: Int): Modifier = keepToolEditorFocus()
+        .pullStatusPanel(panel) { onEnter(); panel.startAt(page) }
+        .clickable(role = Role.Button) {
+            onEnter()
+            if (panel.expanded && panel.pager.currentPage == page) panel.close() else panel.open(page)
+        }
+    val measurer = rememberTextMeasurer()
+    val compact = room < ChatHeaderLayout.CompactTextWidth
+    val detail = LocalTextStyle.current.copy(fontSize = if (compact) 12.sp else 13.5.sp,
+        lineHeight = if (compact) 16.sp else 18.sp, letterSpacing = 0.sp)
     val density = LocalDensity.current
-    val width = remember { mutableIntStateOf(0) }
-    val page = pager?.currentPage ?: 0
-    val fraction = pager?.let { (-it.getOffsetDistanceInPages(0)).coerceIn(0f, 1f) } ?: 0f
-    // Keep the initial contact, the live drag and the tap boundary on the same split.
-    val horizontal = rememberDraggableState { pager?.dispatchRawDelta(it * direction) }
-    val reveal = panel.progress
-    val restingInk = if (colors.darkChatPanel) Color(0xFF9C9FA6) else timelineScheme(LocalMessageStyle.current.tone).onSurfaceVariant
-    val panelInk = if (colors.darkChatPanel) HubStyle.DarkChatInk else colors.onSurface
-    Surface(modifier = Modifier.fillMaxWidth().padding(horizontal = StripInset).then(input).padding(bottom = StripOverlap),
-        color = fill.copy(alpha = panel.surfaceAlpha), contentColor = lerpColor(restingInk, panelInk, reveal),
-        shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp)) {
-        Box(Modifier.fillMaxWidth().heightIn(min = EnvironmentStripHeight)
-            .testTag("composer-environment").keepToolEditorFocus()
-            .onSizeChanged { width.intValue = it.width }
-            .pullStatusPanel(panel) { x ->
-                val origin = if (rtl) width.intValue - x else x
-                panel.startAt(if (origin < width.intValue * EnvironmentShare) 0 else 1)
-            }
-            .draggable(horizontal, Orientation.Horizontal, enabled = open, onDragStopped = { velocity ->
-                if (pager != null) {
-                    val target = if (abs(velocity) > with(density) { 700.dp.toPx() })
-                        (if (velocity * direction > 0f) 1 else 0) else pager.currentPage
-                    pager.animateScrollToPage(target)
-                }
-            })
-            .semantics {
-                if (page == 0) {
-                    contentDescription = "$work, $label"
-                    if (status != null) stateDescription = status
-                } else {
-                    contentDescription = "$network, ${connection.mode}"
-                    stateDescription = link
-                }
-                if (panel.expanded) collapse { panel.close(); true }
-                else expand { panel.open(); true }
-            }, contentAlignment = Alignment.Center) {
-            SlidingLabels(panel, fraction, label, ready, connection)
-            if (pager == null) {
-                Row(Modifier.matchParentSize()) {
-                    Box(Modifier.weight(EnvironmentShare).fillMaxHeight().testTag("status-environment")
-                        .keepToolEditorFocus().clickable(role = Role.Button) { panel.open(0) }
-                        .semantics {
-                            contentDescription = "$work, $label"
-                            if (status != null) stateDescription = status
-                        })
-                    Box(Modifier.weight(1f - EnvironmentShare).fillMaxHeight().testTag("status-network")
-                        .keepToolEditorFocus().clickable(role = Role.Button) { panel.open(1) }
-                        .semantics { contentDescription = "$network, ${connection.mode}"; stateDescription = link })
-                }
-            } else {
-                Row(Modifier.matchParentSize().behindToolsPage(!open).graphicsLayer {
-                    alpha = ((panel.progress - .45f) / .55f).coerceIn(0f, 1f)
-                }, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(44.dp, EnvironmentStripHeight).testTag("status-back").keepToolEditorFocus()
-                        .clip(CircleShape).clickable(enabled = open, role = Role.Button) { panel.close() },
-                        contentAlignment = Alignment.Center) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.status_close), Modifier.size(18.dp))
-                    }
-                    PageIndicator("status-indicator", if (page == 0) network else work, fraction,
-                        Modifier.size(46.dp, EnvironmentStripHeight)) {
-                        if (panel.interactive) scope.launch { pager.animateScrollToPage(1 - page) }
-                    }
-                }
-            }
+    fun textWidth(text: String) = with(density) {
+        measurer.measure(text, style = detail, maxLines = 1).size.width.toDp()
+    }
+    // Keep status first. Both icons, their gaps and the touch padding are part of the budget.
+    val budget = (room - 2.dp).coerceAtLeast(0.dp)
+    val minName = minOf(44.dp, budget / 2)
+    val visibleName = if (name == null && textWidth(label) + 25.dp > budget * .55f)
+        stringResource(R.string.header_unbound_short) else label
+    val nameWidth = (textWidth(visibleName) + 25.dp).coerceIn(minName, budget * .55f)
+    val extended = "$link · ${connection.mode}"
+    val showProtocol = connection.state != LinkState.Unavailable && connection.state != LinkState.Local &&
+        connection.state != LinkState.Opening && nameWidth + 23.dp + textWidth(extended) <= budget
+    val caption = when {
+        showProtocol -> extended
+        !compact && nameWidth + 23.dp + textWidth(link) <= budget -> link
+        connection.state == LinkState.Local -> stringResource(R.string.header_local_short)
+        connection.state == LinkState.Pending -> stringResource(R.string.header_pending_short)
+        connection.state == LinkState.Closed -> stringResource(R.string.header_closed_short)
+        else -> link
+    }
+    val maxName = minOf(nameWidth, (budget - 23.dp - textWidth(caption)).coerceAtLeast(minName))
+    CompositionLocalProvider(LocalContentColor provides ink, LocalTextStyle provides detail) {
+        Row(panel.statusSurface(Modifier.fillMaxWidth().testTag("header-status")),
+            verticalAlignment = Alignment.CenterVertically) {
+            WorkspaceLabel(visibleName, ready,
+                Modifier.widthIn(min = minName, max = maxName)
+                    .testTag("status-environment").target(0).semantics {
+                        contentDescription = "$work, $label"
+                        if (status != null) stateDescription = status
+                    }.padding(end = 6.dp))
+            ConnectionLabel(connection, caption, Modifier.weight(1f).testTag("status-network")
+                .target(1).semantics { contentDescription = "$network, ${connection.mode}"; stateDescription = link }
+                .padding(start = 5.dp))
         }
     }
 }
 
-/** Reposition the actual label as a single unit. A long name can grow into the centre,
- * but never into the back button or the page switch. Hidden labels have no hit boxes. */
 @Composable
-private fun SlidingLabels(panel: WorkspacePanelState, page: Float, label: String, ready: Boolean?, info: ConnectionInfo) {
-    Layout(content = {
-        WorkspaceLabel(label, ready, Modifier.testTag("workspace-label"))
-        ConnectionLabel(info, Modifier.testTag("connection-label"))
-    }, modifier = Modifier.fillMaxWidth().clipToBounds().clearAndSetSemantics { }) { children, limits ->
-        val width = limits.maxWidth
-        val reveal = panel.progress
-        // Vacate the opposite side before expanding a long name into that space.
-        val travel = ((reveal - .22f) / .78f).coerceIn(0f, 1f)
-        val split = (width * EnvironmentShare).roundToInt()
-        val inset = 6.dp.roundToPx()
-        val safeWidth = (width - 2 * 48.dp.roundToPx()).coerceAtLeast(0)
-        val content = children.mapIndexed { index, child ->
-            val room = (if (index == 0) split else width - split) - inset - 3.dp.roundToPx()
-            child.measure(limits.copy(minWidth = 0, maxWidth = lerp(room.coerceAtLeast(0), safeWidth, travel)))
-        }
-        val height = content.maxOf { it.height }
-        layout(width, height) {
-            content.forEachIndexed { index, child ->
-                // Move the outgoing caption clear before the next one occupies the centre.
-                val offPage = (abs(index - page) * 2f).coerceAtMost(1f)
-                val opacity = 1f - offPage * (reveal * 4.55f).coerceAtMost(1f)
-                if (opacity > 0f) {
-                    val side = if (index == 0) inset else width - inset - child.width
-                    val middle = (width - child.width) / 2
-                    val drift = (index - page) * 22.dp.toPx() * reveal
-                    val x = lerp(side, middle, travel) + drift.roundToInt()
-                    child.placeRelativeWithLayer(x, (height - child.height) / 2) { alpha = opacity }
-                }
+internal fun StatusHeading(panel: WorkspacePanelState, name: String?, connection: ConnectionInfo) {
+    val pager = panel.pager
+    val page = pager.currentPage
+    val label = if (page == 0) name ?: stringResource(R.string.panel_unbound) else connection.mode
+    val other = stringResource(if (page == 0) R.string.status_connection else R.string.panel_work)
+    val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1f else -1f
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val open = panel.interactive
+    val horizontal = rememberDraggableState { pager.dispatchRawDelta(it * direction) }
+    Box(panel.statusSurface(Modifier.fillMaxWidth().padding(horizontal = 2.dp).testTag("status-heading")).keepToolEditorFocus()
+        .pullStatusPanel(panel)
+        .draggable(horizontal, Orientation.Horizontal, enabled = open, onDragStopped = { velocity ->
+            val target = if (abs(velocity) > with(density) { 700.dp.toPx() })
+                (if (velocity * direction > 0f) 1 else 0) else pager.currentPage
+            pager.animateScrollToPage(target)
+        }).semantics { collapse { panel.close(); true } }, contentAlignment = Alignment.Center) {
+        Text(label, Modifier.padding(horizontal = 50.dp).testTag("status-title"),
+            maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, lineHeight = 19.sp)
+        Row(Modifier.fillMaxWidth().behindToolsPage(!open),
+            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(44.dp, 38.dp).testTag("status-back").keepToolEditorFocus()
+                .clip(CircleShape).clickable(enabled = open, role = Role.Button) { panel.close() },
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.status_close), Modifier.size(18.dp))
+            }
+            PageIndicator("status-indicator", other, (-pager.getOffsetDistanceInPages(0)).coerceIn(0f, 1f),
+                Modifier.size(46.dp, 38.dp)) {
+                if (panel.interactive) scope.launch { pager.animateScrollToPage(1 - page) }
             }
         }
     }

@@ -71,6 +71,14 @@ fun MessageStyleSettings(onBack: () -> Unit) {
                 .padding(top = 8.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(R.string.header_style), Modifier.align(Alignment.CenterVertically).padding(start = 4.dp),
+                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                StyleTabs(stringResource(R.string.header_gray), stringResource(R.string.header_glass), style.blueGlassHeader) { blue ->
+                    store.update { it.copy(blueGlassHeader = blue) }
+                }
+            }
             SettingsCard {
                 Column(Modifier.selectableGroup()) {
                     CardMaterial.entries.forEach { material ->

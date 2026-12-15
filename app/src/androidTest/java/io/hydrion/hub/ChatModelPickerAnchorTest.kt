@@ -90,7 +90,7 @@ class ChatModelPickerAnchorTest {
         screen.runOnIdle { vm.setDraft(draft) }
         try {
             screen.runOnIdle { vm.newConversation() }
-            screen.onNodeWithContentDescription("打开侧栏").performClick()
+            screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
             screen.onNode(hasText(title) and hasContentDescription("Chat") and hasClickAction()).performClick()
             editor.assertIsNotFocused().assertTextEquals(draft)
             line.performTouchInput { click(center) }

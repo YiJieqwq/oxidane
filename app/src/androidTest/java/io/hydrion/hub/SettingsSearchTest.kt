@@ -28,7 +28,7 @@ class SettingsSearchTest {
     @get:Rule val screen = createAndroidComposeRule<MainActivity>()
 
     private fun openSettings() {
-        screen.onNodeWithContentDescription("打开侧栏").performClick()
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
         val chat = screen.onNodeWithTag("drawer-new-chat").assertIsDisplayed()
         val avatar = screen.onNodeWithTag("drawer-settings").assertIsDisplayed()
         assertEquals(chat.fetchSemanticsNode().boundsInRoot.center.y, avatar.fetchSemanticsNode().boundsInRoot.center.y, 1f)
@@ -192,7 +192,7 @@ class SettingsSearchTest {
         assertSearchClosed()
 
         screen.onNodeWithContentDescription(screen.activity.getString(R.string.settings_back)).performClick()
-        screen.onNodeWithContentDescription("打开侧栏").assertIsDisplayed()
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).assertIsDisplayed()
         search().assertDoesNotExist()
     }
 

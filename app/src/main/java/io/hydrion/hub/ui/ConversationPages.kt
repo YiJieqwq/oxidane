@@ -3,7 +3,6 @@ package io.hydrion.hub.ui
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
@@ -85,19 +84,17 @@ internal class ChatSwipeOwner(private val pager: PagerState) {
  * On the detail pages the pager owns the ordinary bidirectional drag. */
 @Composable
 internal fun Modifier.chatPageSwipe(pager: PagerState, enabled: Boolean): Modifier {
-    if (!enabled) return this
     val scope = rememberCoroutineScope()
     val label = stringResource(R.string.conversation_timeline)
     return semantics {
-        if (pager.currentPage == 0) customActions = listOf(CustomAccessibilityAction(label) { scope.launch { pager.animateScrollToPage(1) }; true })
-    }.chatPageDrag(pager)
+        if (enabled && pager.currentPage == 0) customActions = listOf(CustomAccessibilityAction(label) { scope.launch { pager.animateScrollToPage(1) }; true })
+    }.chatPageDrag(pager, enabled)
 }
 
-// The narrow environment strip covers part of the page. Keep the release threshold relative
-// to the page, and leave the page's accessibility action on the scaffold only.
+// Keep the recognizer attached while a downward pull on the header opens status details.
+// Disabling paging must not cancel the vertical pointer stream inside the scaffold.
 @Composable
-internal fun Modifier.chatPageDrag(pager: PagerState, enabled: Boolean = true): Modifier {
-    // Removing this parent node mid-drag would also cancel the strip's vertical gesture.
+private fun Modifier.chatPageDrag(pager: PagerState, enabled: Boolean): Modifier {
     val canStart by rememberUpdatedState(enabled)
     val sign = if (LocalLayoutDirection.current == LayoutDirection.Ltr) -1f else 1f
     return pointerInput(pager, sign) {
@@ -105,11 +102,7 @@ internal fun Modifier.chatPageDrag(pager: PagerState, enabled: Boolean = true): 
             val motion = this
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
-                if (!canStart) {
-                    // A horizontal stroke on a covered strip should not turn into a click.
-                    awaitHorizontalTouchSlopOrCancellation(down.id) { pointer, _ -> pointer.consume() }
-                    return@awaitEachGesture
-                }
+                if (!canStart) return@awaitEachGesture
                 if (pager.currentPage != 0 || pager.isScrollInProgress) return@awaitEachGesture
                 var travel = Offset.Zero
                 val tracker = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
@@ -153,7 +146,7 @@ internal fun Modifier.chatPageDrag(pager: PagerState, enabled: Boolean = true): 
 
 @Composable
 internal fun ConversationPages(pager: PagerState, pagerSwipeEnabled: Boolean, bars: PaddingValues,
-    timeline: @Composable () -> Unit, chat: @Composable () -> Unit) {
+    modifier: Modifier = Modifier, timeline: @Composable () -> Unit, chat: @Composable () -> Unit) {
     val reading = remember(pager) {
         ConversationReadingPosition { pager.settledPage == 1 && !pager.isScrollInProgress }
     }
@@ -165,14 +158,14 @@ internal fun ConversationPages(pager: PagerState, pagerSwipeEnabled: Boolean, ba
         }
     }
     CompositionLocalProvider(LocalConversationReading provides reading) {
-        PageContents(pager, pagerSwipeEnabled, bars, timeline, chat)
+        PageContents(pager, pagerSwipeEnabled, bars, modifier, timeline, chat)
     }
 }
 
 @Composable
 private fun PageContents(pager: PagerState, pagerSwipeEnabled: Boolean, bars: PaddingValues,
-    timeline: @Composable () -> Unit, chat: @Composable () -> Unit) {
-    HorizontalPager(state = pager, modifier = Modifier.fillMaxSize().testTag("conversation-pages"),
+    modifier: Modifier, timeline: @Composable () -> Unit, chat: @Composable () -> Unit) {
+    HorizontalPager(state = pager, modifier = modifier.fillMaxSize().testTag("conversation-pages"),
         beyondViewportPageCount = pager.pageCount - 1,
         userScrollEnabled = pagerSwipeEnabled) { index ->
         Box(Modifier.fillMaxSize()) {

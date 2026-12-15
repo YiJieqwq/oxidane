@@ -96,7 +96,7 @@ class ComposerEffortColorTest {
     }
 
     private fun toggleInAppearance(enable: Boolean) {
-        screen.onNodeWithContentDescription("打开侧栏").performClick()
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
         screen.onNodeWithTag("drawer-settings").performClick()
         screen.onNodeWithText(screen.activity.getString(R.string.settings_style)).performScrollTo().performClick()
         val setting = screen.onNode(isToggleable() and hasText("Color-code reasoning effort levels")).performScrollTo()
@@ -107,6 +107,27 @@ class ComposerEffortColorTest {
             .getString("colorCodeReasoningEffort", null))
         assertEquals(enable, MessageStyleStore(app).style.value.colorCodeReasoningEffort)
         repeat(2) { screen.onNodeWithContentDescription(screen.activity.getString(R.string.settings_back)).performClick() }
+    }
+
+    @Test fun headerFinishCanBeSwitchedInAppearanceWithoutChangingTheDraftOrLayout() {
+        val vm = screen.runOnIdle { ViewModelProvider(screen.activity)[HubViewModel::class.java] }
+        screen.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            vm.workspaceLoad.value == WorkspaceLoad.Ready
+        }
+        screen.runOnIdle { vm.setDraft("Garden notes") }
+        val bounds = tag("header-identity").fetchSemanticsNode().boundsInRoot
+        for (glass in listOf(false, true)) {
+            screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
+            screen.onNodeWithTag("drawer-settings").performClick()
+            screen.onNodeWithText(screen.activity.getString(R.string.settings_style)).performScrollTo().performClick()
+            val label = if (glass) R.string.header_glass else R.string.header_gray
+            screen.onNodeWithText(screen.activity.getString(label)).performScrollTo().performClick().assertIsSelected()
+            assertEquals(glass, MessageStyleStore(screen.activity).style.value.blueGlassHeader)
+            repeat(2) { screen.onNodeWithContentDescription(screen.activity.getString(R.string.settings_back)).performClick() }
+            assertEquals("Garden notes", vm.state.value.draft.text)
+            assertEquals(bounds, tag("header-identity").fetchSemanticsNode().boundsInRoot)
+        }
     }
 
     @Test fun appearanceSwitchUpdatesTheComposerAndPersistsBothChoices() {

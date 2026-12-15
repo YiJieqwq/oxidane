@@ -31,7 +31,7 @@ class ModelEditorFlowTest {
     private fun tab(label: String) = ui.onNode(hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
 
     @Test fun editsThreePagesThenCommitsModelAndProviderSeparately() {
-        ui.onNodeWithContentDescription("打开侧栏").performClick()
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.header_sidebar)).performClick()
         ui.onNodeWithTag("drawer-settings").performClick()
         ui.onNodeWithText(ui.activity.getString(io.hydrion.hub.R.string.settings_chat)).performClick()
         ui.onNodeWithContentDescription(ui.activity.getString(R.string.model_settings_add_provider)).performClick()
