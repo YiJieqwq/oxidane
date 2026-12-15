@@ -513,7 +513,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         assertEquals(initialMore, rect("header-more-icon").center)
         tag("header-new-icon").assertDoesNotExist()
         frame("parked-7-settled")
-        tag("conversation-chip").performClick()
+        tag("conversation-chip").performSemanticsAction(SemanticsActions.OnLongClick)
         tag("context-window").assertIsDisplayed()
         back()
         tag("header-previous-page").performClick()
@@ -563,6 +563,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
                     screen.waitForIdle()
                 }
                 tag("context-window").assertDoesNotExist()
+                tag("thread-profile").assertDoesNotExist()
                 tag("thread-timeline").assertDoesNotExist()
                 assertEquals(dock, rect("composer-capsule"))
 

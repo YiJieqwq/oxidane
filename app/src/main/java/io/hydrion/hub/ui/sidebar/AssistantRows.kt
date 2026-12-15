@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.colorResource
@@ -37,27 +38,32 @@ import io.hydrion.hub.ui.theme.HubShapes
 
 @Composable
 internal fun AssistantAvatar(assistant: LocalAssistant, size: Dp = 32.dp) {
-    if (assistant.id == LocalAssistant.Default.id && assistant.avatarText.isBlank()) {
-        // Match the launcher's white mask and crop its 108dp adaptive layer to the visible 72dp.
-        Box(Modifier.size(size).clip(CircleShape).background(colorResource(R.color.ic_launcher_background)),
-            contentAlignment = Alignment.Center) {
-            Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.requiredSize(size * 1.5f))
-        }
+    val colors = MaterialTheme.colorScheme
+    val backing = if (assistant.hasAppMark) Modifier.background(colorResource(R.color.ic_launcher_background))
+        else Modifier.background(colors.primary.copy(alpha = 0.15f))
+            .border(0.5.dp, colors.onSurface.copy(alpha = if (colors.surface.luminance() < 0.5f) 0.24f else 0.12f), CircleShape)
+    Box(Modifier.size(size).clip(CircleShape).then(backing), contentAlignment = Alignment.Center) {
+        AssistantMark(assistant, size)
+    }
+}
+
+internal val LocalAssistant.hasAppMark get() = id == LocalAssistant.Default.id && avatarText.isBlank()
+
+@Composable
+internal fun AssistantMark(assistant: LocalAssistant, size: Dp, ink: Color = MaterialTheme.colorScheme.primary) {
+    if (assistant.hasAppMark) {
+        // Crop the 108dp adaptive layer to its visible 72dp.
+        Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.requiredSize(size * 1.5f))
         return
     }
-    val colors = MaterialTheme.colorScheme
     val initial = remember(assistant.name, assistant.avatarText) {
         if (assistant.avatarText.isNotBlank()) return@remember assistant.avatarText
         val chars = BreakIterator.getCharacterInstance()
         chars.setText(assistant.name)
         assistant.name.substring(0, chars.following(0))
     }
-    Box(Modifier.size(size).clip(CircleShape).background(colors.primary.copy(alpha = 0.15f))
-        .border(0.5.dp, colors.onSurface.copy(alpha = if (colors.surface.luminance() < 0.5f) 0.24f else 0.12f), CircleShape),
-        contentAlignment = Alignment.Center) {
-        Text(initial, maxLines = 1, fontSize = (size.value * 13.5f / 32f).sp, fontWeight = FontWeight.Medium, color = colors.primary,
-            modifier = Modifier.clearAndSetSemantics { })
-    }
+    Text(initial, maxLines = 1, fontSize = (size.value * 13.5f / 32f).sp, fontWeight = FontWeight.Medium, color = ink,
+        modifier = Modifier.clearAndSetSemantics { })
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)

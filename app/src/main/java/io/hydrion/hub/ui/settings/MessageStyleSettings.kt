@@ -79,6 +79,8 @@ fun MessageStyleSettings(onBack: () -> Unit) {
                     store.update { it.copy(blueGlassHeader = blue) }
                 }
             }
+            Text(stringResource(R.string.message_bubble_material), Modifier.padding(start = 4.dp),
+                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             SettingsCard {
                 Column(Modifier.selectableGroup()) {
                     CardMaterial.entries.forEach { material ->

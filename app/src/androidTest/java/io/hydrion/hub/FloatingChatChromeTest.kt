@@ -135,7 +135,7 @@ class FloatingChatChromeTest {
             input.assertIsFocused()
             assertEquals(keyboard, imeHeight())
             assertEquals(expanded, bounds("composer-capsule"))
-            screen.onNodeWithContentDescription(screen.activity.getString(R.string.panel_open_toolbox)).assertIsDisplayed()
+            screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_stickers)).assertIsDisplayed()
         }
     }
 
@@ -195,7 +195,7 @@ class FloatingChatChromeTest {
                     frames.all { abs(it.bounds.center.x - start.center.x) <= 1f })
             assertTrue("The moving tool stroke must fade in: $frames", middle.ink in 50 until end.ink - 2)
             assertTrue("The tool must translate within the changing capsule: $frames", middle.glyphX + density < end.glyphX)
-            screen.onNodeWithContentDescription(screen.activity.getString(R.string.panel_open_toolbox)).assertIsDisplayed()
+            screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_stickers)).assertIsDisplayed()
             val peak = Color.red(ExpectedChatToolInk)
             assertTrue("Final tool ink is $peak after its reveal", abs(end.ink - peak) <= 2)
         } finally {

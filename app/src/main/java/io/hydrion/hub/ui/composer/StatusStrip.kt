@@ -102,11 +102,36 @@ internal fun Modifier.pullStatusPanel(panel: WorkspacePanelState, enabled: Boole
         onDragStopped = { velocity -> density.releasePanel(panel, velocity) })
 }
 
-/** Separate targets in the second line, sharing the same panel and page state.
- * The title and avatar above retain their conversation overview action. */
+// A held press can still turn into a pull. Resolve the shortcut on release so the
+// quick panel never jumps to its end while the user is preparing to drag.
+@Composable
+private fun Modifier.holdForQuickPanel(label: String, peek: () -> Unit): Modifier {
+    val onPeek by rememberUpdatedState(peek)
+    return semantics { onLongClick(label) { onPeek(); true } }.pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(pass = PointerEventPass.Initial)
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val point = event.changes.singleOrNull() ?: break
+                if (point.id != down.id || point.isConsumed ||
+                    (point.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                if (!point.pressed) {
+                    if (event.type == PointerEventType.Release &&
+                        point.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) {
+                        point.consume()
+                        onPeek()
+                    }
+                    break
+                }
+            }
+        }
+    }
+}
+
+/** Tap for the full profile. Long press or pull for a quick look above the live editor. */
 @Composable
 internal fun HeaderStatus(name: String?, ready: Boolean?, connection: ConnectionInfo,
-    panel: WorkspacePanelState, room: Dp, onEnter: () -> Unit) {
+    panel: WorkspacePanelState, room: Dp, onProfile: ((Int) -> Unit)? = null, onEnter: () -> Unit) {
     val label = name ?: stringResource(R.string.panel_unbound)
     val work = stringResource(R.string.panel_work)
     val status = ready?.let { stringResource(if (it) R.string.workspace_ready else R.string.workspace_error) }
@@ -118,12 +143,20 @@ internal fun HeaderStatus(name: String?, ready: Boolean?, connection: Connection
         style.blueGlassHeader -> Color(0xFFA6B6C7)
         else -> Color(0xFFB1B2B6)
     }
-    @Composable fun Modifier.target(page: Int): Modifier = keepToolEditorFocus()
-        .pullStatusPanel(panel) { onEnter(); panel.startAt(page) }
-        .clickable(role = Role.Button) {
+    @Composable fun Modifier.target(page: Int): Modifier {
+        val peek = {
             onEnter()
             if (panel.expanded && panel.pager.currentPage == page) panel.close() else panel.open(page)
         }
+        return keepToolEditorFocus().pullStatusPanel(panel) { onEnter(); panel.startAt(page) }
+            .holdForQuickPanel(if (page == 0) work else network, peek)
+            .clickable(role = Role.Button) {
+                if (onProfile == null || panel.active) peek() else {
+                    onEnter()
+                    onProfile(page)
+                }
+            }
+    }
     val measurer = rememberTextMeasurer()
     val compact = room < ChatHeaderLayout.CompactTextWidth
     val detail = LocalTextStyle.current.copy(fontSize = 11.5.sp, lineHeight = 15.sp, letterSpacing = 0.sp)

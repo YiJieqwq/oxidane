@@ -172,7 +172,7 @@ class ComposerDictationDeviceTest {
             assertEquals(listOf(file), vm.state.value.draft.attachments)
             assertTrue(vm.state.value.current.messages.isEmpty())
         }
-        touch(screen.onNodeWithContentDescription(screen.activity.getString(R.string.panel_open_toolbox)).assertIsEnabled())
+        screen.onNodeWithTag("header-more", true).assertIsEnabled().performTouchInput { longClick(center) }
         screen.onNodeWithTag("chat-tools-page").assertIsDisplayed()
         bar.assertDoesNotExist()
         screen.onNodeWithTag("composer-panel-dismiss").performClick()

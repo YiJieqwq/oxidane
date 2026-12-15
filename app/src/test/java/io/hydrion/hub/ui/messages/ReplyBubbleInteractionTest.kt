@@ -669,6 +669,10 @@ class ReplyBubbleInteractionTest {
         screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
         screen.onNodeWithTag("drawer-settings").performClick()
         screen.onNodeWithText(label(R.string.settings_style)).performScrollTo().performClick()
+        // The header finish tabs and the bubble material choices both offer "Solid".
+        val radio = SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.RadioButton)
+        fun chooseMaterial(text: String) = screen.onNode(hasText(text) and hasClickAction() and radio)
+            .performScrollTo().performClick()
         fun choose(text: String) = screen.onNode(hasText(text) and hasClickAction()).performScrollTo().performClick()
         fun pixel(): Int {
             screen.onNodeWithTag("message-user-bubble").performScrollTo()
@@ -679,17 +683,17 @@ class ReplyBubbleInteractionTest {
             Triple("深色", "#020562", "#232426"), Triple("浅色", "#E5EBFF", "#ECF3F5")
         )) {
             choose(tone)
-            choose("纯色")
+            chooseMaterial("纯色")
             val baseline = pixel()
             screen.onNode(hasClickAction() and hasText("背景色") and hasText(automatic)).assertExists()
-            if (tone == "浅色") choose("磨砂玻璃")
+            if (tone == "浅色") chooseMaterial("磨砂玻璃")
             choose("背景色")
             screen.onNodeWithContentDescription("使用 $purple").performScrollTo().performClick()
-            choose("纯色")
+            chooseMaterial("纯色")
             val solid = pixel()
-            choose("磨砂玻璃")
+            chooseMaterial("磨砂玻璃")
             val frosted = pixel()
-            choose("纯色")
+            chooseMaterial("纯色")
             val returned = pixel()
             assertEquals("Automatic $tone", parseColor(automatic), baseline)
             assertEquals("Solid $tone (frosted pixel ${Integer.toHexString(frosted)})", parseColor(purple), solid)
@@ -699,11 +703,12 @@ class ReplyBubbleInteractionTest {
             screen.onNode(hasClickAction() and hasText("背景色") and hasText(purple)).assertExists()
             val selected = if (tone == "深色") MessageTone.Dark else MessageTone.Light
             assertTrue(selected in MessageStyleStore.shared(screen.activity).style.value.chosenUserPalettes)
+            assertTrue("Bubble edits keep the header glass", MessageStyleStore.shared(screen.activity).style.value.blueGlassHeader)
         }
         choose("深色")
-        choose("默认")
+        chooseMaterial("默认")
         assertEquals(parseColor("#303030"), pixel())
-        choose("纯色")
+        chooseMaterial("纯色")
         assertEquals(parseColor("#020562"), pixel())
         open(initial = Conversation(messages = listOf(question)))
         val saved = MessageStyleStore.shared(screen.activity).style.value

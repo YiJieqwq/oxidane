@@ -48,21 +48,23 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+// Robolectric can reuse a process for Applications with different preference directories.
+// Let MainActivity acquire its store from this test's Application, then restore the prior process.
+internal class IsolatedMessageStyles : ExternalResource() {
+    private val instance = MessageStyleStore::class.java.getDeclaredField("instance").apply { isAccessible = true }
+    private var previous: MessageStyleStore? = null
+    override fun before() {
+        previous = instance.get(null) as MessageStyleStore?
+        instance.set(null, null)
+    }
+    override fun after() { instance.set(null, previous) }
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "en-rUS-w393dp-h880dp-xhdpi")
 class ComposerEffortColorTest {
     private val screen = createAndroidComposeRule<MainActivity>()
-    // Robolectric can reuse a process for Applications with different preference directories.
-    // Let MainActivity acquire its store from this test's Application, then restore the prior process.
-    @get:Rule val rules: RuleChain = RuleChain.outerRule(object : ExternalResource() {
-        private val instance = MessageStyleStore::class.java.getDeclaredField("instance").apply { isAccessible = true }
-        private var previous: MessageStyleStore? = null
-        override fun before() {
-            previous = instance.get(null) as MessageStyleStore?
-            instance.set(null, null)
-        }
-        override fun after() { instance.set(null, previous) }
-    }).around(screen)
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(IsolatedMessageStyles()).around(screen)
     private val levels = listOf("Default", "Low", "High")
     private val peak = Color(0xFF924FF7)
     private val gray = Color(0xFFAFAFAF)

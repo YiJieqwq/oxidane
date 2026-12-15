@@ -112,7 +112,7 @@ class ComposerDraftTest {
                 vm.providers.configure(Mode.Chat, deepSeekProvider.models.first().id, emptyMap())
                 vm.setDraft("draft")
             }
-            screen.onNodeWithContentDescription(screen.activity.getString(R.string.panel_open_toolbox)).assertIsEnabled().assertToolInk(enabled = true)
+            screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_stickers)).assertIsNotEnabled().assertHasNoClickAction().assertToolInk(enabled = false)
             screen.onNodeWithContentDescription("发送消息").performClick()
             screen.onNodeWithTag("composer-error").assertIsDisplayed()
             screen.onNodeWithText("API Key", substring = true).assertIsDisplayed()
@@ -131,12 +131,12 @@ class ComposerDraftTest {
     @Test
     fun hidingKeyboardNarrowsComposerButKeepsDraftAndControls() {
         screen.onAllNodes(input).assertCountEquals(1)
-        screen.onNodeWithContentDescription(screen.activity.getString(R.string.panel_open_toolbox)).assertDoesNotExist()
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_stickers)).assertDoesNotExist()
         screen.onNodeWithTag("chat-composer-dictate").assertDoesNotExist()
         screen.onNode(input).performClick()
         waitFor(input and isFocused())
         screen.onNode(input).performTextInput("继续编辑")
-        screen.onNodeWithContentDescription(screen.activity.getString(R.string.panel_open_toolbox)).assertIsDisplayed()
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_stickers)).assertIsDisplayed()
         val microphone = screen.onNodeWithTag("chat-composer-dictate").assertIsDisplayed().assertHasClickAction()
         val editingWidth = screen.onNode(input).fetchSemanticsNode().size.width
 
@@ -145,7 +145,7 @@ class ComposerDraftTest {
         screen.onAllNodes(input).assertCountEquals(1)
         screen.onNode(input).assertTextContains("继续编辑")
         microphone.assertIsDisplayed().assertHasClickAction()
-        screen.onNodeWithContentDescription(screen.activity.getString(R.string.panel_open_toolbox)).assertIsDisplayed()
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_stickers)).assertIsDisplayed()
         screen.onNodeWithTag("chat-model-trigger").assertIsDisplayed().assertHasClickAction()
             .assertContentDescriptionContains(screen.activity.getString(R.string.chat_controls_select_model))
         assertTrue(screen.onNode(input).fetchSemanticsNode().size.width < editingWidth)
@@ -194,7 +194,7 @@ class ComposerDraftTest {
             val tray = screen.onNodeWithTag("draft-attachments")
             tray.performScrollToIndex(0)
             waitFor(hasContentDescription("图片附件"))
-            screen.onNodeWithContentDescription(screen.activity.getString(R.string.panel_open_toolbox)).assertIsDisplayed()
+            screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_stickers)).assertIsDisplayed()
             screen.onNodeWithContentDescription("发送消息").assertIsEnabled()
             screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_remove_draft_attachment, "小图.png")).performSemanticsAction(SemanticsActions.OnClick)
             screen.onNodeWithContentDescription("图片附件").assertDoesNotExist()
@@ -203,7 +203,7 @@ class ComposerDraftTest {
             screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_remove_draft_attachment, "参考图")).performSemanticsAction(SemanticsActions.OnClick)
             screen.onNodeWithText("资料.txt").assertIsDisplayed()
             screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_remove_draft_attachment, "资料.txt")).performSemanticsAction(SemanticsActions.OnClick)
-            screen.onNodeWithContentDescription(screen.activity.getString(R.string.panel_open_toolbox)).assertDoesNotExist()
+            screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_stickers)).assertDoesNotExist()
             screen.onNodeWithContentDescription("发送消息").assertIsNotEnabled()
         } finally {
             file.delete()

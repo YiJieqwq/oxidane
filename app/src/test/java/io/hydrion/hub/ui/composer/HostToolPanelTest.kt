@@ -122,7 +122,7 @@ class HostToolPanelTest {
     }
     private fun waitForText(text: String) = awaitUi { screen.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     private fun open() {
-        screen.onNodeWithContentDescription(label(R.string.panel_open_toolbox)).assertIsEnabled().performClick()
+        screen.onNodeWithTag("header-more", true).assertIsEnabled().performSemanticsAction(SemanticsActions.OnLongClick)
         // The scrolling body exposes its semantics only after the composer finishes opening.
         val page = screen.onNodeWithTag("chat-tools-page")
         awaitUi { page.isDisplayed() }
@@ -138,7 +138,7 @@ class HostToolPanelTest {
     }
 
     private fun workspace() {
-        screen.onNodeWithTag("status-environment", true).assertHasClickAction().performClick()
+        screen.onNodeWithTag("status-environment", true).assertHasClickAction().performSemanticsAction(SemanticsActions.OnLongClick)
         screen.onNodeWithTag("workspace-page", true).assertIsDisplayed()
         screen.onNodeWithTag("chat-tools-page").assertDoesNotExist()
     }
@@ -242,7 +242,7 @@ class HostToolPanelTest {
                 skillFile(noteFiles, owner).update { it.install(skill, null) }
             }
         }
-        screen.onNodeWithTag("conversation-chip").performClick()
+        screen.onNodeWithTag("conversation-chip").performSemanticsAction(SemanticsActions.OnLongClick)
         screen.onNodeWithTag("thread-agent-configuration").performClick()
         screen.onNode(config).assertIsDisplayed()
         selectedTab(R.string.assistant_basic).assertIsDisplayed()
@@ -836,7 +836,7 @@ class HostToolPanelTest {
         fun localSwitch() = screen.onNodeWithTag("panel-switch:AskUser")
         fun openFromComposer() {
             // With no software IME the empty composer is folded. A real draft reveals its toolbar.
-            if (screen.onAllNodesWithContentDescription(label(R.string.panel_open_toolbox)).fetchSemanticsNodes().isEmpty())
+            if (screen.onAllNodesWithContentDescription(label(R.string.chat_stickers)).fetchSemanticsNodes().isEmpty())
                 screen.onNodeWithContentDescription("消息输入框").performTextReplacement("Unsent panel draft")
             open()
         }

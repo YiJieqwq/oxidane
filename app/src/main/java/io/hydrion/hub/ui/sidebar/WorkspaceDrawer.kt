@@ -51,7 +51,7 @@ internal fun WorkspaceDrawer(
         val visible by remember(drawer, widthPx) { derivedStateOf {
             drawer.isOpen || drawer.targetValue == DrawerValue.Open || drawer.currentOffset > -widthPx + 1f
         } }
-        ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = !chat || gesturesEnabled,
+        ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = gesturesEnabled,
             drawerContent = {
                 val edge = if (chat && LocalMessageStyle.current.tone == MessageTone.Dark) Modifier.drawWithContent {
                     drawContent()

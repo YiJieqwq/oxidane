@@ -1,4 +1,5 @@
 <resources>
+    <string name="chat_stickers">贴纸</string>
     <string name="chat_picked_file">附件</string>
     <string name="chat_remove_draft_attachment">移除 %1$s</string>
     <string name="chat_pick_unreadable">部分附件无法读取，请检查原文件和读取权限。</string>

@@ -186,11 +186,23 @@ internal fun workspaceReady(vm: HubViewModel, panel: WorkspacePanelState, id: St
         ?.getOrDefault(false)
 }
 
-/** A popover attached to the header. It does not take height from the editor or
- * change the reading position when the user moves between its two pages. */
+/** The compact pull-down and the full profile use the same gates and destinations. */
+internal class WorkspaceActions(
+    val available: Boolean, val canChoose: Boolean, val selected: Boolean,
+    val filesAllowed: Boolean, val show: (HostToolPage) -> Unit,
+) {
+    fun enabled(page: HostToolPage): Boolean = available && when (page) {
+        HostToolPage.Environment -> canChoose
+        HostToolPage.Settings -> true
+        HostToolPage.Files -> selected && filesAllowed
+        HostToolPage.Terminal -> selected
+        else -> false
+    }
+}
+
 @Composable
-internal fun HeaderStatusPanel(vm: HubViewModel, panel: WorkspacePanelState, name: String?,
-    connection: ConnectionInfo, anchorBottom: Float) {
+internal fun WorkspaceDestinations(vm: HubViewModel, panel: WorkspacePanelState, interactive: Boolean,
+    content: @Composable (WorkspaceActions) -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val load by vm.workspaceLoad.collectAsStateWithLifecycle()
     val chat = state.current
@@ -200,7 +212,32 @@ internal fun HeaderStatusPanel(vm: HubViewModel, panel: WorkspacePanelState, nam
     val environment = catalog?.getOrNull()?.environments?.find { it.id == chat.environmentId }
     val available = load == WorkspaceLoad.Ready
     var destination by remember(chat.id, chat.assistantId, chat.environmentId) { mutableStateOf<HostToolPage?>(null) }
-    val show: (HostToolPage) -> Unit = { if (panel.interactive) destination = it }
+    val show: (HostToolPage) -> Unit = { if (interactive) destination = it }
+    content(WorkspaceActions(available, catalog != null, environment != null, !chat.panelActionsDenied, show))
+    destination?.let { page ->
+        MaterialTheme(colorScheme = toolControlScheme()) {
+            HostToolDestination(page, vm, chat, catalog?.getOrNull(), environment,
+                onSettings = { show(HostToolPage.Settings) }) {
+                destination = null
+                panel.refresh++
+            }
+        }
+    }
+}
+
+/** A popover attached to the header. It does not take height from the editor or
+ * change the reading position when the user moves between its two pages. */
+@Composable
+internal fun HeaderStatusPanel(vm: HubViewModel, panel: WorkspacePanelState, name: String?,
+    connection: ConnectionInfo, anchorBottom: Float) {
+    WorkspaceDestinations(vm, panel, panel.interactive) { actions ->
+        QuickStatusPanel(panel, name, connection, anchorBottom, actions)
+    }
+}
+
+@Composable
+private fun QuickStatusPanel(panel: WorkspacePanelState, name: String?, connection: ConnectionInfo,
+    anchorBottom: Float, actions: WorkspaceActions) {
     val colors = MaterialTheme.colorScheme
     val blue = LocalMessageStyle.current.blueGlassHeader
     val fill = when {
@@ -221,18 +258,8 @@ internal fun HeaderStatusPanel(vm: HubViewModel, panel: WorkspacePanelState, nam
             Column(Modifier.fillMaxWidth()) {
                 StatusHeading(panel, name, connection)
                 WorkspaceSettings(panel, panel.pager, connection, fill) {
-                    WorkspaceActions(available, canChoose = catalog != null, selected = environment != null,
-                        filesAllowed = !chat.panelActionsDenied, show = show)
+                    QuickActions(actions)
                 }
-            }
-        }
-    }
-    destination?.let { page ->
-        MaterialTheme(colorScheme = toolControlScheme()) {
-            HostToolDestination(page, vm, chat, catalog?.getOrNull(), environment,
-                onSettings = { show(HostToolPage.Settings) }) {
-                destination = null
-                panel.refresh++
             }
         }
     }
@@ -278,20 +305,19 @@ private fun WorkspaceSettings(panel: WorkspacePanelState, pager: PagerState, con
 }
 
 @Composable
-private fun WorkspaceActions(available: Boolean, canChoose: Boolean, selected: Boolean, filesAllowed: Boolean,
-    show: (HostToolPage) -> Unit) {
+private fun QuickActions(actions: WorkspaceActions) {
     Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(start = 12.dp, end = 5.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(if (selected) R.string.status_switch else R.string.panel_choose),
+        Text(stringResource(if (actions.selected) R.string.status_switch else R.string.panel_choose),
             Modifier.weight(1f).testTag("panel-action:Environment").keepToolEditorFocus()
-                .clickable(enabled = available && canChoose, role = Role.Button) { show(HostToolPage.Environment) }
+                .clickable(enabled = actions.enabled(HostToolPage.Environment), role = Role.Button) { actions.show(HostToolPage.Environment) }
                 .padding(vertical = 8.dp),
             maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, lineHeight = 20.sp)
-        @Composable fun button(page: HostToolPage, icon: Int, enabled: Boolean) {
-            InlinePanelAction(stringResource(page.label), icon, enabled, page.name) { show(page) }
+        @Composable fun button(page: HostToolPage, icon: Int) {
+            InlinePanelAction(stringResource(page.label), icon, actions.enabled(page), page.name) { actions.show(page) }
         }
-        button(HostToolPage.Settings, R.drawable.lucide_settings2, available)
-        button(HostToolPage.Files, R.drawable.lucide_folder_open, available && selected && filesAllowed)
-        button(HostToolPage.Terminal, R.drawable.lucide_terminal, available && selected)
+        button(HostToolPage.Settings, R.drawable.lucide_settings2)
+        button(HostToolPage.Files, R.drawable.lucide_folder_open)
+        button(HostToolPage.Terminal, R.drawable.lucide_terminal)
     }
 }

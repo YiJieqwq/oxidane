@@ -32,10 +32,6 @@ import io.hydrion.hub.ui.messages.rememberPlainTextCopier
 internal fun ThreadOverview(chat: Conversation, assistant: String, environment: String?, usage: ContextUsage,
     scroll: ScrollState, configureAgent: (() -> Unit)?, rename: (() -> Unit)?, manageEnvironment: (() -> Unit)?, manageContext: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
-    val locale = LocalConfiguration.current.locales[0]
-    val numbers = remember(locale) { ContextNumbers(locale) }
-    val copy = rememberPlainTextCopier(R.string.turn_text_copied)
-    val missing = stringResource(R.string.thread_not_recorded)
     Column(Modifier.fillMaxWidth().summaryScrollbar(scroll, colors.onSurfaceVariant).verticalScroll(scroll)
         .padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -55,6 +51,18 @@ internal fun ThreadOverview(chat: Conversation, assistant: String, environment: 
             manageEnvironment, "thread-environment", icon = {
                 Icon(painterResource(R.drawable.ic_header_environment), null, Modifier.size(19.dp))
             })
+        ThreadInformation(chat, usage, manageContext)
+    }
+}
+
+@Composable
+internal fun ThreadInformation(chat: Conversation, usage: ContextUsage, manageContext: (() -> Unit)?) {
+    val colors = MaterialTheme.colorScheme
+    val locale = LocalConfiguration.current.locales[0]
+    val numbers = remember(locale) { ContextNumbers(locale) }
+    val copy = rememberPlainTextCopier(R.string.turn_text_copied)
+    val missing = stringResource(R.string.thread_not_recorded)
+    Column(Modifier.fillMaxWidth()) {
         val used = usage.tokens?.let { (if (usage.usesEstimate) "≈" else "") + numbers.count(it) }
         val ratio = stringResource(R.string.context_used_of, used ?: "—",
             usage.window?.let { numbers.count(it.toLong()) } ?: stringResource(R.string.context_unknown_limit))

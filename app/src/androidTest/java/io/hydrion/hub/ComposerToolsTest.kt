@@ -13,7 +13,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -30,7 +29,6 @@ import io.hydrion.hub.provider.chatProtocol
 import io.hydrion.hub.provider.route
 import io.hydrion.hub.model.Mode
 import io.hydrion.hub.ui.composer.AwaitToolsImeDismissal
-import io.hydrion.hub.ui.theme.HubStyle
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
@@ -48,7 +46,7 @@ class ComposerToolsTest {
     private val editor get() = screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction())
     private val field get() = screen.onNodeWithTag("tools-search-field")
     private val page get() = screen.onNodeWithTag("chat-tools-page")
-    private val tools get() = screen.onNodeWithContentDescription(screen.activity.getString(R.string.panel_open_toolbox))
+    private val tools get() = screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_stickers))
     private fun action(name: String) = screen.onNodeWithTag("chat-tools-$name")
     private fun dismissTools() {
         val grip = action("grip").fetchSemanticsNode().boundsInRoot.center
@@ -85,7 +83,8 @@ class ComposerToolsTest {
 
     private fun assertToolbarSlots(mode: Mode) {
         val add = screen.onNodeWithContentDescription("添加附件").assertIsEnabled().assertHasClickAction()
-        val tools = screen.onNodeWithContentDescription(screen.activity.getString(if (mode == Mode.Image) R.string.panel_open_image_tools else R.string.panel_open_toolbox)).assertIsEnabled().assertHasClickAction()
+        val tools = if (mode == Mode.Image) screen.onNodeWithContentDescription(screen.activity.getString(R.string.panel_open_image_tools))
+            .assertIsEnabled().assertHasClickAction() else this.tools.assertIsNotEnabled().assertHasNoClickAction()
         val terminal = screen.onNodeWithContentDescription("工作区终端")
         val ordered = if (mode == Mode.Image) {
             listOf(add, tools, terminal.assertIsNotEnabled().assertHasNoClickAction())
@@ -164,7 +163,7 @@ class ComposerToolsTest {
             field.assertDoesNotExist()
             screen.waitUntil(15_000) { imeVisible() }
             editor.assertTextEquals("keep this draft")
-            tap(tools)
+            screen.onNodeWithTag("header-more", true).performTouchInput { longClick(center) }
             page.assertIsDisplayed()
             screen.waitUntil(15_000) { !imeVisible() }
             dismissTools()
@@ -316,11 +315,11 @@ class ComposerToolsTest {
             }
             assertToolbarSlots(Mode.Chat)
             screen.onNodeWithContentDescription("添加附件").assertGlyphGray("添加附件", 255)
-            tools.assertToolInk(enabled = true, mode = Mode.Chat)
+            tools.assertToolInk(enabled = false, mode = Mode.Chat)
             page.assertDoesNotExist()
 
             withStableIme(false) {
-                tools.performTouchInput { click(center) }
+                screen.onNodeWithTag("header-more", true).performTouchInput { longClick(center) }
                 page.assertIsDisplayed()
                 action("title").assertIsDisplayed()
                 option("web", "模型内置搜索").assertIsSelected()
@@ -335,7 +334,7 @@ class ComposerToolsTest {
                 screen.onNodeWithTag("chat-tools-surface", useUnmergedTree = true).assertDoesNotExist()
                 editor.assertTextEquals("parked draft")
 
-                tools.performTouchInput { click(center) }
+                screen.onNodeWithTag("header-more", true).performTouchInput { longClick(center) }
                 page.assertIsDisplayed()
                 custom.assertIsSelected()
                 option("image", "禁用").assertIsSelected()
@@ -357,7 +356,7 @@ class ComposerToolsTest {
         check(before.current.messages.isEmpty() && before.draft == Draft())
         try {
             screen.runOnIdle { vm.setDraft("first chat") }
-            tools.performTouchInput { click(center) }
+            screen.onNodeWithTag("header-more", true).performTouchInput { longClick(center) }
             val firstOptions = page.fetchSemanticsNode().layoutInfo
             option("image", "禁用").assertExists()
             dismissTools()
@@ -371,7 +370,7 @@ class ComposerToolsTest {
                 vm.setDraft("second chat")
             }
             page.assertDoesNotExist()
-            tools.performTouchInput { click(center) }
+            screen.onNodeWithTag("header-more", true).performTouchInput { longClick(center) }
             assertTrue(firstOptions !== page.fetchSemanticsNode().layoutInfo)
             field.assertDoesNotExist()
             option("web", "模型内置搜索").assertExists()
@@ -424,7 +423,7 @@ class ComposerToolsTest {
 
                 }
                 clock.autoAdvance = false
-                tools.performTouchInput { click(center) }
+                screen.onNodeWithTag("header-more", true).performTouchInput { longClick(center) }
                 repeat(5) {
                     clock.advanceTimeBy(100)
                     assertUnmoved()
@@ -454,7 +453,7 @@ class ComposerToolsTest {
             editor.performTextReplacement("first line\nsecond line")
             editor.performTextInputSelection(selection)
             val saved = screen.runOnIdle { vm.state.value.draft }
-            tools.performTouchInput { click(center) }
+            screen.onNodeWithTag("header-more", true).performTouchInput { longClick(center) }
             page.assertIsDisplayed()
             screen.waitUntil(15_000) { !imeVisible() }
             field.assertDoesNotExist()
@@ -488,14 +487,19 @@ internal fun SemanticsNodeInteraction.assertGlyphGray(label: String, expectedGra
         solidPixels >= 2 && abs(brightest - expectedGray) <= tolerance)
 }
 
-internal val ExpectedChatToolInk = HubStyle.ComposerHint.toArgb()
+internal val ExpectedChatToolInk = Color.rgb(0x91, 0x9C, 0xAB)
 
 internal fun SemanticsNodeInteraction.assertToolInk(enabled: Boolean, mode: Mode = Mode.Chat) {
     if (enabled) assertIsEnabled() else assertIsNotEnabled()
     val bitmap = captureToImage().asAndroidBitmap()
     if (mode == Mode.Chat) {
-        assertGlyphGray("chat tool gear", Color.red(ExpectedChatToolInk))
-        bitmap.assertToolGearSection()
+        // Two eyes, folded corner and outline, in the 24-unit sticker viewport.
+        fun stroke(name: String, x: Float, y: Float) = bitmap.assertStroke(name, ExpectedChatToolInk,
+            -3f, 9f + (x - 12f) * 20f / 24f, 9f + (y - 12f) * 20f / 24f)
+        stroke("Outline", 2.5f, 12f)
+        stroke("Left eye", 8.3f, 9.25f)
+        stroke("Right eye", 14.4f, 9.25f)
+        stroke("Fold", 14.3f, 19f)
         return
     }
     val shift = -3f
@@ -506,16 +510,6 @@ internal fun SemanticsNodeInteraction.assertToolInk(enabled: Boolean, mode: Mode
         bitmap.assertStroke("tool thumb above $y", ink, shift, thumb, y - 1.6f)
         bitmap.assertStroke("tool thumb below $y", ink, shift, thumb, y + 1.6f)
     }
-}
-
-// The horizontal diameter crosses the outer outline and the hollow hub on each side.
-private fun Bitmap.assertToolGearSection() {
-    val y = height / 2
-    val background = Color.red(getPixel(0, y))
-    val threshold = (Color.red(ExpectedChatToolInk) + background) / 2
-    fun isStroke(x: Int) = Color.red(getPixel(x, y)) > threshold
-    val crossings = (1 until width).count { x -> isStroke(x) && !isStroke(x - 1) }
-    assertEquals("Two strokes on either side of the gear center", 4, crossings)
 }
 
 // Sample small regions of the glyph in its own 42dp control. The window contains the

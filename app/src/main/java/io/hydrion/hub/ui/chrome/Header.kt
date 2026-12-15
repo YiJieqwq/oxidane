@@ -1,6 +1,7 @@
 package io.hydrion.hub.ui.chrome
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -24,6 +25,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -53,7 +55,8 @@ internal fun Header(
     onMode: (Mode) -> Unit, onDrawer: () -> Unit, onNew: () -> Unit,
     onRename: () -> Unit, onPin: () -> Unit, onFind: () -> Unit, onDelete: () -> Unit,
     contextWindow: ContextWindowState, page: Int = 0, fraction: Float = page.toFloat(), onPage: (Int) -> Unit = {},
-    onExportThread: (() -> Unit)? = null, backdrop: ChatBackdrop? = null, status: @Composable (Dp) -> Unit = {},
+    onExportThread: (() -> Unit)? = null, backdrop: ChatBackdrop? = null,
+    profile: ThreadProfileState? = null, onControls: (() -> Unit)? = null, status: @Composable (Dp) -> Unit = {},
 ) {
     val chat = mode == Mode.Chat
     Box(
@@ -67,13 +70,15 @@ internal fun Header(
         BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = sideSlot), contentAlignment = Alignment.Center) {
             ConversationIdentity(assistant ?: LocalAssistant.Default,
                 if (locked) title else stringResource(if (chat) R.string.header_new_chat else R.string.header_image_mode),
-                chat, backdrop, contextUsage, contextWindow, onRename, locked, maxWidth, status)
+                chat, backdrop, contextUsage, contextWindow, onRename, locked, maxWidth, profile, status)
         }
         Box(Modifier.align(Alignment.CenterEnd)) {
             var more by remember(contextWindow, page) { mutableStateOf(false) }
             val colors = MaterialTheme.colorScheme
             HeaderSurface(Modifier.size(ChatHeaderLayout.ActionSize).testTag("header-actions-capsule"), backdrop) {
-                Box(Modifier.fillMaxSize().clickable(role = Role.Button) {
+                Box(Modifier.fillMaxSize().testTag("header-more").combinedClickable(role = Role.Button,
+                    onLongClickLabel = if (onControls != null) stringResource(R.string.panel_open_toolbox) else null,
+                    onLongClick = onControls) {
                     contextWindow.open = false
                     more = true
                 }, contentAlignment = Alignment.Center) {
@@ -131,7 +136,7 @@ private fun SwipeHeaderStart(width: Dp, f: Float, backdrop: ChatBackdrop?, page:
 @Composable
 private fun ConversationIdentity(assistant: LocalAssistant, title: String, chat: Boolean, backdrop: ChatBackdrop?,
     usage: ContextUsage, window: ContextWindowState, onRename: () -> Unit, locked: Boolean, available: Dp,
-    status: @Composable (Dp) -> Unit) {
+    profile: ThreadProfileState?, status: @Composable (Dp) -> Unit) {
     val action = stringResource(if (!chat) R.string.header_rename_chat else if (window.open)
         R.string.context_close else R.string.context_open)
     val ratio = stringResource(R.string.context_used_of, usage.tokens?.toString() ?: stringResource(R.string.context_unmeasured),
@@ -139,6 +144,15 @@ private fun ConversationIdentity(assistant: LocalAssistant, title: String, chat:
     val reading = stringResource(usage.sourceLabel) + " · " + ratio
     val canOpen = chat || locked
     val open = { if (chat) window.open = !window.open else onRename() }
+    val profileAction = stringResource(R.string.thread_overview)
+    fun Modifier.enter(cover: Boolean): Modifier {
+        if (profile == null) return clickable(enabled = canOpen, role = Role.Button, onClickLabel = action, onClick = open)
+        return combinedClickable(role = Role.Button, onClickLabel = profileAction,
+            onLongClickLabel = action.takeIf { canOpen }, onLongClick = open.takeIf { canOpen }) {
+            window.open = false
+            profile.show(if (cover) ProfileEntry.Avatar else ProfileEntry.Title)
+        }
+    }
     // Inset the visible image without shrinking the avatar's independent tap target.
     val avatarTarget = 42.dp
     val start = 2.dp
@@ -147,21 +161,29 @@ private fun ConversationIdentity(assistant: LocalAssistant, title: String, chat:
     val room = (available - start - avatarTarget - gap - end).coerceAtLeast(0.dp)
     HeaderSurface(Modifier.fillMaxWidth().testTag("header-identity")
         .onGloballyPositioned { window.anchor = it.boundsInRoot() }, backdrop) {
-        Row(Modifier.heightIn(min = ChatHeaderLayout.ActionSize).padding(start = start, end = end),
+        // Inset, avatar gutter and trailing padding belong to the same capsule.
+        if (profile != null) Spacer(Modifier.matchParentSize().clearAndSetSemantics {}.enter(false))
+        Row(Modifier.heightIn(min = ChatHeaderLayout.ActionSize).padding(start = start, end = end)
+            .then(if (profile?.active == true && !profile.slidingBack) Modifier.alpha(0f) else Modifier),
             verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(avatarTarget).testTag("header-assistant-avatar").clip(CircleShape)
-                .clickable(enabled = canOpen, role = Role.Button, onClickLabel = action, onClick = open)
+                .enter(true)
                 .semantics {
                     contentDescription = assistant.name
                     if (chat) stateDescription = reading
-                }, contentAlignment = Alignment.Center) { AssistantAvatar(assistant, 36.dp) }
+                }, contentAlignment = Alignment.Center) {
+                Box(Modifier.onGloballyPositioned { profile?.portrait = it.boundsInRoot() }) {
+                    AssistantAvatar(assistant, 36.dp)
+                }
+            }
             Spacer(Modifier.width(gap))
             Column(Modifier.weight(1f)) {
                 Box(Modifier.fillMaxWidth().testTag("conversation-chip")
-                    .clickable(enabled = canOpen, role = Role.Button, onClickLabel = action, onClick = open)
+                    .enter(false)
                     .height(with(LocalDensity.current) { 22.sp.toDp().coerceAtLeast(22.dp) }),
                     contentAlignment = Alignment.BottomStart) {
-                    Text(title, Modifier.wrapContentHeight(unbounded = true), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    Text(title, Modifier.wrapContentHeight(unbounded = true)
+                        .onGloballyPositioned { profile?.title = it.boundsInRoot() }, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         fontSize = 15.sp, lineHeight = 18.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium)
                 }
                 status(room)

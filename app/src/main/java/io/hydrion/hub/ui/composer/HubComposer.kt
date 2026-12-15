@@ -231,6 +231,7 @@ internal fun HubComposer(
     timelineSearch: ThreadPageSearch? = pageSearch,
     timelineFraction: Float = if (pageSearch == null) 0f else 1f,
     workspacePanel: WorkspacePanelState = rememberWorkspacePanel(state.current.id),
+    viewingProfile: Boolean = false,
     imePush: ComposerImePush? = null,
     chatPicker: ChatModelPickerState? = null,
     modelEditorBridge: ModelEditorComposerBridge? = null,
@@ -292,7 +293,6 @@ internal fun HubComposer(
     var sawHideAnimation by remember { mutableStateOf(false) }
     var toolsPanel by remember(state.current.id, state.current.mode) { mutableStateOf(ToolsPanel.Closed) }
     val toolsRequested = toolsPanel != ToolsPanel.Closed
-    val canOpenTools = toolsAvailable && (tools != null || state.current.mode == Mode.Image)
     fun cancelPendingTools() {
         if (toolsPanel == ToolsPanel.WaitingForIme) toolsPanel = ToolsPanel.Closed
     }
@@ -335,13 +335,17 @@ internal fun HubComposer(
         }
     }
     var raisedDraft by remember(state.current.id, state.current.mode) { mutableStateOf<PanelEditorReturn?>(null) }
-    val returningToEditor = !panelRequested && !controlsOpen && raisedDraft != null && (panelClock?.nearEditor != false || !morphingEditor)
+    val returningToEditor = !viewingProfile && !panelRequested && !controlsOpen && raisedDraft != null && (panelClock?.nearEditor != false || !morphingEditor)
     var requestedDraftFocus by remember(state.current.id, state.current.mode) { mutableStateOf(false) }
-    val writableDraft = !controlsOpen && (!morphingEditor || returningToEditor)
-    if (!controlsOpen && !morphingEditor && raisedDraft == null) {
+    val writableDraft = !viewingProfile && !controlsOpen && (!morphingEditor || returningToEditor)
+    val profileInput = remember(state.current.id, state.current.mode) { mutableStateOf<PanelEditorReturn?>(null) }
+    if (!viewingProfile && !controlsOpen && !morphingEditor && raisedDraft == null) {
         // Cache the actual invoking editor, before a panel takes focus or asks the IME to hide.
         val insetPx = (current.getBottom(density) - nav).coerceAtLeast(0)
+        val editingWithIme = pageSearch == null && focused && !hiding && (insetPx > 0 || imeVisible || hasImeTarget)
         SideEffect {
+            // The keyboard can reach zero between tapping the header and composing the profile.
+            profileInput.value = if (editingWithIme) PanelEditorReturn(editorValue.copy(composition = null), insetPx) else null
             val inset = { (current.getBottom(density) - nav).coerceAtLeast(0) }
             tools?.clock?.prepareEditor(focused && insetPx > 0, inset)
             modelClock?.prepareEditor(focused && insetPx > 0, inset)
@@ -358,8 +362,12 @@ internal fun HubComposer(
     }
     // Tuning and the full browser are one visit. Only the final dismissal can restore
     // the invoking draft. A search field opened during this visit does not own that return.
-    LaunchedEffect(panelRequested, controlsOpen) {
-        if (controlsOpen) {
+    LaunchedEffect(panelRequested, controlsOpen, viewingProfile) {
+        if (viewingProfile) {
+            raisedDraft = profileInput.value
+            requestedDraftFocus = false
+            collapse()
+        } else if (controlsOpen) {
             requestedDraftFocus = false
             modelClock?.prepareEditor(false) { 0 }
             collapse()
@@ -374,8 +382,8 @@ internal fun HubComposer(
             collapse()
         }
     }
-    LaunchedEffect(returningToEditor, morphingEditor, controlsOpen, allowImeReturn) {
-        if (controlsOpen) return@LaunchedEffect
+    LaunchedEffect(returningToEditor, morphingEditor, controlsOpen, allowImeReturn, viewingProfile) {
+        if (controlsOpen || viewingProfile) return@LaunchedEffect
         val origin = raisedDraft ?: return@LaunchedEffect
         val saved = origin.value
         if (returningToEditor && !requestedDraftFocus && allowImeReturn && windowFocused && saved.text == editorValue.text) {
@@ -405,7 +413,7 @@ internal fun HubComposer(
     SideEffect {
         if (fieldValue.text != draft.text) fieldValue = editorValue
         // Composing spans belong to the outgoing IME session; keep the draft text and selection.
-        if ((controlsOpen || morphingEditor) && fieldValue.composition != null) fieldValue = fieldValue.copy(composition = null)
+        if ((viewingProfile || controlsOpen || morphingEditor) && fieldValue.composition != null) fieldValue = fieldValue.copy(composition = null)
         if (focused && hasImeHeight) sawKeyboard = true
         if (hiding && hasImeHeight) sawHideAnimation = true
     }
@@ -417,7 +425,7 @@ internal fun HubComposer(
     fun acceptsDraftInput(): Boolean {
         val conversation = vm.state.value.current
         val draftAccepting = !morphingEditor && tools?.active != true || returningToEditor && requestedDraftFocus
-        return pageSearch == null && draftSession.value && draftAccepting && conversation.id == state.current.id &&
+        return !viewingProfile && pageSearch == null && draftSession.value && draftAccepting && conversation.id == state.current.id &&
             conversation.mode == state.current.mode && chatPicker?.page == null
     }
     fun updateDraft(updated: TextFieldValue) {
@@ -431,7 +439,7 @@ internal fun HubComposer(
     val dictation = key(state.current.id, chat, draft.attachments, draft.search, draft.imageTool) {
         rememberChatDictation(
             conversationId = state.current.id,
-            enabled = chat && allowImeReturn && !morphingEditor && !toolsRequested,
+            enabled = chat && allowImeReturn && !viewingProfile && !morphingEditor && !toolsRequested,
             readDraft = {
                 fieldValue.takeIf { acceptsDraftInput() && vm.state.value.draft == draft && it.text == draft.text }
             },
@@ -450,7 +458,7 @@ internal fun HubComposer(
     }
     ComposerImeReturnEffect(
         controller = imeReturn,
-        enabled = allowImeReturn && !pickerOpen && !toolsRequested && !hardwareKeyboardOnly && !morphingEditor,
+        enabled = allowImeReturn && !viewingProfile && !returningToEditor && !pickerOpen && !toolsRequested && !hardwareKeyboardOnly && !morphingEditor,
         editorFocused = focused, windowFocused = windowFocused && !dictation.prompting,
         imeShown = imeVisible || hasImeHeight, dismissing = hiding && imePush?.expansion != 1f, opening = opening,
         clearAfterDismissal = hiddenAfterEditing && !toolsRequested && !morphingEditor,
@@ -644,7 +652,7 @@ internal fun HubComposer(
                 lerpColor(HubStyle.DarkChatControl, HubStyle.DarkChatTools, pageProgress)
             else -> HubStyle.DarkChatControl
         }
-        val canDrag = chat && allowImeReturn && !morphingEditor && pageSearch == null && !workspacePanel.active &&
+        val canDrag = chat && allowImeReturn && !viewingProfile && !morphingEditor && pageSearch == null && !workspacePanel.active &&
             !dictating && !pickerOpen && !toolsRequested && windowFocused
         val editorGestures = Modifier.pullUpToEdit(canDrag && !hasContent && !imeActive && toolbar == 0f) {
             if (acceptsDraftInput() && !workspacePanel.active && vm.state.value.draft == draft) {
@@ -806,7 +814,7 @@ internal fun HubComposer(
                         } else ToolsToolbarMorph(
                             progress = 0f, toolsOpen = false, trackModel = chatPicker != null,
                             hasClearableTools = false, generating = active, canSend = canSend && !waitingForSave, chat = chat,
-                            hasControlPanelButton = chat && toolbarInteractive,
+                            hasStickerSlot = chat && toolbarInteractive,
                             onAttach = {
                                 if (acceptsDraftInput()) {
                                     if (tools != null && onFindInPage != null) openActions(ComposerActionsPage.Attachments) else pick()
@@ -830,30 +838,30 @@ internal fun HubComposer(
                                     translationX = -8.dp.toPx() * (1f - actionRow)
                                 }.then(if (toolbarInteractive) Modifier else Modifier.clearAndSetSemantics { })
                                 Row(leading.then(reveal), verticalAlignment = Alignment.CenterVertically) {
-                                    ComposerIconButton(stringResource(if (chat) R.string.panel_open_toolbox else R.string.panel_open_image_tools), onClick = {
-                                        if (tools != null) {
-                                            if (toolsAvailable) openActions(ComposerActionsPage.Tools)
-                                        } else if (state.current.mode == Mode.Image) {
+                                    val glyph = Modifier.offset(x = -ToolbarGlyphGapReduction)
+                                    if (chat) {
+                                        // Reserve the second slot without a tap or long-press action.
+                                        val label = stringResource(R.string.chat_stickers)
+                                        Box(Modifier.width(ToolbarActionSlot).height(48.dp).clearAndSetSemantics {
+                                            contentDescription = label
+                                            role = Role.Button
+                                            disabled()
+                                        }, contentAlignment = Alignment.Center) {
+                                            Icon(painterResource(R.drawable.ic_chat_stickers), null, glyph,
+                                                tint = if (darkChat) Color(0xFF919CAB) else colors.onSurface.copy(alpha = .5f))
+                                        }
+                                    } else {
+                                        ComposerIconButton(stringResource(R.string.panel_open_image_tools), onClick = {
                                             if (toolsPanel == ToolsPanel.WaitingForIme) cancelPendingTools()
                                             else {
                                                 imeReturn.cancel()
                                                 toolsPanel = if (imeActive) ToolsPanel.WaitingForIme else ToolsPanel.Open
                                                 if (imeActive) keyboard?.hide()
                                             }
-                                        }
-                                    }, enabled = toolbarInteractive && canOpenTools) {
-                                        val glyph = Modifier.offset(x = -ToolbarGlyphGapReduction)
-                                        if (chat) {
-                                            Icon(
-                                                painterResource(R.drawable.ic_chat_toolbox), contentDescription = null,
-                                                modifier = glyph, tint = if (darkChat) Color.Unspecified else colors.onSurface,
-                                            )
-                                        } else {
+                                        }, enabled = toolbarInteractive && toolsAvailable) {
                                             val track = if (darkComposer && !toolsAvailable) HubStyle.ComposerHint else glyphLine
                                             ToolGlyph(track, if (toolsAvailable) glyphAccent else track, glyph)
                                         }
-                                    }
-                                    if (!chat) {
                                         Box(Modifier.width(ToolbarActionSlot).height(48.dp).clearAndSetSemantics {
                                             contentDescription = "工作区终端"
                                             role = Role.Button

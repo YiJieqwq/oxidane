@@ -327,7 +327,7 @@ class ContextWindowInteractionTest {
         ViewCompat.dispatchApplyWindowInsets(content, frame)
     }
 
-    private fun tapChip() = chip().performTouchInput { click() }
+    private fun holdChip() = chip().performTouchInput { longClick() }
     private fun back() = screen.runOnIdle { screen.activity.onBackPressedDispatcher.onBackPressed() }
     private fun model() = ViewModelProvider(fixtureOwner)[HubViewModel::class.java]
 
@@ -894,7 +894,7 @@ class ContextWindowInteractionTest {
         val field = screen.onNodeWithContentDescription("消息输入框")
         field.performClick().assertIsFocused().assertTextContains("Existing draft")
         val anchor = identity().fetchSemanticsNode().boundsInRoot
-        tapChip()
+        holdChip()
         screen.onNodeWithText("200 / 1,000 · 20%").assertIsDisplayed()
         screen.onNodeWithTag("thread-created").assertTextContains("Not recorded")
         screen.onNodeWithTag("thread-active").assertTextContains("Last active")
@@ -923,7 +923,7 @@ class ContextWindowInteractionTest {
         back()
         tag("context-window").assertDoesNotExist()
         field.assertIsFocused().assertTextContains("Existing draft with edits")
-        tapChip()
+        holdChip()
         tag("thread-context").performScrollTo().performTouchInput { click() }
         screen.onNodeWithContentDescription("Limit chat context").assertIsDisplayed().assertIsOff().performClick()
         screen.onNode(hasSetTextAction() and hasText("64")).performTextReplacement("3")
@@ -932,7 +932,7 @@ class ContextWindowInteractionTest {
             assertEquals(3, model().state.value.assistants.single().contextLimit)
             assertEquals("Existing draft with edits", model().state.value.draft.text)
         }
-        tapChip()
+        holdChip()
         tag("header-actions-capsule").performTouchInput { click() }
         screen.onNodeWithText(screen.activity.getString(R.string.conversation_timeline)).performClick()
         tag("thread-timeline").assertIsDisplayed()
@@ -949,7 +949,7 @@ class ContextWindowInteractionTest {
             val editor = bounds("composer-capsule")
             val message = bounds("message-turn-Reading-a")
             val anchor = identity().fetchSemanticsNode().boundsInRoot
-            tapChip()
+            holdChip()
             val panel = bounds("context-window")
             assertEquals(12f * density, panel.left, 1f)
             assertEquals("v45 right edge on a 320 dp window", 308f * density, panel.right, 1f)
@@ -1029,7 +1029,7 @@ class ContextWindowInteractionTest {
             screen.runOnIdle { style.update { it.copy(tone = MessageTone.Light) } }
             // Finish the thread/appearance transition before measuring the reduced-motion popup.
             screen.waitForIdle()
-            tapChip()
+            holdChip()
             screen.onNodeWithText("1,250 / 1,000 · 125%").assertIsDisplayed()
             part(ContextPart.Free).assertDoesNotExist()
             val anchor = identity().fetchSemanticsNode().boundsInRoot
@@ -1039,11 +1039,11 @@ class ContextWindowInteractionTest {
             assertEquals(bitmap.getPixel((bar.left + bar.width * .1f).roundToInt(), bar.center.y.roundToInt()),
                 bitmap.getPixel((bar.left + bar.width * .9f).roundToInt(), bar.center.y.roundToInt()))
             bitmap.recycle()
-            tapChip()
+            holdChip()
             tag("context-window").assertDoesNotExist()
             screen.mainClock.autoAdvance = true
             openFixture("Unknown")
-            tapChip()
+            holdChip()
             screen.onNodeWithText("27 / 上限未知").assertIsDisplayed()
             screen.onNodeWithText("本轮请求输入 · 服务端实报").assertIsDisplayed()
             back()
@@ -1061,7 +1061,7 @@ class ContextWindowInteractionTest {
             screen.closeInteractionContext()
             tag("context-window").assertDoesNotExist()
             openFixture("Total only")
-            tapChip()
+            holdChip()
             screen.onNodeWithText("— / 1,000").assertIsDisplayed()
             screen.onNodeWithText("本轮请求输入 · 未统计").assertIsDisplayed()
             back()
@@ -1124,8 +1124,8 @@ class ContextWindowInteractionTest {
         try {
             systemScale(scale)
             clock.autoAdvance = false
-            for ((route, close) in mapOf("title tap" to ::tapChip, "system back" to ::back)) {
-                tapChip()
+            for ((route, close) in mapOf("title tap" to ::holdChip, "system back" to ::back)) {
+                holdChip()
                 clock.advanceTimeByFrame()
                 screen.waitForIdle()
                 clock.advanceTimeBy(ChatPanelMotionMillis.toLong())
@@ -1169,7 +1169,7 @@ class ContextWindowInteractionTest {
             vm.viewModelScope.launch { vm.bindEnvironment("long-thread", env.id) }
         }
         awaitText(name)
-        tapChip()
+        holdChip()
         val titleNode = screen.onNode(hasText(title) and hasAnyAncestor(hasTestTag("context-window")), useUnmergedTree = true)
         val titleBounds = titleNode.fetchSemanticsNode().boundsInRoot
         val editBounds = tag("thread-agent-configuration").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -1183,11 +1183,11 @@ class ContextWindowInteractionTest {
         tag("thread-context").performScrollTo().assertIsDisplayed()
         back()
         openFixture("missing-binding")
-        tapChip()
+        holdChip()
         awaitText("环境不可用")
         screen.onNodeWithTag("thread-environment").assertTextContains("环境不可用")
         back()
-        screen.onNodeWithTag("status-environment", true).performClick()
+        screen.onNodeWithTag("status-environment", true).performSemanticsAction(SemanticsActions.OnLongClick)
         screen.onNodeWithTag("panel-action:Files").assertIsNotEnabled()
         screen.onNodeWithTag("panel-action:Terminal").assertIsNotEnabled()
         screen.onNodeWithTag("panel-action:Path").assertDoesNotExist()
@@ -1201,7 +1201,7 @@ class ContextWindowInteractionTest {
         openFixture(id)
         val vm = screen.runOnIdle { model() }
         val before = vm.state.value.current
-        tapChip()
+        holdChip()
         tag("thread-copy").performScrollTo().performClick()
         val clipboard = screen.activity.getSystemService(android.content.ClipboardManager::class.java)
         assertEquals(id, clipboard.primaryClip!!.getItemAt(0).text.toString())
@@ -1210,7 +1210,7 @@ class ContextWindowInteractionTest {
         screen.onNodeWithContentDescription("Back").performClick()
         screen.onNode(isDialog()).assertDoesNotExist()
         assertEquals(before, vm.state.value.current)
-        tapChip()
+        holdChip()
         tag("thread-rename").assertIsDisplayed()
         tag("thread-rename").performTouchInput { click() }
         screen.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextReplacement("Renamed fixture")
@@ -1406,7 +1406,7 @@ class ContextWindowInteractionTest {
         screen.onNode(hasAnyAncestor(last) and hasText("Fixture observation 1.", substring = true),
             useUnmergedTree = true).assertIsDisplayed()
         tag("preview-end:$lastId").performScrollTo().assertIsDisplayed()
-        tapChip()
+        holdChip()
         tag("context-window").assertIsDisplayed()
         back()
         tag("thread-timeline").assertIsDisplayed()
@@ -1506,6 +1506,15 @@ class ContextWindowInteractionTest {
         fun tap(p: Offset) = screen.onRoot().performTouchInput { click(p) }
         for (point in listOf(avatar.center, Offset(avatar.center.x, avatar.top + dp), title.center)) {
             tap(point)
+            tag("thread-profile").assertIsDisplayed()
+            tag("context-window").assertDoesNotExist()
+            val portrait = bounds("profile-portrait")
+            if (point == title.center) assertTrue(portrait.width <= 96 * dp + 1)
+            else assertTrue(portrait.width > 96 * dp)
+            back()
+            tag("thread-profile").assertDoesNotExist()
+            assertEquals(editor, bounds("composer-capsule"))
+            screen.onRoot().performTouchInput { longClick(point) }
             tag("context-window").assertIsDisplayed()
             assertEquals(editor, bounds("composer-capsule"))
             back()
@@ -1585,7 +1594,7 @@ class ContextWindowInteractionTest {
             checkSideTitle("timeline")
             screen.onNodeWithText("Home").assertDoesNotExist()
             screen.onNodeWithContentDescription("Home").assertHasClickAction()
-            tapChip()
+            holdChip()
             tag("context-window").assertIsDisplayed()
             back()
             tag("thread-timeline").assertIsDisplayed()
@@ -1930,7 +1939,7 @@ class ContextWindowInteractionTest {
             val band = (anchor.right.roundToInt() + 2)..(anchor.right.roundToInt() + 10)
             val before = frame()
             clock.autoAdvance = false
-            tapChip()
+            holdChip()
             startTransition()
             clock.advanceTimeBy(128)
             val opening = frame()

@@ -37,7 +37,7 @@ internal fun ComposeTestRule.openConversationTimeline() {
 }
 
 internal fun AndroidComposeTestRule<*, MainActivity>.openChatTools() {
-    val gear = hasContentDescription(activity.getString(R.string.panel_open_toolbox))
+    val sticker = hasContentDescription(activity.getString(R.string.chat_stickers))
     fun ime(height: Int) = runOnUiThread {
         val view = activity.findViewById<View>(android.R.id.content)
         val type = WindowInsetsCompat.Type.ime()
@@ -45,11 +45,11 @@ internal fun AndroidComposeTestRule<*, MainActivity>.openChatTools() {
             ?: WindowInsetsCompat.CONSUMED).setInsets(type, Insets.of(0, 0, 0, (height * density.density).roundToInt()))
             .setVisible(type, height > 0).build())
     }
-    if (onAllNodes(gear).fetchSemanticsNodes().isEmpty()) {
+    if (onAllNodes(sticker).fetchSemanticsNodes().isEmpty()) {
         onNode(hasSetTextAction() and hasContentDescription("消息输入框")).performClick()
         ime(240)
     }
-    onNode(gear).performClick()
+    onNodeWithTag("header-more", true).performSemanticsAction(SemanticsActions.OnLongClick)
     ime(0)
     onNodeWithTag("chat-tools-page").assertIsDisplayed()
 }

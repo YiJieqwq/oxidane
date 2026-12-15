@@ -129,7 +129,7 @@ class NormalSocketContinuationTest : PlainChatFixture() {
         try {
             fun network() = screen.onNodeWithTag("status-network", true)
             fun checkPanel(state: Int) {
-                network().assert(hasStateDescription(screen.activity.getString(state))).performTouchInput { click() }
+                network().assert(hasStateDescription(screen.activity.getString(state))).performTouchInput { longClick() }
                 screen.onNode(hasText(screen.activity.getString(state)) and hasAnyAncestor(hasTestTag("connection-page")),
                     useUnmergedTree = true).assertIsDisplayed()
                 screen.onNodeWithTag("status-back", true).performTouchInput { click() }
@@ -139,7 +139,7 @@ class NormalSocketContinuationTest : PlainChatFixture() {
             send("one")
             checkPanel(R.string.status_connected)
             send("two")
-            network().performTouchInput { click() }
+            network().performTouchInput { longClick() }
             screen.runOnIdle { sockets.single().disconnect() }
             screen.onNodeWithText(screen.activity.getString(R.string.status_closed)).assertIsDisplayed()
             screen.onNodeWithTag("status-back", true).performTouchInput { click() }
@@ -152,11 +152,15 @@ class NormalSocketContinuationTest : PlainChatFixture() {
         }
     }
 
-    @Test fun anOpenConnectionPanelTracksTheActiveTurnThroughItsFirstBodyAndClose() {
+    @Test fun anOpenConnectionPanelTracksTheActiveTurnThroughItsFirstBodyAndClose() = liveConnection(quick = true)
+
+    @Test fun profileTracksTheLiveConnectionWithoutProbingOrReplaying() = liveConnection(quick = false)
+
+    private fun liveConnection(quick: Boolean) {
         start { true } // The peer accepts but deliberately withholds every frame.
         fun awaitReading(label: Int) {
             val text = screen.activity.getString(label)
-            val row = hasText(text) and hasAnyAncestor(hasTestTag("connection-page"))
+            val row = hasText(text) and hasAnyAncestor(hasTestTag(if (quick) "connection-page" else "profile-connection"))
             screen.waitUntil(10_000) {
                 shadowOf(Looper.getMainLooper()).idle()
                 screen.onAllNodes(row, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
@@ -170,7 +174,7 @@ class NormalSocketContinuationTest : PlainChatFixture() {
                 shadowOf(Looper.getMainLooper()).idle()
                 frames.size == 1
             }
-            screen.onNodeWithTag("status-network", true).performTouchInput { click() }
+            screen.onNodeWithTag("status-network", true).performTouchInput { if (quick) longClick() else click() }
             awaitReading(R.string.status_in_flight)
             val peer = sockets.single()
             peer.begin(1)

@@ -62,7 +62,7 @@ internal fun ToolsToolbarMorph(
     generating: Boolean,
     canSend: Boolean,
     chat: Boolean,
-    hasControlPanelButton: Boolean,
+    hasStickerSlot: Boolean,
     onAttach: () -> Unit,
     onSend: () -> Unit,
     onClear: () -> Unit,
@@ -161,12 +161,12 @@ internal fun ToolsToolbarMorph(
                 }
             }
         }
-        if (ordinary && hasControlPanelButton) {
-            // The slots meet, but the attachment's expanded touch target extends 3dp into
-            // the Control Panel slot. Give just that strip its own non-clickable hit region.
+        if (ordinary && hasStickerSlot) {
+            // Shield the reserved slot from both the editor and the attachment's
+            // expanded hit region. The parent still owns horizontal drags here.
             CompositionLocalProvider(LocalViewConfiguration provides exactPickerHitBounds()) {
                 Spacer(Modifier.align(Alignment.CenterStart).offset(x = slot)
-                    .width(ToolbarTouchOutset).height(48.dp).pointerInput(Unit) {
+                    .width(slot).height(48.dp).pointerInput(Unit) {
                         // Leave events unconsumed so ancestor drag handlers can take over.
                         awaitPointerEventScope { while (true) awaitPointerEvent() }
                     })

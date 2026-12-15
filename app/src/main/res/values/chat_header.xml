@@ -8,11 +8,18 @@
     <string name="header_image_mode">Create an image</string>
     <string name="header_find">Find in conversation</string>
     <string name="header_style">Header and composer</string>
-    <string name="header_gray">Gray</string>
-    <string name="header_glass">Blue glass</string>
+    <string name="message_bubble_material">Message bubbles</string>
+    <string name="header_gray">Solid</string>
+    <string name="header_glass">Glass</string>
     <string name="header_sidebar">Open sidebar</string>
     <string name="header_unbound_short">None</string>
     <string name="header_local_short">Local</string>
     <string name="header_pending_short">Waiting</string>
     <string name="header_closed_short">Closed</string>
+    <string name="profile_settings">Settings</string>
+    <string name="profile_files">Files</string>
+    <string name="profile_controls">Controls</string>
+    <string name="profile_checking">Checking…</string>
+    <string name="profile_appearance">Chat style</string>
+    <string name="profile_expand_avatar">Expand avatar</string>
 </resources>

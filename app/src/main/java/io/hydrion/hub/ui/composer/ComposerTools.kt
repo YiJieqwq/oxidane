@@ -23,6 +23,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.AttachFile
@@ -121,17 +123,31 @@ internal fun toolControlScheme() = timelineScheme(LocalMessageStyle.current.tone
 internal fun ChatToolsPage(
     search: String, imageTool: String, onSearch: (String) -> Unit, onImageTool: (String) -> Unit,
     vm: HubViewModel, modelToolsEnabled: Boolean, configureAgent: ((AssistantTab) -> Unit)?,
-    modifier: Modifier = Modifier, onBack: () -> Unit,
+    modifier: Modifier = Modifier, standalone: Boolean = false, onBack: () -> Unit,
 ) {
     val browsing = rememberScrollState()
     val count = if (modelToolsEnabled) listOf(search, imageTool).count { it != Disabled } else 0
     val countLabel = stringResource(R.string.chat_tools_enabled_count, count)
-    val composerSurface = if (MaterialTheme.colorScheme.darkChatPanel) HubStyle.DarkChatTools else MaterialTheme.colorScheme.chatPanelSurface
-    val scheme = toolPanelScheme()
+    val composerSurface = when {
+        standalone -> MaterialTheme.colorScheme.background
+        MaterialTheme.colorScheme.darkChatPanel -> HubStyle.DarkChatTools
+        else -> MaterialTheme.colorScheme.chatPanelSurface
+    }
+    val scheme = if (standalone) MaterialTheme.colorScheme else toolPanelScheme()
     MaterialTheme(colorScheme = scheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
         CompositionLocalProvider(LocalContentColor provides scheme.onSurface) {
             Column(modifier.fillMaxWidth()) {
-                ToolPanelHeading(onBack, countLabel)
+                if (standalone) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onBack, Modifier.testTag("profile-controls-back")) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.settings_back))
+                        }
+                        Text(stringResource(R.string.chat_tools_title), Modifier.weight(1f).semantics { heading() },
+                            textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.size(48.dp))
+                    }
+                } else ToolPanelHeading(onBack, countLabel)
                 Spacer(Modifier.height(4.dp))
                 PanelViewport(Modifier.weight(1f, fill = false).fillMaxWidth().padding(horizontal = 16.dp), composerSurface, { browsing.value }) {
                     BoxWithConstraints {
