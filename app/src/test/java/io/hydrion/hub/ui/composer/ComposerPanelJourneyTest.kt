@@ -4415,6 +4415,54 @@ class ComposerPanelJourneyTest {
         }
 
     @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
+    fun glassPassesBubbleAndPhotoColorsButSoftensFineStrokes() {
+        ui.runOnIdle {
+            ui.activity.setContent {
+                CompositionLocalProvider(LocalMessageStyle provides MessageStyle(blueGlassHeader = true)) {
+                    val glass = checkNotNull(rememberChatBackdrop())
+                    Box(Modifier.size(320.dp, 224.dp)) {
+                        androidx.compose.foundation.Canvas(Modifier.matchParentSize().then(glass.source)) {
+                            drawRect(ComposeColor.Black)
+                            val width = 40.dp.toPx()
+                            listOf(0xFF303030, 0xFFEB5466, 0xFF2FC8E7, 0xFF808080, 0xFFFFFFFF).forEachIndexed { i, rgb ->
+                                drawRect(ComposeColor(rgb), Offset(width * (i + 1), 0f), Size(width, size.height))
+                            }
+                            for (x in 240 until 280 step 4) {
+                                drawRect(ComposeColor.White, Offset(x.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
+                            }
+                        }
+                        HeaderSurface(Modifier.size(320.dp, 46.dp).offset(y = 20.dp)
+                            .testTag("material-sample").then(glass.bounds), glass) {}
+                        MorphingComposerSurface(Modifier.align(Alignment.BottomCenter).offset(y = (-20).dp),
+                            Modifier, 0.dp, true, androidx.compose.foundation.shape.CircleShape,
+                            ComposeColor(editorBacking), glass, 0f, 0f, false, false, {}) { Box(Modifier.size(52.dp)) }
+                    }
+                }
+            }
+        }
+        ui.waitForIdle()
+        val frame = windowFrame()
+        for (area in listOf(bounds("material-sample"), shell)) {
+            fun pixel(x: Int) = frame.getPixel((area.left + x * ui.density.density).roundToInt(), area.center.y.roundToInt())
+            val black = Color.red(pixel(20))
+            val bubble = Color.red(pixel(60))
+            val warm = pixel(100)
+            val cool = pixel(140)
+            val gray = Color.red(pixel(180))
+            val white = pixel(220)
+            val strokes = (252..268).map { Color.red(pixel(it)) }
+            println("Glass ramp $black $bubble $gray ${Color.red(white)}, warm ${warm.toUInt().toString(16)}, " +
+                "cool ${cool.toUInt().toString(16)}, strokes ${strokes.min()}..${strokes.max()}")
+            assertTrue("Dark bubble remains visible", bubble - black >= 15)
+            assertTrue("Warm area stays warm under the blue tint", Color.red(warm) - Color.blue(warm) >= 30)
+            assertTrue("Cool area stays cool", Color.blue(cool) - Color.red(cool) >= 70)
+            assertTrue("Highlights roll off", gray - black > Color.red(white) - gray)
+            assertTrue("Foreground contrast", ColorUtils.calculateContrast(0xFFEDEDED.toInt(), white) >= 4.5)
+            assertTrue("Fine strokes are diffuse", strokes.max() - strokes.min() <= 4)
+        }
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
     fun glassBlursTheMovingPageAndTheTwoSolidFinishesDoNotLeakText() {
         val reverse = mutableStateOf(false)
         val blue = mutableStateOf(true)
@@ -4448,11 +4496,8 @@ class ComposerPanelJourneyTest {
         ui.runOnIdle { reverse.value = true }
         val reversed = sampleRed()
         println("Header black/white ramp $normal, reversed $reversed")
-        assertTrue(normal.last() - normal.first() > 15)
-        assertTrue(reversed.first() - reversed.last() > 15)
-        for (row in listOf(normal, reversed)) {
-            assertTrue(abs(row[2] - row[1]) < abs(row.last() - row.first()) / 4)
-        }
+        assertGlassTransition(normal)
+        assertGlassTransition(reversed.reversed())
         ui.runOnIdle { sample.value = false }
         assertEquals("Blue fallback", 1, sampleRed().distinct().size)
         ui.runOnIdle { blue.value = false; sample.value = true }
@@ -4505,14 +4550,20 @@ class ComposerPanelJourneyTest {
         println("Composer red ramp parked=$parked raised=$lifted scrolled=$scrolled")
         ui.runOnIdle { invert.value = false; raised.value = false }
         assertEquals("Back at the same coordinates", parked, row())
-        for (pixels in listOf(parked.reversed(), lifted, scrolled.reversed())) {
-            assertTrue("A live background, $pixels", pixels.last() - pixels.first() > 15)
-            assertTrue("The hard edge is blurred, $pixels", abs(pixels[1] - pixels[2]) < 4)
-        }
+        assertGlassTransition(parked.reversed())
+        assertGlassTransition(lifted)
+        assertGlassTransition(scrolled.reversed())
         ui.runOnIdle { solid.value = 1f }
         assertEquals(listOf(Color.red(editorBacking)), row().distinct())
         ui.runOnIdle { solid.value = 0f; sample.value = false }
         assertEquals("Solid fallback", 1, row().distinct().size)
+    }
+
+    private fun assertGlassTransition(pixels: List<Int>) {
+        // Compare the change across the middle 2 dp to the whole black-to-white step.
+        val range = pixels.last() - pixels.first()
+        assertTrue("A live background, $pixels", range > 55)
+        assertTrue("The hard edge is blurred, $pixels", abs(pixels[1] - pixels[2]) < range / 4)
     }
 
     @Test @Config(qualifiers = "en-rUS-w320dp-h640dp-night-xhdpi")

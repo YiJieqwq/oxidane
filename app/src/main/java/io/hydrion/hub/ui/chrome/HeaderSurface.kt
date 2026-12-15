@@ -43,15 +43,26 @@ import kotlin.math.floor
 
 /** Record only the transcript. The header shares a reduced strip across its three
  * capsules. The editor samples a separate narrow band at its current IME position. */
-internal class ChatBackdrop(private val page: GraphicsLayer, private val strip: GraphicsLayer) {
+internal class ChatBackdrop(private val page: GraphicsLayer, private val strip: GraphicsLayer, private val dark: Boolean) {
     private var origin by mutableStateOf(Offset.Zero)
     private var bottom by mutableFloatStateOf(0f)
-    private val reduction = 8f
+    private val reduction = 4f
+    private val glassRadius = 6.dp
+    private val sampleFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
+        setToSaturation(if (dark) 3f else 2f)
+        if (dark) {
+            // Subtract half the Rec. 709 luma from the blurred sample's alpha.
+            // This limits glare from photos while retaining dim chat bubbles.
+            this[3, 0] = -.1063f
+            this[3, 1] = -.3576f
+            this[3, 2] = -.0361f
+        }
+    })
 
     private fun configure(layer: GraphicsLayer, radius: Float) {
         val blur = radius / reduction
         layer.renderEffect = BlurEffect(blur, blur, TileMode.Clamp)
-        layer.colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(2f) })
+        layer.colorFilter = sampleFilter
     }
 
     private fun DrawScope.capture(layer: GraphicsLayer, start: Float, end: Float) {
@@ -65,7 +76,7 @@ internal class ChatBackdrop(private val page: GraphicsLayer, private val strip: 
     }
 
     val source = Modifier.onGloballyPositioned { origin = it.positionInRoot() }.drawWithCache {
-        val radius = 40.dp.toPx()
+        val radius = glassRadius.toPx()
         val height = (bottom - origin.y + radius * 2).coerceIn(0f, size.height)
         configure(strip, radius)
         onDrawWithContent {
@@ -82,9 +93,11 @@ internal class ChatBackdrop(private val page: GraphicsLayer, private val strip: 
         var at by remember { mutableStateOf(Offset.Zero) }
         val band = if (editor) rememberGraphicsLayer() else strip
         Spacer(modifier.onGloballyPositioned { at = it.positionInRoot() }.drawWithCache {
-            val radius = 40.dp.toPx()
+            val radius = glassRadius.toPx()
             if (editor) configure(band, radius)
             onDrawBehind {
+                // Composite the filtered band over black, never over sharp text.
+                if (dark) drawRect(Color.Black)
                 val delta = origin - at
                 // Align the sample grid with the page during keyboard and draft motion.
                 val start = if (editor) floor((-delta.y - 2 * radius).coerceAtLeast(0f) / reduction) * reduction else 0f
@@ -97,11 +110,13 @@ internal class ChatBackdrop(private val page: GraphicsLayer, private val strip: 
 
 @Composable
 internal fun rememberChatBackdrop(): ChatBackdrop? {
-    if (!LocalMessageStyle.current.blueGlassHeader || Build.VERSION.SDK_INT < 31 ||
+    val style = LocalMessageStyle.current
+    if (!style.blueGlassHeader || Build.VERSION.SDK_INT < 31 ||
         !LocalView.current.isHardwareAccelerated) return null
     val page = rememberGraphicsLayer()
     val strip = rememberGraphicsLayer()
-    return remember(page, strip) { ChatBackdrop(page, strip) }
+    val dark = style.tone == MessageTone.Dark
+    return remember(page, strip, dark) { ChatBackdrop(page, strip, dark) }
 }
 
 internal fun Modifier.glassHalo(shape: Shape, strength: Float = 1f): Modifier =
@@ -112,22 +127,28 @@ internal fun BoxScope.ChatFinish(backdrop: ChatBackdrop?, shape: Shape, editor: 
     val style = LocalMessageStyle.current
     val dark = style.tone == MessageTone.Dark
     val blue = style.blueGlassHeader
-    val fill = if (blue) {
-        val color = if (dark) Color(0xFF212D3B) else Color(0xFFE3F1FE)
+    val fill = when {
+        !blue -> if (dark) Color(0xFF2B2B2B) else Color(0xFFF1F1F3)
         // A solid tint prevents ghost type on software canvases and pre-Android 12.
-        if (backdrop == null) color else color.copy(alpha = .76f)
-    } else if (dark) Color(0xFF2B2B2B) else Color(0xFFF1F1F3)
+        backdrop == null -> if (dark) Color(0xFF212D3B) else Color(0xFFE3F1FE)
+        dark -> Color(0x80264864)
+        else -> Color(0xB3E3F1FE)
+    }
     // The header already clips its contents. The editor has an independent foreground surface.
     val backing = Modifier.matchParentSize()
     Box(if (editor) backing.clip(shape) else backing) {
-        if (blue && backdrop != null) {
-            backdrop.Sample(Modifier.matchParentSize(), editor)
-            if (dark) Spacer(Modifier.matchParentSize().background(Color(0x441F3959)))
-        }
+        if (blue) backdrop?.Sample(Modifier.matchParentSize(), editor)
         Spacer(Modifier.matchParentSize().background(fill).drawWithCache {
-            val edge = if (dark) listOf(Color(0x20FFFFFF), Color(0x14FFFFFF))
-                else listOf(Color.White, Color(0x3378899C))
-            val rim = Brush.verticalGradient(edge)
+            val rim = when {
+                // Keep the glints near opposite corners as the editor stretches.
+                dark && blue && backdrop != null -> Brush.linearGradient(
+                    0f to Color(0x5BDFF3FF), .35f to Color(0x1FBDDFFF),
+                    .62f to Color(0x0FB2D3F6), 1f to Color(0x42A9D9FF),
+                    end = Offset(size.height * .6f * size.height / size.width.coerceAtLeast(1f), size.height * 1.5f)
+                )
+                dark -> Brush.verticalGradient(listOf(Color(0x20FFFFFF), Color(0x14FFFFFF)))
+                else -> Brush.verticalGradient(listOf(Color.White, Color(0x3378899C)))
+            }
             val sheen = Brush.verticalGradient(listOf(Color.White.copy(alpha = if (dark) .026f else .21f),
                 Color.Transparent), endY = size.height * .8f)
             val stroke = .55.dp.toPx().coerceAtMost(size.minDimension)
