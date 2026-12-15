@@ -1451,7 +1451,12 @@ class ContextWindowInteractionTest {
                         assertEquals(bounds, subtitle.fetchSemanticsNode().boundsInWindow.roundToIntRect())
                         val plate = scrolled.getPixel(bounds.right - 3, bounds.center.y)
                         val tint = Color.red(plate) - Color.green(plate)
-                        val gapTint = Color.red(gap) - Color.green(gap)
+                        // At mdpi the centre of the 6px gap falls on the "t" in "Fixture".
+                        // Compare against the median background tint across the gap at the same height.
+                        val gapTint = (gapX - 2..gapX + 2).map { x ->
+                            val pixel = scrolled.getPixel(x, y)
+                            Color.red(pixel) - Color.green(pixel)
+                        }.sorted()[2]
                         assertTrue("Capsule protects its text: $tint vs $gapTint", tint < gapTint / 2)
                         val clearY = tag("floating-header").fetchSemanticsNode().boundsInWindow.bottom.roundToInt() + 6
                         assertEquals("No mask on the first full line", 0xFFC42C82.toInt(), scrolled.getPixel(gapX, clearY))
@@ -1476,12 +1481,17 @@ class ContextWindowInteractionTest {
 
     private fun checkHeaderTouches() {
         openFixture("Reading")
-        screen.runOnIdle { model().rename("Reading", "A long conversation title reaching both sides of the header") }
         val dp = screen.density.density
         fun bounds(id: String) = tag(id).fetchSemanticsNode().boundsInRoot
         val left = bounds("header-drawer-capsule")
         val right = bounds("header-actions-capsule")
+        val plate = bounds("header-identity")
         val avatar = bounds("header-assistant-avatar")
+        assertEquals(6f * dp, plate.left - left.right, 1f)
+        assertEquals(6f * dp, right.left - plate.right, 1f)
+        screen.runOnIdle { model().rename("Reading", "A long conversation title reaching both sides of the header") }
+        assertEquals(plate, bounds("header-identity"))
+        assertEquals(avatar, bounds("header-assistant-avatar"))
         val title = bounds("conversation-chip")
         val editor = bounds("composer-capsule")
         assertEquals(46f * dp, left.width, 1f)

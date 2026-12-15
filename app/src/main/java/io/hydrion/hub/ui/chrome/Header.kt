@@ -27,13 +27,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.hydrion.hub.R
-import io.hydrion.hub.ui.theme.ChatStrongWeight
 import io.hydrion.hub.ui.theme.HubShapes
 import io.hydrion.hub.model.Mode
 import io.hydrion.hub.model.LocalAssistant
@@ -63,7 +63,8 @@ internal fun Header(
     ) {
         SwipeHeaderStart(lerp(ChatHeaderLayout.ActionSize, 50.dp, fraction), fraction, backdrop, page, onDrawer) { onPage(0) }
         // Symmetric gutters keep the title fixed while the left button morphs on a page change.
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 52.dp), contentAlignment = Alignment.Center) {
+        val sideSlot = ChatHeaderLayout.ActionSize + ChatHeaderLayout.SidePadding
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = sideSlot), contentAlignment = Alignment.Center) {
             ConversationIdentity(assistant ?: LocalAssistant.Default,
                 if (locked) title else stringResource(if (chat) R.string.header_new_chat else R.string.header_image_mode),
                 chat, backdrop, contextUsage, contextWindow, onRename, locked, maxWidth, status)
@@ -138,30 +139,30 @@ private fun ConversationIdentity(assistant: LocalAssistant, title: String, chat:
     val reading = stringResource(usage.sourceLabel) + " · " + ratio
     val canOpen = chat || locked
     val open = { if (chat) window.open = !window.open else onRename() }
-    // Keep the identity centered. Short names use the longer line's natural width.
-    // 3 + 42 + 7.66 + 17.34 dp is the fixed space around the text.
-    val width = minOf(available, 460.dp)
-    val room = (width - 70.dp).coerceAtLeast(0.dp)
-    val compact = room < ChatHeaderLayout.CompactTextWidth
-    val avatarSize = 42.dp - with(LocalDensity.current) { 2.toDp() }
-    HeaderSurface(Modifier.widthIn(max = width).testTag("header-identity")
+    // Inset the visible image without shrinking the avatar's independent tap target.
+    val avatarTarget = 42.dp
+    val start = 2.dp
+    val gap = 6.dp
+    val end = 16.dp
+    val room = (available - start - avatarTarget - gap - end).coerceAtLeast(0.dp)
+    HeaderSurface(Modifier.fillMaxWidth().testTag("header-identity")
         .onGloballyPositioned { window.anchor = it.boundsInRoot() }, backdrop) {
-        Row(Modifier.heightIn(min = ChatHeaderLayout.ActionSize).padding(start = 3.dp, end = 17.34.dp),
+        Row(Modifier.heightIn(min = ChatHeaderLayout.ActionSize).padding(start = start, end = end),
             verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(42.dp).testTag("header-assistant-avatar").clip(CircleShape)
+            Box(Modifier.size(avatarTarget).testTag("header-assistant-avatar").clip(CircleShape)
                 .clickable(enabled = canOpen, role = Role.Button, onClickLabel = action, onClick = open)
                 .semantics {
                     contentDescription = assistant.name
                     if (chat) stateDescription = reading
-                }, contentAlignment = Alignment.Center) { AssistantAvatar(assistant, avatarSize) }
-            Spacer(Modifier.width(7.66.dp))
-            Column(Modifier.width(IntrinsicSize.Max)) {
+                }, contentAlignment = Alignment.Center) { AssistantAvatar(assistant, 36.dp) }
+            Spacer(Modifier.width(gap))
+            Column(Modifier.weight(1f)) {
                 Box(Modifier.fillMaxWidth().testTag("conversation-chip")
                     .clickable(enabled = canOpen, role = Role.Button, onClickLabel = action, onClick = open)
-                    .height(with(LocalDensity.current) { 22.sp.toDp() })) {
+                    .height(with(LocalDensity.current) { 22.sp.toDp().coerceAtLeast(22.dp) }),
+                    contentAlignment = Alignment.BottomStart) {
                     Text(title, Modifier.wrapContentHeight(unbounded = true), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        fontSize = if (compact) 16.sp else 17.5.sp, lineHeight = if (compact) 20.sp else 22.sp,
-                        letterSpacing = 0.sp, fontWeight = ChatStrongWeight)
+                        fontSize = 15.sp, lineHeight = 18.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium)
                 }
                 status(room)
             }

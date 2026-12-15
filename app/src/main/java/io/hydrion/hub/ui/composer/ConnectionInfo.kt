@@ -21,7 +21,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -83,11 +82,14 @@ internal fun connectionInfo(entry: Pair<ProviderModel, Provider>?, turn: Message
     return ConnectionInfo(if (socket) "WebSocket" else "HTTP", provider.name, api, status)
 }
 
+internal val StatusIconSize = 12.dp
+internal val StatusLabelGap = 4.dp
+
 @Composable
 internal fun WorkspaceLabel(label: String, ready: Boolean?, modifier: Modifier = Modifier) {
     DockLabel(label, modifier, "workspace-label") {
-        StatusIcon("workspace", 14.dp, ready, showDot = ready != null) {
-            Icon(painterResource(R.drawable.ic_header_environment), null, Modifier.size(14.dp))
+        StatusIcon("workspace", ready, showDot = ready != null) {
+            Icon(painterResource(R.drawable.ic_header_environment), null, Modifier.fillMaxSize())
         }
     }
 }
@@ -95,10 +97,10 @@ internal fun WorkspaceLabel(label: String, ready: Boolean?, modifier: Modifier =
 @Composable
 internal fun ConnectionLabel(info: ConnectionInfo, caption: String, modifier: Modifier) {
     DockLabel(caption, modifier, "connection-label") {
-        StatusIcon("connection", 13.dp, info.state.good, showDot = true) {
+        StatusIcon("connection", info.state.good, showDot = true) {
             val color = LocalContentColor.current
             val accent = if (color.luminance() > .18f) Color(0xFF76C9FF) else Color(0xFF0864B6)
-            Canvas(Modifier.size(13.dp)) {
+            Canvas(Modifier.fillMaxSize()) {
                 val unit = size.minDimension / 24f
                 fun point(x: Float, y: Float) = Offset(x * unit, y * unit)
                 val line = 1.85f * unit
@@ -129,7 +131,8 @@ internal fun ConnectionLabel(info: ConnectionInfo, caption: String, modifier: Mo
 
 @Composable
 private fun DockLabel(label: String, modifier: Modifier, tag: String, icon: @Composable () -> Unit) {
-    Row(modifier.height(with(LocalDensity.current) { 20.sp.toDp().coerceAtLeast(17.dp) }), horizontalArrangement = Arrangement.spacedBy(5.dp),
+    Row(modifier.height(with(LocalDensity.current) { 20.sp.toDp().coerceAtLeast(20.dp) }).padding(bottom = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(StatusLabelGap),
         verticalAlignment = Alignment.CenterVertically) {
         icon()
         Text(label, Modifier.weight(1f, fill = false).testTag(tag).wrapContentHeight(unbounded = true),
@@ -138,10 +141,10 @@ private fun DockLabel(label: String, modifier: Modifier, tag: String, icon: @Com
 }
 
 @Composable
-private fun StatusIcon(tag: String, size: Dp, good: Boolean?, showDot: Boolean, icon: @Composable () -> Unit) {
+private fun StatusIcon(tag: String, good: Boolean?, showDot: Boolean, icon: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val ink = LocalContentColor.current
-    Box(Modifier.size(size).testTag("$tag-icon"), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(StatusIconSize).testTag("$tag-icon"), contentAlignment = Alignment.Center) {
         icon()
         if (showDot) {
             // Both muted and full-strength foregrounds use the same contrast family.
@@ -153,8 +156,8 @@ private fun StatusIcon(tag: String, size: Dp, good: Boolean?, showDot: Boolean, 
             }
             // Physical lower right even with a right-to-left label.
             val halo = if (colors.darkChatPanel) HubStyle.DarkChatInset else colors.surfaceContainerHighest
-            Box(Modifier.align(AbsoluteAlignment.BottomRight).absoluteOffset(x = 2.dp, y = 2.dp)
-                .size(7.dp).background(halo, CircleShape).padding(1.dp)) {
+            Box(Modifier.align(AbsoluteAlignment.BottomRight).absoluteOffset(x = 1.5.dp, y = 1.5.dp)
+                .size(6.dp).background(halo, CircleShape).padding(1.dp)) {
                 Spacer(Modifier.fillMaxSize().testTag("$tag-status").background(dot, CircleShape))
             }
         }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -63,6 +64,9 @@ import io.hydrion.hub.ui.assertChatTextStyle
 import io.hydrion.hub.ui.assertTwoPixelChatRim
 import io.hydrion.hub.ui.openConversationTimeline
 import io.hydrion.hub.ui.HydrionApp
+import io.hydrion.hub.ui.chrome.ContextUsage
+import io.hydrion.hub.ui.chrome.ContextWindowState
+import io.hydrion.hub.ui.chrome.Header
 import io.hydrion.hub.ui.chrome.HeaderSurface
 import io.hydrion.hub.ui.chrome.rememberHeaderBackdrop
 import io.hydrion.hub.ui.messages.LocalMessageStyle
@@ -228,11 +232,13 @@ class ComposerPanelJourneyTest {
     private val editorHint = 0xFFAFAFAF.toInt()
     private val lightMessageRim = 0xFF4F4F4F.toInt()
 
-    private fun textColor(node: SemanticsNodeInteraction): Int {
+    private fun textLayout(node: SemanticsNodeInteraction): TextLayoutResult {
         val layouts = mutableListOf<TextLayoutResult>()
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        return layouts.single().layoutInput.style.color.toArgb()
+        return layouts.single()
     }
+
+    private fun textColor(node: SemanticsNodeInteraction) = textLayout(node).layoutInput.style.color.toArgb()
 
     private fun tapOutside(at: Offset) = ui.onRoot().performTouchInput { click(at) }
 
@@ -2889,7 +2895,7 @@ class ComposerPanelJourneyTest {
                 assertTrue(dot.right < name.left && dot.center.x > icon.center.x && dot.center.y > icon.center.y)
                 assertEquals(icon.right - 1.5f * dp, dot.center.x, 1f)
                 assertEquals(icon.bottom - 1.5f * dp, dot.center.y, 1f)
-                assertEquals(5f * dp, dot.width, 1f)
+                assertEquals(4f * dp, dot.width, 1f)
                 val pixel = windowFrame().getPixel(dot.center.x.roundToInt(), dot.center.y.roundToInt())
                 assertEquals(if (ready) 0xFF73C878.toInt() else 0xFFFF7474.toInt(), pixel)
             }
@@ -2972,7 +2978,7 @@ class ComposerPanelJourneyTest {
         ui.runOnIdle { vm.setDraft("Test") }
         selectWorkspace(name)
         val bound = checkHeaderStatus()
-        assertTrue("The longer name widens the short header", bound.width > size.width)
+        assertEquals("Changing the environment must not resize the header", size, bound.size)
         capture("workspace-narrow")
         back()
         ui.runOnIdle { vm.setDraft("") }
@@ -2985,10 +2991,8 @@ class ComposerPanelJourneyTest {
             }
             waitForEnvironment(name)
             val strip = checkHeaderStatus()
-            assertEquals(size.height, strip.height, 0f)
-            // A longer mode title widens the pill, without moving the two side actions.
-            if (mode == Mode.Chat) assertEquals(bound.width, strip.width, 1f)
-            assertTrue(strip.width <= 134 * ui.density.density + 1)
+            assertEquals("Mode and title changes must not move the status line", bound, strip)
+            assertEquals(138 * ui.density.density, strip.width, 1f)
             assertTrue(bounds("header-drawer-capsule").right < bounds("header-identity").left)
             assertTrue(bounds("header-identity").right < bounds("header-actions-capsule").left)
             val layouts = mutableListOf<TextLayoutResult>()
@@ -3885,24 +3889,37 @@ class ComposerPanelJourneyTest {
     @Test @Config(qualifiers = "en-rUS-w320dp-h640dp-night-xhdpi")
     fun narrowHeaderPrioritizesTheConnectionStateOverProtocolAndLongNames() {
         val link = mutableStateOf(LinkState.Idle)
+        val title = mutableStateOf("QA")
         ui.runOnIdle {
             ui.activity.setContent {
-                // 320dp minus the two outer buttons, gutters, avatar and inset.
-                Box(Modifier.width(134.dp)) {
-                    HeaderStatus("Long workspace name", true,
-                        ConnectionInfo("WebSocket", "Offline fixture", "Responses", link.value),
-                        rememberWorkspacePanel("preview"), 134.dp) {}
+                // Keep the original 134dp stress case inside the two real action buttons.
+                Box(Modifier.width(316.dp)) {
+                    Header(mode = Mode.Chat, locked = true, title = title.value, pinned = false,
+                        contextUsage = ContextUsage(null, null), contextWindow = remember { ContextWindowState() },
+                        status = { room ->
+                            HeaderStatus("Long workspace name", true,
+                                ConnectionInfo("WebSocket", "Offline fixture", "Responses", link.value),
+                                rememberWorkspacePanel("preview"), room) {}
+                        },
+                        onMode = {}, onDrawer = {}, onNew = {}, onRename = {}, onPin = {}, onFind = {}, onDelete = {})
                 }
             }
         }
+        val fixed = listOf("header-identity", "header-assistant-avatar", "conversation-chip", "header-status")
+        val before = fixed.associateWith(::bounds)
+        assertEquals(134f * ui.density.density, bounds("header-status").width, 1f)
         for (value in LinkState.entries) {
             ui.runOnIdle { link.value = value }
+            assertEquals(before, fixed.associateWith(::bounds))
             tag("status-network").assert(hasStateDescription(ui.activity.getString(value.label)))
-            val results = mutableListOf<TextLayoutResult>()
-            tag("connection-label").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
-            assertFalse("Show the whole status for $value", results.single().isLineEllipsized(0))
+            val result = textLayout(tag("connection-label"))
+            assertFalse("Show the whole status for $value", result.isLineEllipsized(0))
+            assertTrue("The protocol belongs in details", "WebSocket" !in result.layoutInput.text.text)
             assertTrue(bounds("status-network").left >= bounds("status-environment").right)
         }
+        ui.runOnIdle { title.value = "A title longer than the available space" }
+        ui.onNodeWithTag("conversation-chip").assertTextContains(title.value)
+        assertEquals(before, fixed.associateWith(::bounds))
     }
 
     @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
@@ -4014,19 +4031,30 @@ class ComposerPanelJourneyTest {
         assertEquals(title.left, dock.left, 1f)
         assertEquals(title.bottom, dock.top, 1f)
         tag("status-network").assert(hasContentDescription("网络连接, WebSocket")).assert(hasStateDescription("空闲"))
-        tag("connection-label").assertTextEquals("空闲 · WebSocket")
-        val detail = mutableListOf<TextLayoutResult>()
-        tag("connection-label").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(detail) }
-        assertFalse(detail.single().isLineEllipsized(0))
+        tag("connection-label").assertTextEquals("空闲")
+        val heading = textLayout(ui.onNode(hasText("南极的日落") and hasAnyAncestor(hasTestTag("conversation-chip")), true))
+        assertEquals(15.sp, heading.layoutInput.style.fontSize)
+        assertEquals(FontWeight.Medium, heading.layoutInput.style.fontWeight)
+        for (id in listOf("workspace-label", "connection-label")) {
+            val detail = textLayout(tag(id))
+            assertEquals(11.5.sp, detail.layoutInput.style.fontSize)
+            assertFalse(detail.isLineEllipsized(0))
+        }
+        // The white launcher mask shrinks, while taps still use the original 42dp circle.
+        val launcher = windowFrame()
+        val mask = (avatar.left.roundToInt() until avatar.right.roundToInt()).filter {
+            launcher.getPixel(it, avatar.center.y.roundToInt()) == Color.WHITE
+        }
+        assertEquals(36f * dp, (mask.last() - mask.first() + 1).toFloat(), 2f)
         assertEquals(editorBacking, backingPixel(shell))
-        assertEquals(13f, bounds("connection-icon").width / ui.density.density, .2f)
+        assertEquals(12f, bounds("connection-icon").width / ui.density.density, .2f)
         val footer = bounds("thread-indicator")
         val hint = ui.onNodeWithText("问问北辰", useUnmergedTree = true)
         assertEquals(shell.center.x, hint.fetchSemanticsNode().boundsInRoot.center.x, 1f)
         // All three surfaces have independent hit areas.
         assertEquals(138f, bounds("header-actions-capsule").width, 1f)
-        assertTrue(bounds("header-drawer-capsule").right < identity.left)
-        assertTrue(identity.right < bounds("header-actions-capsule").left)
+        assertEquals(6f * dp, identity.left - bounds("header-drawer-capsule").right, 1f)
+        assertEquals(6f * dp, bounds("header-actions-capsule").left - identity.right, 1f)
         assertEquals(46f * dp, identity.height, 1f)
         val styles = MessageStyleStore.shared(ui.activity)
         fun glass(enabled: Boolean) {

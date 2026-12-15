@@ -126,42 +126,42 @@ internal fun HeaderStatus(name: String?, ready: Boolean?, connection: Connection
         }
     val measurer = rememberTextMeasurer()
     val compact = room < ChatHeaderLayout.CompactTextWidth
-    val detail = LocalTextStyle.current.copy(fontSize = if (compact) 12.sp else 13.5.sp,
-        lineHeight = if (compact) 16.sp else 18.sp, letterSpacing = 0.sp)
+    val detail = LocalTextStyle.current.copy(fontSize = 11.5.sp, lineHeight = 15.sp, letterSpacing = 0.sp)
     val density = LocalDensity.current
     fun textWidth(text: String) = with(density) {
         measurer.measure(text, style = detail, maxLines = 1).size.width.toDp()
     }
-    // Keep status first. Both icons, their gaps and the touch padding are part of the budget.
+    // Show the state at a glance. The protocol stays in the accessible label and connection page.
     val budget = (room - 2.dp).coerceAtLeast(0.dp)
-    val minName = minOf(44.dp, budget / 2)
-    val visibleName = if (name == null && textWidth(label) + 25.dp > budget * .55f)
+    val minTarget = minOf(44.dp, budget / 2)
+    val nameEnd = 6.dp
+    val linkStart = 5.dp
+    val iconSpace = StatusIconSize + StatusLabelGap
+    val visibleName = if (name == null && textWidth(label) + iconSpace + nameEnd > budget * .55f)
         stringResource(R.string.header_unbound_short) else label
-    val nameWidth = (textWidth(visibleName) + 25.dp).coerceIn(minName, budget * .55f)
-    val extended = "$link · ${connection.mode}"
-    val showProtocol = connection.state != LinkState.Unavailable && connection.state != LinkState.Local &&
-        connection.state != LinkState.Opening && nameWidth + 23.dp + textWidth(extended) <= budget
+    val nameWidth = textWidth(visibleName) + iconSpace + nameEnd
     val caption = when {
-        showProtocol -> extended
-        !compact && nameWidth + 23.dp + textWidth(link) <= budget -> link
+        !compact && nameWidth + iconSpace + linkStart + textWidth(link) <= budget -> link
         connection.state == LinkState.Local -> stringResource(R.string.header_local_short)
         connection.state == LinkState.Pending -> stringResource(R.string.header_pending_short)
         connection.state == LinkState.Closed -> stringResource(R.string.header_closed_short)
         else -> link
     }
-    val maxName = minOf(nameWidth, (budget - 23.dp - textWidth(caption)).coerceAtLeast(minName))
+    // Hand unused space back to long environment names after reserving the current state.
+    val linkWidth = maxOf(minTarget, iconSpace + linkStart + textWidth(caption))
+    val maxName = (budget - linkWidth).coerceAtLeast(minTarget)
     CompositionLocalProvider(LocalContentColor provides ink, LocalTextStyle provides detail) {
         Row(panel.statusSurface(Modifier.fillMaxWidth().testTag("header-status")),
             verticalAlignment = Alignment.CenterVertically) {
             WorkspaceLabel(visibleName, ready,
-                Modifier.widthIn(min = minName, max = maxName)
+                Modifier.widthIn(min = minTarget, max = maxName)
                     .testTag("status-environment").target(0).semantics {
                         contentDescription = "$work, $label"
                         if (status != null) stateDescription = status
-                    }.padding(end = 6.dp))
-            ConnectionLabel(connection, caption, Modifier.weight(1f).testTag("status-network")
+                    }.padding(end = nameEnd))
+            ConnectionLabel(connection, caption, Modifier.weight(1f).widthIn(min = minTarget).testTag("status-network")
                 .target(1).semantics { contentDescription = "$network, ${connection.mode}"; stateDescription = link }
-                .padding(start = 5.dp))
+                .padding(start = linkStart))
         }
     }
 }
