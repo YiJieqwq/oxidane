@@ -11,10 +11,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.dropShadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
@@ -22,7 +20,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -38,85 +39,117 @@ import androidx.compose.ui.unit.dp
 import io.hydrion.hub.ui.messages.LocalMessageStyle
 import io.hydrion.hub.ui.messages.MessageTone
 import kotlin.math.ceil
+import kotlin.math.floor
 
-/** Reuse one reduced top strip for all three glass surfaces. The label, avatar and
- * controls are drawn separately and never recorded in the page's display list. */
-internal class HeaderBackdrop(private val page: GraphicsLayer, private val strip: GraphicsLayer) {
+/** Record only the transcript. The header shares a reduced strip across its three
+ * capsules. The editor samples a separate narrow band at its current IME position. */
+internal class ChatBackdrop(private val page: GraphicsLayer, private val strip: GraphicsLayer) {
     private var origin by mutableStateOf(Offset.Zero)
     private var bottom by mutableFloatStateOf(0f)
     private val reduction = 8f
 
+    private fun configure(layer: GraphicsLayer, radius: Float) {
+        val blur = radius / reduction
+        layer.renderEffect = BlurEffect(blur, blur, TileMode.Clamp)
+        layer.colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(2f) })
+    }
+
+    private fun DrawScope.capture(layer: GraphicsLayer, start: Float, end: Float) {
+        val sampleSize = IntSize(ceil(page.size.width / reduction).toInt().coerceAtLeast(1),
+            ceil((end - start) / reduction).toInt().coerceAtLeast(1))
+        layer.record(size = sampleSize) {
+            scale(1f / reduction, pivot = Offset.Zero) {
+                translate(top = -start) { drawLayer(page) }
+            }
+        }
+    }
+
     val source = Modifier.onGloballyPositioned { origin = it.positionInRoot() }.drawWithCache {
         val radius = 40.dp.toPx()
-        val blur = radius / reduction
         val height = (bottom - origin.y + radius * 2).coerceIn(0f, size.height)
-        val sampleSize = IntSize(ceil(size.width / reduction).toInt().coerceAtLeast(1),
-            ceil(height / reduction).toInt().coerceAtLeast(1))
-        strip.renderEffect = BlurEffect(blur, blur, TileMode.Clamp)
-        strip.colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(2f) })
+        configure(strip, radius)
         onDrawWithContent {
             page.record { this@onDrawWithContent.drawContent() }
             drawLayer(page)
-            strip.record(size = sampleSize) {
-                scale(1f / reduction, pivot = Offset.Zero) { drawLayer(page) }
-            }
+            capture(strip, 0f, height)
         }
     }
 
     val bounds = Modifier.onGloballyPositioned { bottom = it.positionInRoot().y + it.size.height }
 
     @Composable
-    fun Sample(modifier: Modifier) {
+    fun Sample(modifier: Modifier, editor: Boolean) {
         var at by remember { mutableStateOf(Offset.Zero) }
-        Spacer(modifier.onGloballyPositioned { at = it.positionInRoot() }.drawBehind {
-            val delta = origin - at
-            translate(delta.x, delta.y) { scale(reduction, pivot = Offset.Zero) { drawLayer(strip) } }
+        val band = if (editor) rememberGraphicsLayer() else strip
+        Spacer(modifier.onGloballyPositioned { at = it.positionInRoot() }.drawWithCache {
+            val radius = 40.dp.toPx()
+            if (editor) configure(band, radius)
+            onDrawBehind {
+                val delta = origin - at
+                // Align the sample grid with the page during keyboard and draft motion.
+                val start = if (editor) floor((-delta.y - 2 * radius).coerceAtLeast(0f) / reduction) * reduction else 0f
+                if (editor) capture(band, start, (size.height - delta.y + 2 * radius).coerceAtMost(page.size.height.toFloat()))
+                translate(delta.x, delta.y + start) { scale(reduction, pivot = Offset.Zero) { drawLayer(band) } }
+            }
         })
     }
 }
 
 @Composable
-internal fun rememberHeaderBackdrop(): HeaderBackdrop? {
+internal fun rememberChatBackdrop(): ChatBackdrop? {
     if (!LocalMessageStyle.current.blueGlassHeader || Build.VERSION.SDK_INT < 31 ||
         !LocalView.current.isHardwareAccelerated) return null
     val page = rememberGraphicsLayer()
     val strip = rememberGraphicsLayer()
-    return remember(page, strip) { HeaderBackdrop(page, strip) }
+    return remember(page, strip) { ChatBackdrop(page, strip) }
 }
 
+internal fun Modifier.glassHalo(shape: Shape, strength: Float = 1f): Modifier =
+    dropShadow(shape, Shadow(radius = 9.dp, color = Color(0x174682CB), alpha = strength))
+
 @Composable
-internal fun HeaderSurface(modifier: Modifier, backdrop: HeaderBackdrop?, content: @Composable BoxScope.() -> Unit) {
+internal fun BoxScope.ChatFinish(backdrop: ChatBackdrop?, shape: Shape, editor: Boolean = false) {
     val style = LocalMessageStyle.current
     val dark = style.tone == MessageTone.Dark
     val blue = style.blueGlassHeader
-    val ink = if (dark) Color.White else if (blue) Color(0xFF162B46) else Color(0xFF202124)
     val fill = if (blue) {
         val color = if (dark) Color(0xFF212D3B) else Color(0xFFE3F1FE)
         // A solid tint prevents ghost type on software canvases and pre-Android 12.
         if (backdrop == null) color else color.copy(alpha = .76f)
     } else if (dark) Color(0xFF2B2B2B) else Color(0xFFF1F1F3)
-    val halo = if (blue && dark) Modifier.dropShadow(CircleShape,
-        Shadow(radius = 9.dp, color = Color(0x174682CB))) else Modifier
+    // The header already clips its contents. The editor has an independent foreground surface.
+    val backing = Modifier.matchParentSize()
+    Box(if (editor) backing.clip(shape) else backing) {
+        if (blue && backdrop != null) {
+            backdrop.Sample(Modifier.matchParentSize(), editor)
+            if (dark) Spacer(Modifier.matchParentSize().background(Color(0x441F3959)))
+        }
+        Spacer(Modifier.matchParentSize().background(fill).drawWithCache {
+            val edge = if (dark) listOf(Color(0x20FFFFFF), Color(0x14FFFFFF))
+                else listOf(Color.White, Color(0x3378899C))
+            val rim = Brush.verticalGradient(edge)
+            val sheen = Brush.verticalGradient(listOf(Color.White.copy(alpha = if (dark) .026f else .21f),
+                Color.Transparent), endY = size.height * .8f)
+            val stroke = .55.dp.toPx().coerceAtMost(size.minDimension)
+            val outline = shape.createOutline(Size(size.width - stroke, size.height - stroke), layoutDirection, this)
+            onDrawBehind {
+                if (blue) drawRect(sheen)
+                translate(stroke / 2, stroke / 2) { drawOutline(outline, rim, style = Stroke(stroke)) }
+            }
+        })
+    }
+}
+
+@Composable
+internal fun HeaderSurface(modifier: Modifier, backdrop: ChatBackdrop?, content: @Composable BoxScope.() -> Unit) {
+    val style = LocalMessageStyle.current
+    val dark = style.tone == MessageTone.Dark
+    val blue = style.blueGlassHeader
+    val ink = if (dark) Color.White else if (blue) Color(0xFF162B46) else Color(0xFF202124)
+    val halo = if (blue && dark) Modifier.glassHalo(CircleShape) else Modifier
     CompositionLocalProvider(LocalContentColor provides ink) {
         Box(modifier.then(halo).clip(CircleShape), contentAlignment = Alignment.Center) {
-            if (blue && backdrop != null) {
-                backdrop.Sample(Modifier.matchParentSize())
-                if (dark) Spacer(Modifier.matchParentSize().background(Color(0x441F3959)))
-            }
-            Spacer(Modifier.matchParentSize().background(fill).drawWithCache {
-                val edge = if (dark) listOf(Color(0x20FFFFFF), Color(0x14FFFFFF))
-                    else listOf(Color.White, Color(0x3378899C))
-                val rim = Brush.verticalGradient(edge)
-                val sheen = Brush.verticalGradient(listOf(Color.White.copy(alpha = if (dark) .026f else .21f),
-                    Color.Transparent), endY = size.height * .8f)
-                val stroke = .55.dp.toPx()
-                val radius = CornerRadius((size.minDimension - stroke) / 2f)
-                onDrawBehind {
-                    if (blue) drawRect(sheen)
-                    drawRoundRect(rim, Offset(stroke / 2, stroke / 2), Size(size.width - stroke, size.height - stroke),
-                        cornerRadius = radius, style = Stroke(stroke))
-                }
-            })
+            ChatFinish(backdrop, CircleShape)
             content()
         }
     }

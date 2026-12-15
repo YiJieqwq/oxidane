@@ -7,7 +7,7 @@
     <string name="header_new_chat">新会话</string>
     <string name="header_image_mode">生成图片</string>
     <string name="header_find">查找聊天内容</string>
-    <string name="header_style">会话顶栏</string>
+    <string name="header_style">顶栏与输入框</string>
     <string name="header_gray">灰色胶囊</string>
     <string name="header_glass">蓝色磨砂</string>
     <string name="header_sidebar">打开侧栏</string>

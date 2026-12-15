@@ -37,11 +37,11 @@ internal fun DrawScope.drawChatControlEdge(outline: Outline, alpha: Float = 1f) 
     drawOutline(outline, rim, alpha = alpha, style = core)
 }
 
-internal fun Modifier.chatControlEdge(shape: Shape = CircleShape): Modifier = drawWithCache {
-    if (size.minDimension <= 2f) return@drawWithCache onDrawWithContent { drawContent() }
+internal fun Modifier.chatControlEdge(shape: Shape = CircleShape, alpha: Float = 1f): Modifier = drawWithCache {
+    if (alpha == 0f || size.minDimension <= 2f) return@drawWithCache onDrawWithContent { drawContent() }
     val outline = shape.createOutline(Size(size.width - 2f, size.height - 2f), layoutDirection, this)
     onDrawWithContent {
         drawContent()
-        translate(1f, 1f) { drawChatControlEdge(outline) }
+        translate(1f, 1f) { drawChatControlEdge(outline, alpha) }
     }
 }

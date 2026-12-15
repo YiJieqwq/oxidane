@@ -125,6 +125,7 @@ import androidx.compose.ui.unit.sp
 import io.hydrion.hub.R
 import io.hydrion.hub.provider.ChatTriggerLabel
 import io.hydrion.hub.provider.ChatTriggerText
+import io.hydrion.hub.ui.chrome.ChatBackdrop
 import io.hydrion.hub.ui.pickerModelLabelBounds
 import io.hydrion.hub.provider.ChatModelPickerState
 import io.hydrion.hub.provider.pickerBubbleHighlight
@@ -237,6 +238,7 @@ internal fun HubComposer(
     onFindInPage: (() -> Unit)? = null,
     modelClock: PanelTravelClock? = null,
     modelHeaderBottom: Float = 0f,
+    backdrop: ChatBackdrop? = null,
     panelContent: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -662,6 +664,8 @@ internal fun HubComposer(
             darkChat = darkChat,
             shape = shape,
             color = fill,
+            backdrop = backdrop,
+            panelProgress = pageProgress,
             fraction = timelineFraction,
             searching = pageSearch != null,
             hasSearch = timelineSearch != null,

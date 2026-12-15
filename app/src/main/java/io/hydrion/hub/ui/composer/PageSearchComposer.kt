@@ -34,6 +34,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import io.hydrion.hub.R
 import io.hydrion.hub.ui.ThreadPageSearch
+import io.hydrion.hub.ui.chrome.ChatBackdrop
+import io.hydrion.hub.ui.chrome.ChatFinish
+import io.hydrion.hub.ui.chrome.glassHalo
+import io.hydrion.hub.ui.messages.LocalMessageStyle
 import io.hydrion.hub.ui.theme.HubShapes
 import io.hydrion.hub.ui.theme.HubStyle
 import io.hydrion.hub.ui.theme.chatControlEdge
@@ -177,37 +181,44 @@ internal fun TimelineSearchField(search: ThreadPageSearch, @StringRes hintRes: I
 }
 
 
-/** The picker, message fades and insets see one dock, including the exposed part of the strip. */
+/** Keep one editor through IME, panel and Timeline transitions. Only its backing changes. */
 @Composable
 internal fun MorphingComposerSurface(modifier: Modifier, editorGestures: Modifier, extraInset: Dp, darkChat: Boolean,
-    shape: Shape, color: Color, fraction: Float, searching: Boolean,
+    shape: Shape, color: Color, backdrop: ChatBackdrop?, panelProgress: Float, fraction: Float, searching: Boolean,
     hasSearch: Boolean, search: @Composable () -> Unit, home: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val edge = if (darkChat) Modifier.chatControlEdge(shape) else Modifier.border(.66.dp, HubStyle.ComposerBorder, shape)
+    val solid = if (darkChat && LocalMessageStyle.current.blueGlassHeader)
+        maxOf(panelProgress, fraction).coerceIn(0f, 1f) else 1f
+    val edge = if (darkChat) Modifier.chatControlEdge(shape, solid) else Modifier.border(.66.dp, HubStyle.ComposerBorder, shape)
     ComposerFrame(modifier, extraInset) {
-        Surface(Modifier.fillMaxWidth().testTag("composer-capsule").then(edge).then(editorGestures), shape = shape, color = color,
-            contentColor = if (darkChat) HubStyle.DarkChatInk else colors.onSurface) {
-            if (!hasSearch) {
-                home()
-                return@Surface
-            }
-            val showHome = !searching || fraction < 1f
-            val showSearch = searching || fraction > 0f
-            Layout(content = {
-                if (showHome) Box(propagateMinConstraints = true) { home() }
-                if (showSearch) Box(propagateMinConstraints = true) { search() }
-            }) { children, limits ->
-                val editor = if (showHome) children.first().measure(limits) else null
-                val field = if (showSearch) children.last().measure(limits) else null
-                val height = when {
-                    editor == null -> requireNotNull(field).height
-                    field == null -> editor.height
-                    else -> androidx.compose.ui.util.lerp(editor.height, field.height, fraction)
+        val halo = if (solid < 1f) Modifier.glassHalo(shape, 1f - solid) else Modifier
+        Box(Modifier.fillMaxWidth().then(halo), propagateMinConstraints = true) {
+            if (solid < 1f) ChatFinish(backdrop, shape, editor = true)
+            Surface(Modifier.fillMaxWidth().testTag("composer-capsule").then(edge).then(editorGestures),
+                shape = shape, color = color.copy(alpha = solid),
+                contentColor = if (darkChat) HubStyle.DarkChatInk else colors.onSurface) {
+                if (!hasSearch) {
+                    home()
+                    return@Surface
                 }
-                layout(limits.maxWidth, height) {
-                    // Hand off the two captions late, without drawing two legible strings atop each other.
-                    editor?.placeRelativeWithLayer(0, 0) { alpha = ((.88f - fraction) / .26f).coerceIn(0f, 1f) }
-                    field?.placeRelativeWithLayer(0, height - field.height) { alpha = ((fraction - .84f) / .16f).coerceIn(0f, 1f) }
+                val showHome = !searching || fraction < 1f
+                val showSearch = searching || fraction > 0f
+                Layout(content = {
+                    if (showHome) Box(propagateMinConstraints = true) { home() }
+                    if (showSearch) Box(propagateMinConstraints = true) { search() }
+                }) { children, limits ->
+                    val editor = if (showHome) children.first().measure(limits) else null
+                    val field = if (showSearch) children.last().measure(limits) else null
+                    val height = when {
+                        editor == null -> requireNotNull(field).height
+                        field == null -> editor.height
+                        else -> androidx.compose.ui.util.lerp(editor.height, field.height, fraction)
+                    }
+                    layout(limits.maxWidth, height) {
+                        // Hand off the two captions late, without drawing two legible strings atop each other.
+                        editor?.placeRelativeWithLayer(0, 0) { alpha = ((.88f - fraction) / .26f).coerceIn(0f, 1f) }
+                        field?.placeRelativeWithLayer(0, height - field.height) { alpha = ((fraction - .84f) / .16f).coerceIn(0f, 1f) }
+                    }
                 }
             }
         }

@@ -2,7 +2,9 @@ package io.hydrion.hub.ui
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.unit.IntRect
+import io.hydrion.hub.ui.messages.MessageStyleStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import kotlin.math.abs
@@ -26,4 +28,24 @@ internal fun assertTwoPixelChatRim(frame: Bitmap, bounds: IntRect, name: String,
     assertTrue("$name first pixel is on the rim", distance(pixel(0), rim) < distance(pixel(0), fill))
     assertTrue("$name feathered inner rim", distance(pixel(2), fill) > distance(pixel(3), fill))
     assertEquals("$name solid fill", fill, pixel(5))
+}
+
+internal fun assertGlassEditor(frame: Bitmap, bounds: IntRect, name: String) {
+    val face = frame.getPixel(bounds.center.x, bounds.top + 5)
+    val rim = frame.getPixel(bounds.center.x, bounds.top)
+    assertTrue("$name blue face", Color.blue(face) - Color.red(face) >= 12)
+    assertTrue("$name cool mid-tone", Color.green(face) in (Color.red(face) + 1) until Color.blue(face))
+    assertTrue("$name fine highlight", Color.blue(rim) > Color.blue(face))
+}
+
+// The style store survives activity recreation and is shared by tests in one Robolectric sandbox.
+internal fun AndroidComposeTestRule<*, *>.withChatFinish(blue: Boolean, check: () -> Unit) {
+    val styles = MessageStyleStore.shared(activity)
+    val previous = styles.style.value.blueGlassHeader
+    try {
+        runOnIdle { styles.update { it.copy(blueGlassHeader = blue) } }
+        check()
+    } finally {
+        runOnIdle { styles.update { it.copy(blueGlassHeader = previous) } }
+    }
 }

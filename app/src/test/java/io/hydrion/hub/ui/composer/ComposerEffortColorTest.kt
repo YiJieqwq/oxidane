@@ -117,6 +117,7 @@ class ComposerEffortColorTest {
         }
         screen.runOnIdle { vm.setDraft("Garden notes") }
         val bounds = tag("header-identity").fetchSemanticsNode().boundsInRoot
+        val editor = tag("composer-capsule").fetchSemanticsNode().boundsInRoot
         for (glass in listOf(false, true)) {
             screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
             screen.onNodeWithTag("drawer-settings").performClick()
@@ -127,6 +128,7 @@ class ComposerEffortColorTest {
             repeat(2) { screen.onNodeWithContentDescription(screen.activity.getString(R.string.settings_back)).performClick() }
             assertEquals("Garden notes", vm.state.value.draft.text)
             assertEquals(bounds, tag("header-identity").fetchSemanticsNode().boundsInRoot)
+            assertEquals(editor, tag("composer-capsule").fetchSemanticsNode().boundsInRoot)
         }
     }
 

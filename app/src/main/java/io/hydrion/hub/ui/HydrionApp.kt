@@ -52,7 +52,7 @@ import io.hydrion.hub.provider.chatSpeedControls
 import io.hydrion.hub.provider.chatProtocol
 import io.hydrion.hub.provider.ProviderSettings
 import io.hydrion.hub.ui.chrome.Header
-import io.hydrion.hub.ui.chrome.rememberHeaderBackdrop
+import io.hydrion.hub.ui.chrome.rememberChatBackdrop
 import io.hydrion.hub.ui.chrome.ConversationTimelinePage
 import io.hydrion.hub.ui.chrome.InteractionContextWindow
 import io.hydrion.hub.ui.chrome.ThreadOverview
@@ -340,6 +340,7 @@ private fun Workspace(vm: HubViewModel) {
                 val allowNavigation = !contextCovered && !find.open && !modelBrowse.active
                 val allowSwipe = allowNavigation && !contextWindow.open && !workspaceActive
                 val changingPage by remember(pager) { derivedStateOf { pager.changingPage } }
+                val chatBackdrop = rememberChatBackdrop()
                 ChatComposerLayers(
                     ime = imeInsets,
                     modifier = Modifier.fillMaxSize()
@@ -409,6 +410,7 @@ private fun Workspace(vm: HubViewModel) {
                                         selectedEntry.takeIf { current.mode == Mode.Chat }, selection.label, chatPicker.previewFor(selectedEntry?.route),
                                     )
                                     HubComposer(vm, state, chipLabel, selection.available,
+                                        backdrop = chatBackdrop,
                                         imePush = imePush,
                                         modelHeaderBottom = contextWindow.anchor.bottom,
                                         workspacePanel = workspacePanel,
@@ -466,7 +468,6 @@ private fun Workspace(vm: HubViewModel) {
                         }
                     },
                 ) { timelineDock ->
-                    val backdrop = rememberHeaderBackdrop()
                     Scaffold(
                         modifier = Modifier.fillMaxSize().behindToolsPage(panelClock != null || tuning)
                             .chatPageSwipe(pager, current.mode == Mode.Chat && allowSwipe),
@@ -477,7 +478,7 @@ private fun Workspace(vm: HubViewModel) {
                                     Header(
                                         mode = current.mode, locked = state.modeLocked, title = current.title, pinned = current.pinned,
                                         contextUsage = reading, contextWindow = contextWindow, page = pager.settledPage,
-                                        fraction = pager.chromeFraction, backdrop = backdrop,
+                                        fraction = pager.chromeFraction, backdrop = chatBackdrop,
                                         status = { room ->
                                             HeaderStatus(environmentName, ready, connection, workspacePanel, room) {
                                                 contextWindow.open = false
@@ -507,7 +508,7 @@ private fun Workspace(vm: HubViewModel) {
                         bottomBar = { Spacer(Modifier.height(timelineDock)) },
                         snackbarHost = { SnackbarHost(snackbar) }
                     ) { bars ->
-                        ConversationPages(pager, allowSwipe && !swipeOwner.isChat, bars, modifier = backdrop?.source ?: Modifier, timeline = {
+                        ConversationPages(pager, allowSwipe && !swipeOwner.isChat, bars, modifier = chatBackdrop?.source ?: Modifier, timeline = {
                             CompositionLocalProvider(LocalThreadPageSearch provides timelineSearch.takeIf {
                                 pager.settledPage == 1 && !pager.isScrollInProgress
                             }) {

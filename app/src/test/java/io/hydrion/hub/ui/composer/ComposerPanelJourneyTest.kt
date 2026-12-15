@@ -17,6 +17,7 @@ import android.view.View
 import android.view.Window
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
@@ -61,14 +62,16 @@ import io.hydrion.hub.R
 import io.hydrion.hub.model.*
 import io.hydrion.hub.provider.*
 import io.hydrion.hub.ui.assertChatTextStyle
+import io.hydrion.hub.ui.assertGlassEditor
 import io.hydrion.hub.ui.assertTwoPixelChatRim
+import io.hydrion.hub.ui.withChatFinish
 import io.hydrion.hub.ui.openConversationTimeline
 import io.hydrion.hub.ui.HydrionApp
 import io.hydrion.hub.ui.chrome.ContextUsage
 import io.hydrion.hub.ui.chrome.ContextWindowState
 import io.hydrion.hub.ui.chrome.Header
 import io.hydrion.hub.ui.chrome.HeaderSurface
-import io.hydrion.hub.ui.chrome.rememberHeaderBackdrop
+import io.hydrion.hub.ui.chrome.rememberChatBackdrop
 import io.hydrion.hub.ui.messages.LocalMessageStyle
 import io.hydrion.hub.ui.messages.MessageStyle
 import io.hydrion.hub.ui.messages.MessageStyleStore
@@ -312,9 +315,11 @@ class ComposerPanelJourneyTest {
             assertTrue("File icon, name and remove action stay on one row",
                 filename.left > fileBox.left && filename.right <= removeFile.left && filename.center.y in removeFile.top..removeFile.bottom)
             val fileFrame = windowFrame()
-            val backing = backingPixel(shell, fileFrame)
+            // Compare to the bare glass beside the file, at the same height in the sheen.
+            val row = (fileBox.top + 3f * dp).roundToInt()
+            val backing = fileFrame.getPixel((fileBox.right + 3f * dp).roundToInt(), row)
             assertEquals("File name sits directly on the composer", backing,
-                fileFrame.getPixel(filename.center.x.roundToInt(), (fileBox.top + 3f * dp).roundToInt()))
+                fileFrame.getPixel(filename.center.x.roundToInt(), row))
             capture("draft-file-ime", fileFrame)
             remove(file).performTouchInput { click() }
             tray.assertDoesNotExist()
@@ -747,7 +752,7 @@ class ComposerPanelJourneyTest {
             .performTouchInput { click() }
         tag("draft-attachments").assertDoesNotExist()
         assertEquals(folded, shell)
-        assertEquals("Closing the attachment panel restores the editor fill", editorBacking, backingPixel(shell))
+        assertGlassEditor(windowFrame(), shell.roundToIntRect(), "Editor after attachments")
     }
 
     @Test fun editingADraftKeepsTheImeAndSelectionWhileItsFileTrayResizes() {
@@ -1437,15 +1442,18 @@ class ComposerPanelJourneyTest {
     private data class ShellInk(val fill: Int, val height: Int)
     private fun shellInk(): ShellInk {
         // The browser widens from a label, so the unscaled list may paint in the
-        // old sample margin. Follow the real two-pixel rim during the transition.
+        // old sample margin. Follow the painted rim as it blends into the panel.
         val small = shell.height <= 49f * ui.density.density
-        val x = shell.left.roundToInt() + if (small) (14 * ui.density.density).roundToInt() else 1
+        val x = shell.left.roundToInt() + if (small) (10 * ui.density.density).roundToInt() else 1
         val bitmap = windowFrame()
-        val color = if (small) backingPixel(shell, bitmap) else controlRim
+        val color = bitmap.getPixel(x, shell.center.y.roundToInt())
+        // The 2.6% vertical sheen can move a color channel by up to 7 levels.
+        fun sameSurface(pixel: Int) = abs(Color.red(pixel) - Color.red(color)) <= 7 &&
+            abs(Color.green(pixel) - Color.green(color)) <= 7 && abs(Color.blue(pixel) - Color.blue(color)) <= 7
         var run = 0
         var longest = 0
         for (y in bitmap.height / 4 until bitmap.height) {
-            run = if (bitmap.getPixel(x, y) == color) run + 1 else 0
+            run = if (sameSurface(bitmap.getPixel(x, y))) run + 1 else 0
             longest = maxOf(longest, run)
         }
         return ShellInk(color, longest)
@@ -3001,7 +3009,7 @@ class ComposerPanelJourneyTest {
             assertEquals(1, layouts.single().lineCount)
             assertTrue(layouts.single().isLineEllipsized(0))
             val frame = windowFrame()
-            assertTwoPixelChatRim(frame, shell.roundToIntRect(), mode.name, editorRim, editorBacking)
+            assertGlassEditor(frame, shell.roundToIntRect(), mode.name)
             tag("header-assistant-avatar").assertIsDisplayed()
             assertEquals(shell.center.x, bounds("header-identity").center.x, 1f)
             assertTrue(bounds("workspace-label").right < bounds("connection-label").left)
@@ -3153,15 +3161,22 @@ class ComposerPanelJourneyTest {
     @Test @Config(qualifiers = "en-rUS-w393dp-h851dp-night-mdpi")
     fun darkChatComposerUsesTwoPhysicalPixelsAtMdpi() = checkChatOutline("mdpi")
 
-    private fun checkChatOutline(density: String) {
+    private fun checkChatOutline(density: String) = ui.withChatFinish(blue = true) {
         val hint = ui.activity.getString(R.string.chat_message_hint, vm.state.value.composerAssistantName)
+        val styles = MessageStyleStore.shared(ui.activity)
         fun checkDock(name: String, empty: Boolean): Rect {
             val bounds = shell
             checkHeaderStatus()
-            val frame = windowFrame()
+            ui.runOnIdle { styles.update { it.copy(blueGlassHeader = false) } }
+            assertEquals(bounds, shell)
+            val neutral = windowFrame()
             assertEquals("$density $name clear above editor", Color.BLACK,
-                frame.getPixel(bounds.center.x.roundToInt(), bounds.top.roundToInt() - 6))
-            assertTwoPixelChatRim(frame, bounds.roundToIntRect(), "$density $name editor", editorRim, editorBacking)
+                neutral.getPixel(bounds.center.x.roundToInt(), bounds.top.roundToInt() - 6))
+            assertTwoPixelChatRim(neutral, bounds.roundToIntRect(), "$density $name editor", editorRim, editorBacking)
+            ui.runOnIdle { styles.update { it.copy(blueGlassHeader = true) } }
+            assertEquals(bounds, shell)
+            val frame = windowFrame()
+            assertGlassEditor(frame, bounds.roundToIntRect(), "$density $name")
             if (name == "folded") {
                 for (id in listOf("header-drawer-capsule", "header-actions-capsule")) {
                     val capsule = tag(id).fetchSemanticsNode().boundsInWindow.roundToIntRect()
@@ -3195,7 +3210,6 @@ class ComposerPanelJourneyTest {
         assertTrue("The IME widens the dock", raised.width > parked.width)
         assertTrue("Parking a draft keeps its toolbar", parked.height > folded.height)
 
-        val styles = MessageStyleStore.shared(ui.activity)
         val original = styles.style.value
         try {
             ui.runOnIdle { styles.update { it.copy(tone = MessageTone.Light) } }
@@ -3222,8 +3236,7 @@ class ComposerPanelJourneyTest {
             ui.waitForIdle()
             val invoking = shell
             val stroke = controlRim
-            assertEquals("Chat outline before $panel", editorRim,
-                windowFrame().getPixel(invoking.left.roundToInt(), invoking.center.y.roundToInt()))
+            assertGlassEditor(windowFrame(), invoking.roundToIntRect(), "Before $panel")
             if (panel == "model") {
                 tag("chat-model-trigger").performClick()
                 tag("chat-model-select").performClick()
@@ -3849,7 +3862,7 @@ class ComposerPanelJourneyTest {
         ui.runOnIdle {
             ui.activity.setContent {
                 CompositionLocalProvider(LocalMessageStyle provides MessageStyle(blueGlassHeader = blue.value)) {
-                    val glass = if (sample.value) rememberHeaderBackdrop() else null
+                    val glass = if (sample.value) rememberChatBackdrop() else null
                     Box(Modifier.size(300.dp, 180.dp), contentAlignment = Alignment.Center) {
                         androidx.compose.foundation.Canvas(Modifier.matchParentSize().then(glass?.source ?: Modifier)) {
                             drawRect(if (reverse.value) ComposeColor.White else ComposeColor.Black)
@@ -3884,6 +3897,62 @@ class ComposerPanelJourneyTest {
         assertEquals("Blue fallback", 1, sampleRed().distinct().size)
         ui.runOnIdle { blue.value = false; sample.value = true }
         assertEquals("Neutral", 1, sampleRed().distinct().size)
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
+    fun composerBlursOnlyItsOwnBandWhileItRisesAndFalls() {
+        val raised = mutableStateOf(false)
+        val invert = mutableStateOf(false)
+        val sample = mutableStateOf(true)
+        val solid = mutableStateOf(0f)
+        ui.runOnIdle {
+            ui.activity.setContent {
+                CompositionLocalProvider(LocalMessageStyle provides MessageStyle(blueGlassHeader = true)) {
+                    val glass = if (sample.value) rememberChatBackdrop() else null
+                    Box(Modifier.size(300.dp, 660.dp)) {
+                        // Opposite black/white ramps under the raised and parked positions.
+                        androidx.compose.foundation.Canvas(Modifier.matchParentSize().then(glass?.source ?: Modifier)) {
+                            val a = if (invert.value) ComposeColor.White else ComposeColor.Black
+                            val b = if (invert.value) ComposeColor.Black else ComposeColor.White
+                            drawRect(a)
+                            drawRect(b, topLeft = Offset(size.width / 2, 0f))
+                            drawRect(b, topLeft = Offset(0f, size.height * .6f))
+                            drawRect(a, topLeft = Offset(size.width / 2, size.height * .6f))
+                        }
+                        MorphingComposerSurface(Modifier.align(Alignment.BottomCenter)
+                            .offset(y = if (raised.value) (-360).dp else (-20).dp),
+                            Modifier, 0.dp, true, androidx.compose.foundation.shape.CircleShape,
+                            ComposeColor(editorBacking), glass, solid.value, 0f, false, false, {}) {
+                            Box(Modifier.size(52.dp))
+                        }
+                    }
+                }
+            }
+        }
+        fun row(): List<Int> {
+            ui.waitForIdle()
+            val center = shell.center
+            val frame = windowFrame()
+            return listOf(-90, -1, 1, 90).map {
+                Color.red(frame.getPixel((center.x + it * ui.density.density).roundToInt(), center.y.roundToInt()))
+            }
+        }
+        val parked = row()
+        ui.runOnIdle { raised.value = true }
+        val lifted = row()
+        ui.runOnIdle { invert.value = true }
+        val scrolled = row()
+        println("Composer red ramp parked=$parked raised=$lifted scrolled=$scrolled")
+        ui.runOnIdle { invert.value = false; raised.value = false }
+        assertEquals("Back at the same coordinates", parked, row())
+        for (pixels in listOf(parked.reversed(), lifted, scrolled.reversed())) {
+            assertTrue("A live background, $pixels", pixels.last() - pixels.first() > 15)
+            assertTrue("The hard edge is blurred, $pixels", abs(pixels[1] - pixels[2]) < 4)
+        }
+        ui.runOnIdle { solid.value = 1f }
+        assertEquals(listOf(Color.red(editorBacking)), row().distinct())
+        ui.runOnIdle { solid.value = 0f; sample.value = false }
+        assertEquals("Solid fallback", 1, row().distinct().size)
     }
 
     @Test @Config(qualifiers = "en-rUS-w320dp-h640dp-night-xhdpi")
@@ -3974,6 +4043,17 @@ class ComposerPanelJourneyTest {
                 tag("status-back").performTouchInput { click() }
                 assertEquals(offset, ui.runOnIdle { first.value() }, .01f)
             }
+            val letter = "那就把这句写在明信片背面吧。"
+            ui.runOnIdle { vm.setDraft(letter) }
+            val draftBox = shell
+            val parked = ui.runOnIdle { first.value() }
+            for (blue in listOf(false, true)) {
+                ui.runOnIdle { styles.update { it.copy(blueGlassHeader = blue) } }
+                editor.assertTextEquals(letter)
+                assertEquals(draftBox, shell)
+                assertEquals(parked, ui.runOnIdle { first.value() }, .01f)
+                capture(if (blue) "letter-blue" else "letter-gray", directory = preview)
+            }
         } finally { ui.runOnIdle { styles.update { original } } }
     }
 
@@ -4046,7 +4126,8 @@ class ComposerPanelJourneyTest {
             launcher.getPixel(it, avatar.center.y.roundToInt()) == Color.WHITE
         }
         assertEquals(36f * dp, (mask.last() - mask.first() + 1).toFloat(), 2f)
-        assertEquals(editorBacking, backingPixel(shell))
+        assertGlassEditor(launcher, shell.roundToIntRect(), "Folded")
+        val originalFill = backingPixel(shell, launcher)
         assertEquals(12f, bounds("connection-icon").width / ui.density.density, .2f)
         val footer = bounds("thread-indicator")
         val hint = ui.onNodeWithText("问问北辰", useUnmergedTree = true)
@@ -4080,10 +4161,13 @@ class ComposerPanelJourneyTest {
         }
         glass(false)
         snapshot("01-gray", 0)
+        assertEquals(editorBacking, backingPixel(shell))
         val neutral = backingPixel(bounds("header-actions-capsule"))
         assertEquals(Color.red(neutral), Color.blue(neutral))
         glass(true)
         snapshot("01-chat", 1)
+        val foldedFill = backingPixel(shell)
+        assertEquals("Toggling the finish restores the editor", originalFill, foldedFill)
         comparison?.let {
             capture("header-comparison", it, "OXIDANE_STATUS_PREVIEW_DIR")
             it.recycle()
@@ -4101,7 +4185,7 @@ class ComposerPanelJourneyTest {
         val widened = shell
         assertEquals(original.top, widened.top, 1f)
         assertEquals(original.bottom, widened.bottom, 1f)
-        assertEquals("Opening environment leaves the editor fill untouched", editorBacking, backingPixel(shell))
+        assertEquals("Opening environment leaves the editor fill untouched", foldedFill, backingPixel(shell))
         tag("composer-panel-dismiss").assertDoesNotExist()
         assertEquals(footer, bounds("thread-indicator"))
         preview("02-environment")
@@ -4115,7 +4199,7 @@ class ComposerPanelJourneyTest {
         for (value in listOf("空闲", "Responses", "OpenAI")) {
             ui.onNode(hasText(value) and hasAnyAncestor(hasTestTag("connection-page")), true).assertIsDisplayed()
         }
-        assertEquals("Opening connection leaves the editor fill untouched", editorBacking, backingPixel(shell))
+        assertEquals("Opening connection leaves the editor fill untouched", foldedFill, backingPixel(shell))
         preview("03-connection")
         tag("status-heading").performTouchInput { swipeRight() }
         tag("panel-action:Environment").assertIsDisplayed()
@@ -4428,7 +4512,10 @@ class ComposerPanelJourneyTest {
         tag("workspace-page").assertDoesNotExist()
     }
 
-    @Test fun handleTracksTheFingerAndDecidesOnReleaseInBothPanels() {
+    @Test fun handleTracksTheFingerAndDecidesOnReleaseInBothPanels() = checkPanelDrag(blue = false)
+    @Test fun glassBlendsToSolidToolsAndModelsDuringReversibleDrags() = checkPanelDrag(blue = true)
+
+    private fun checkPanelDrag(blue: Boolean) = ui.withChatFinish(blue) {
         val root = ui.onRoot()
         val dp = ui.density.density
         for ((panel, raised) in listOf("tools" to false, "model" to true)) {
@@ -4475,7 +4562,10 @@ class ComposerPanelJourneyTest {
                 val sampled = if (i == 8) windowFrame() else null
                 if (sampled != null) {
                     val fill = Color.green(backingPixel(shell, sampled))
-                    if (panel == "tools") {
+                    if (blue) {
+                        val target = if (panel == "tools") toolsBacking else controlBacking
+                        assertTrue("Glass transitions to $panel without a flash ($fill)", fill in 40 until Color.green(target))
+                    } else if (panel == "tools") {
                         assertTrue("Tools transition between the two fills during a held drag",
                             fill > Color.green(editorBacking) && fill < Color.green(toolsBacking))
                     } else assertEquals("No model background flash", Color.green(editorBacking), fill)
@@ -4547,7 +4637,8 @@ class ComposerPanelJourneyTest {
     }
 
     @Test @Config(qualifiers = "zh-rCN-w393dp-h851dp-night-xhdpi")
-    fun bothPanelsOpenFromActualParkedDraftAndReverseToIt() {
+    fun bothPanelsOpenFromActualParkedDraftAndReverseToIt() = ui.withChatFinish(blue = false) {
+        // Keep the original neutral fill and two-pixel rim interpolation contract.
         editor.performClick().performTextInputSelection(selection)
         keyboard(260)
         val wide = shell
@@ -4796,16 +4887,25 @@ class ComposerPanelJourneyTest {
         val top = area.center.y - 12f * unit
         fun pixel(x: Float, y: Float) = frame.getPixel((left + x * unit).toInt(), (top + y * unit).toInt())
         val ink = Color.rgb(0xD1, 0xD5, 0xDB)
-        val background = pixel(0f, 12f)
+        // The fill varies behind the icon. Compare at the same height and allow
+        // one quantization step across the blurred background, never on the ink.
+        fun checkClear(label: String, x: Float, y: Float) {
+            val reference = pixel(-1f, y)
+            val actual = pixel(x, y)
+            for (shift in listOf(16, 8, 0)) {
+                assertEquals(label, ((reference ushr shift) and 255).toFloat(),
+                    ((actual ushr shift) and 255).toFloat(), 1f)
+            }
+        }
         for ((row, knob) in listOf(7f to 15.22f, 17f to 8.78f)) {
             assertEquals("Left track", ink, pixel(3f, row))
             assertEquals("Right track", ink, pixel(21f, row))
-            assertEquals("Hollow knob", background, pixel(knob, row))
+            checkClear("Hollow knob", knob, row)
             assertEquals("Top of the ring", ink, pixel(knob, row - 3.2f))
             assertEquals("Bottom of the ring", ink, pixel(knob, row + 3.2f))
         }
-        assertEquals("No third track", background, pixel(12f, 12f))
-        assertEquals("Transparent corners", background, pixel(2f, 2f))
+        checkClear("No third track", 12f, 12f)
+        checkClear("Transparent corners", 2f, 2f)
         capture("composer-permissions", frame)
         tools.performTouchInput { click(center) }
         tag("chat-tools-page").assertIsDisplayed()

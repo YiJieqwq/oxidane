@@ -53,7 +53,7 @@ internal fun Header(
     onMode: (Mode) -> Unit, onDrawer: () -> Unit, onNew: () -> Unit,
     onRename: () -> Unit, onPin: () -> Unit, onFind: () -> Unit, onDelete: () -> Unit,
     contextWindow: ContextWindowState, page: Int = 0, fraction: Float = page.toFloat(), onPage: (Int) -> Unit = {},
-    onExportThread: (() -> Unit)? = null, backdrop: HeaderBackdrop? = null, status: @Composable (Dp) -> Unit = {},
+    onExportThread: (() -> Unit)? = null, backdrop: ChatBackdrop? = null, status: @Composable (Dp) -> Unit = {},
 ) {
     val chat = mode == Mode.Chat
     Box(
@@ -113,7 +113,7 @@ internal fun Header(
 }
 
 @Composable
-private fun SwipeHeaderStart(width: Dp, f: Float, backdrop: HeaderBackdrop?, page: Int, onDrawer: () -> Unit, onHome: () -> Unit) {
+private fun SwipeHeaderStart(width: Dp, f: Float, backdrop: ChatBackdrop?, page: Int, onDrawer: () -> Unit, onHome: () -> Unit) {
     val label = stringResource(if (page == 0) R.string.header_sidebar else R.string.thread_home)
     val tag = if (page == 0) "header-drawer-capsule" else "header-previous-page"
     HeaderSurface(Modifier.size(width, ChatHeaderLayout.ActionSize).testTag(tag), backdrop) {
@@ -129,7 +129,7 @@ private fun SwipeHeaderStart(width: Dp, f: Float, backdrop: HeaderBackdrop?, pag
 }
 
 @Composable
-private fun ConversationIdentity(assistant: LocalAssistant, title: String, chat: Boolean, backdrop: HeaderBackdrop?,
+private fun ConversationIdentity(assistant: LocalAssistant, title: String, chat: Boolean, backdrop: ChatBackdrop?,
     usage: ContextUsage, window: ContextWindowState, onRename: () -> Unit, locked: Boolean, available: Dp,
     status: @Composable (Dp) -> Unit) {
     val action = stringResource(if (!chat) R.string.header_rename_chat else if (window.open)

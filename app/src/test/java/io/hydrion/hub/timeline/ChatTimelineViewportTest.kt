@@ -25,7 +25,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.drawToBitmap
 import io.hydrion.hub.R
 import io.hydrion.hub.model.*
+import io.hydrion.hub.ui.messages.MessageStyleStore
 import io.hydrion.hub.ui.openConversationTimeline
+import io.hydrion.hub.ui.withChatFinish
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -279,7 +281,10 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         screen.onNode(tagDraft).assertTextContains("Original unsent draft")
     }
 
-    @Test fun swipingWithAnOpenKeyboardTransfersFocusAndRestoresTheDraftAndEditorDock() {
+    @Test fun swipingWithAnOpenKeyboardTransfersFocusAndRestoresTheDraftAndEditorDock() = swipingWithAnOpenKeyboard(glass = true)
+    @Test fun swipingWithAnOpenKeyboardWithNeutralFinish() = swipingWithAnOpenKeyboard(glass = false)
+
+    private fun swipingWithAnOpenKeyboard(glass: Boolean) = screen.withChatFinish(glass) {
         open()
         val draft = screen.onNode(tagDraft)
         val originalDock = rect("composer-capsule")
@@ -522,7 +527,10 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         screen.onNodeWithText(screen.activity.getString(R.string.thread_export_current)).assertIsDisplayed()
     }
 
-    @Test fun foldedHintStaysInPlaceAndOpenEditorOnlyFlattensAfterHalf() {
+    @Test fun foldedHintStaysInPlaceAndOpenEditorOnlyFlattensAfterHalf() = foldedHintAndOpenEditor(glass = true)
+    @Test fun foldedHintAndOpenEditorWithNeutralFinish() = foldedHintAndOpenEditor(glass = false)
+
+    private fun foldedHintAndOpenEditor(glass: Boolean) = screen.withChatFinish(glass) {
         open(draft = "")
         val root = screen.onRoot()
         val clock = screen.mainClock
@@ -586,6 +594,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
     }
 
     private fun checkRim(timelineFraction: Float = 1f): Boolean {
+        val glass = MessageStyleStore.shared(screen.activity).style.value.blueGlassHeader
         val r = tag("composer-capsule").fetchSemanticsNode().boundsInWindow
         tag("composer-environment").assertDoesNotExist()
         val header = tag("header-identity").fetchSemanticsNode().boundsInWindow
@@ -606,10 +615,17 @@ class ChatTimelineViewportTest : PlainChatFixture() {
                             abs(actual.blue - expected.blue) <= .008f)
                     }
                 }
-                sample(rim, y)
-                // The same two physical pixels surround both editor faces throughout the swipe.
-                sample(rim, y + 1)
-                sample(fill, y + 4)
+                if (!glass || timelineFraction == 1f) {
+                    sample(rim, y)
+                    sample(rim, y + 1)
+                    sample(fill, y + 4)
+                } else {
+                    // The steel tint recedes as the Timeline search dock takes over.
+                    val base = Color(bitmap.getPixel(x, y + 5))
+                    assertTrue("Lit glass edge", Color(bitmap.getPixel(x, y)).blue > base.blue)
+                    assertEquals("Blue tint at $timelineFraction", 0.09f * (1f - timelineFraction),
+                        base.blue - base.red, .025f)
+                }
                 // The header has its own rim and stays put across pages.
                 val headerX = header.center.x.roundToInt()
                 val headerEdge = header.bottom.roundToInt() - 1

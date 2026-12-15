@@ -44,7 +44,7 @@ import io.hydrion.hub.ui.openInteractionContext
 import io.hydrion.hub.ui.contextBack
 import io.hydrion.hub.ui.closeInteractionContext
 import io.hydrion.hub.ui.assertChatTextStyle
-import io.hydrion.hub.ui.assertTwoPixelChatRim
+import io.hydrion.hub.ui.assertGlassEditor
 import io.hydrion.hub.MainActivity
 import io.hydrion.hub.R
 import io.hydrion.hub.model.*
@@ -1545,8 +1545,6 @@ class ContextWindowInteractionTest {
             child("Not bound").assertDoesNotExist()
             val primaryInk = Color.WHITE
             assertEquals(primaryInk, ink("Reading"))
-            val chatFill = 0xFF303030.toInt()
-            val chatRim = 0xFF414141.toInt()
             for (name in listOf("header-drawer-capsule", "header-actions-capsule")) {
                 checkHeaderButton(name)
             }
@@ -1576,7 +1574,7 @@ class ContextWindowInteractionTest {
                 val edge = pixels.getPixel(plate.center.x, plate.bottom - 1)
                 assertTrue(Color.blue(face) > Color.red(face))
                 assertTrue(Color.blue(edge) > Color.blue(face))
-                assertTwoPixelChatRim(pixels, composer, "Composer", chatRim, chatFill)
+                assertGlassEditor(pixels, composer, "Composer")
             }
             screen.openConversationTimeline()
             val left = tag("header-previous-page")
