@@ -131,8 +131,8 @@ internal fun BoxScope.ChatFinish(backdrop: ChatBackdrop?, shape: Shape, editor: 
         !blue -> if (dark) Color(0xFF2B2B2B) else Color(0xFFF1F1F3)
         // A solid tint prevents ghost type on software canvases and pre-Android 12.
         backdrop == null -> if (dark) Color(0xFF212D3B) else Color(0xFFE3F1FE)
-        dark -> Color(0x80264864)
-        else -> Color(0xB3E3F1FE)
+        dark -> Color(0x99243D4D)
+        else -> Color(0xC2E3F1FE)
     }
     // The header already clips its contents. The editor has an independent foreground surface.
     val backing = Modifier.matchParentSize()

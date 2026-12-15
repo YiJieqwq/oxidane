@@ -103,7 +103,7 @@ internal fun ConnectionLabel(info: ConnectionInfo, caption: String, modifier: Mo
             Canvas(Modifier.fillMaxSize()) {
                 val unit = size.minDimension / 24f
                 fun point(x: Float, y: Float) = Offset(x * unit, y * unit)
-                val line = 1.85f * unit
+                val line = 2.1f * unit
                 val a = point(5f, 19f)
                 val b = point(19f, 5f)
                 val d = point(2.3f, -2.3f)

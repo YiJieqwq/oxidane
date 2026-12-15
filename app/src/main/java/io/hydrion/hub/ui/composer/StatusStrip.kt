@@ -167,21 +167,21 @@ internal fun HeaderStatus(name: String?, ready: Boolean?, connection: Connection
     // Show the state at a glance. The protocol stays in the accessible label and connection page.
     val budget = (room - 2.dp).coerceAtLeast(0.dp)
     val minTarget = minOf(44.dp, budget / 2)
-    val nameEnd = 6.dp
-    val linkStart = 5.dp
+    // Split the gutter across the two touch targets. The glyphs add their own side bearings.
+    val halfGap = 2.25.dp
     val iconSpace = StatusIconSize + StatusLabelGap
-    val visibleName = if (name == null && textWidth(label) + iconSpace + nameEnd > budget * .55f)
+    val visibleName = if (name == null && textWidth(label) + iconSpace + halfGap > budget * .55f)
         stringResource(R.string.header_unbound_short) else label
-    val nameWidth = textWidth(visibleName) + iconSpace + nameEnd
+    val nameWidth = textWidth(visibleName) + iconSpace + halfGap
     val caption = when {
-        !compact && nameWidth + iconSpace + linkStart + textWidth(link) <= budget -> link
+        !compact && nameWidth + iconSpace + halfGap + textWidth(link) <= budget -> link
         connection.state == LinkState.Local -> stringResource(R.string.header_local_short)
         connection.state == LinkState.Pending -> stringResource(R.string.header_pending_short)
         connection.state == LinkState.Closed -> stringResource(R.string.header_closed_short)
         else -> link
     }
     // Hand unused space back to long environment names after reserving the current state.
-    val linkWidth = maxOf(minTarget, iconSpace + linkStart + textWidth(caption))
+    val linkWidth = maxOf(minTarget, iconSpace + halfGap + textWidth(caption))
     val maxName = (budget - linkWidth).coerceAtLeast(minTarget)
     CompositionLocalProvider(LocalContentColor provides ink, LocalTextStyle provides detail) {
         Row(panel.statusSurface(Modifier.fillMaxWidth().testTag("header-status")),
@@ -191,10 +191,10 @@ internal fun HeaderStatus(name: String?, ready: Boolean?, connection: Connection
                     .testTag("status-environment").target(0).semantics {
                         contentDescription = "$work, $label"
                         if (status != null) stateDescription = status
-                    }.padding(end = nameEnd))
+                    }.padding(end = halfGap))
             ConnectionLabel(connection, caption, Modifier.weight(1f).widthIn(min = minTarget).testTag("status-network")
                 .target(1).semantics { contentDescription = "$network, ${connection.mode}"; stateDescription = link }
-                .padding(start = linkStart))
+                .padding(start = halfGap))
         }
     }
 }

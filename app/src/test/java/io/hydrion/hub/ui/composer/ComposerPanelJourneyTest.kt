@@ -4562,7 +4562,8 @@ class ComposerPanelJourneyTest {
     private fun assertGlassTransition(pixels: List<Int>) {
         // Compare the change across the middle 2 dp to the whole black-to-white step.
         val range = pixels.last() - pixels.first()
-        assertTrue("A live background, $pixels", range > 55)
+        // The 40% backdrop contribution rolls off to 20% over white.
+        assertTrue("Bounded light through the glass, $pixels", range in 47..55)
         assertTrue("The hard edge is blurred, $pixels", abs(pixels[1] - pixels[2]) < range / 4)
     }
 
@@ -4645,6 +4646,13 @@ class ComposerPanelJourneyTest {
                 ui.runOnIdle { styles.update { it.copy(blueGlassHeader = blue) } }
                 ui.waitForIdle()
                 assertEquals(positions, areas.associateWith(::bounds))
+                val dp = ui.density.density
+                val gap = bounds("connection-icon").left - bounds("workspace-label").right
+                assertEquals("Compact spacing before the connection icon", 4.5f * dp, gap, 1f)
+                val environment = bounds("status-environment")
+                val network = bounds("status-network")
+                assertEquals("No gap between tap areas", environment.right, network.left, .1f)
+                assertTrue(environment.width >= 44f * dp && network.width >= 44f * dp)
                 assertEquals(offset, ui.runOnIdle { first.value() }, .01f)
                 capture(if (blue) "scroll-blue" else "scroll-gray", directory = preview)
                 tag("status-network").performTouchInput { longClick() }

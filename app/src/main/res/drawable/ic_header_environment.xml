@@ -2,7 +2,7 @@
     android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
     <group android:pivotX="12" android:pivotY="12" android:translateY="-0.42" android:scaleX="1.08" android:scaleY="1.13">
         <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFFFF"
-            android:strokeWidth="1.52" android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:strokeWidth="1.85" android:strokeLineCap="round" android:strokeLineJoin="round"
             android:pathData="M5,13V5.4Q5,3.8 6.6,3.8H17.4Q19,3.8 19,5.4V13ZM5,13L2.7,15.5H21.3L19,13"/>
         <path android:fillColor="#FFFFFFFF"
             android:pathData="M2.6,20.8a1.15,1.15 0,1 0,2.3 0a1.15,1.15 0,1 0,-2.3 0z
