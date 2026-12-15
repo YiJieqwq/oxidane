@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -38,6 +39,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -45,6 +47,9 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -59,7 +64,9 @@ import io.hydrion.hub.ui.composer.*
 import io.hydrion.hub.ui.messages.LocalMessageStyle
 import io.hydrion.hub.ui.messages.LocalMessageStyleStore
 import io.hydrion.hub.ui.messages.MessageTone
+import io.hydrion.hub.ui.messages.rememberPlainTextCopier
 import io.hydrion.hub.ui.messages.timelineScheme
+import io.hydrion.hub.ui.settings.AssistantTab
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -96,7 +103,7 @@ internal fun ThreadProfile(
     vm: HubViewModel, profile: ThreadProfileState, panel: WorkspacePanelState,
     chat: Conversation, assistant: LocalAssistant, title: String, environment: String?, ready: Boolean?,
     connection: ConnectionInfo, usage: ContextUsage, onRename: (() -> Unit)?,
-    configureAgent: (() -> Unit)?, manageContext: (() -> Unit)?,
+    configureAgent: ((AssistantTab) -> Unit)?, manageContext: (() -> Unit)?,
     controls: (@Composable (close: () -> Unit) -> Unit)?,
 ) {
     val entry = profile.entry ?: return
@@ -110,6 +117,7 @@ internal fun ThreadProfile(
     val reveal = remember { Animatable(0f) }
     val exit = remember { Animatable(0f) }
     val tools = remember { MutableTransitionState(false) }
+    var subagents by remember(assistant.id) { mutableStateOf(false) }
     val covering = tools.targetState || tools.currentState || !tools.isIdle
     val closing = profile.closing
     val interactive by remember { derivedStateOf { !profile.closing && reveal.value == 1f } }
@@ -135,10 +143,10 @@ internal fun ThreadProfile(
         !glass -> colors.copy(background = if (style.tone == MessageTone.Dark) Color(0xFF101010) else Color(0xFFF2F2F5),
             surfaceContainerHigh = if (style.tone == MessageTone.Dark) Color(0xFF242424) else Color.White)
         style.tone == MessageTone.Dark -> colors.copy(
-            background = Color(0xFF161E27), surfaceContainerHigh = Color(0xFF1E2836),
-            surfaceContainerHighest = Color(0xFF293645),
-            surfaceVariant = Color(0xFF33465A), onSurface = Color(0xFFF2F7FC),
-            onSurfaceVariant = Color(0xFFA1B3C5), outlineVariant = Color(0xFF526881), primary = Color(0xFF85C9FF))
+            background = Color(0xFF151E27), surfaceContainerHigh = Color(0xFF1D2733),
+            surfaceContainerHighest = Color(0xFF273443),
+            surfaceVariant = Color(0xFF2E3E50), onSurface = Color(0xFFF1F5FA),
+            onSurfaceVariant = Color(0xFF8999A9), outlineVariant = Color(0xFF475A6E), primary = Color(0xFF79C4FC))
         else -> colors.copy(background = Color(0xFFEAF2FA), surfaceContainerHigh = Color.White)
     }
     MaterialTheme(colorScheme = scheme) {
@@ -168,18 +176,21 @@ internal fun ThreadProfile(
                                     if (scroll.value > 0) scroll.animateScrollTo(0)
                                     expansion.expand()
                                 }
-                            }, actions,
-                            if (controls != null) ({ tools.targetState = true }) else null)
+                            }, configureAgent = configureAgent, onSubagents = { subagents = true })
                         Column(Modifier.fillMaxWidth().graphicsLayer {
                             val p = reveal.value
                             alpha = ((p - .18f) / .82f).coerceIn(0f, 1f)
                             translationY = 14.dp.toPx() * (1f - p)
                         }.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            val networkFirst = entry == ProfileEntry.Connection
-                            if (networkFirst) ProfileConnection(connection)
-                            ProfileEnvironment(environment, ready, actions)
-                            if (!networkFirst) ProfileConnection(connection)
+                            // A tap on a specific status must show it even in a short window.
+                            // The avatar and title entrances lead with the thread identity.
+                            if (entry == ProfileEntry.Connection) ProfileConnection(connection)
+                            if (entry == ProfileEntry.Environment) ProfileEnvironment(environment, ready, actions)
+                            ProfileThreadId(chat.id)
+                            if (controls != null) ProfileControlRow { tools.targetState = true }
+                            if (entry != ProfileEntry.Environment) ProfileEnvironment(environment, ready, actions)
+                            if (entry != ProfileEntry.Connection) ProfileConnection(connection)
                             if (chat.mode == Mode.Chat) {
                                 ProfileGroup(R.string.thread_overview, "profile-thread") {
                                     Box(Modifier.padding(horizontal = 12.dp)) { ThreadInformation(chat, usage, manageContext) }
@@ -193,7 +204,11 @@ internal fun ThreadProfile(
                         listOf(scheme.background, scheme.background.copy(alpha = .95f), Color.Transparent))) else Modifier)
                     .padding(top = top + ChatHeaderLayout.TopPadding, bottom = ChatHeaderLayout.TopPadding)
                     .behindToolsPage(covering || !interactive)) {
-                    ProfileNavigation(if (pinned) 0f else photo.value, profile::close, onRename, configureAgent)
+                    ProfileNavigation(if (pinned) 0f else photo.value, profile::close, onRename,
+                        configureAgent?.let { configure -> { configure(AssistantTab.Basic) } })
+                }
+                if (subagents && configureAgent != null) {
+                    SubagentStatus { subagents = false }
                 }
                 if (controls != null) {
                     if (covering) BlockPanelTouches(Modifier.matchParentSize())
@@ -256,6 +271,62 @@ private fun ProfileNavigation(photo: Float, back: () -> Unit, rename: (() -> Uni
 }
 
 @Composable
+private fun SubagentStatus(close: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = close, modifier = Modifier.testTag("profile-subagents"),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        icon = { Icon(painterResource(R.drawable.lucide_bot), null, Modifier.size(28.dp)) },
+        title = { Text(stringResource(R.string.profile_subagents)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) { AgentCollaborationPermissions(compact = true) }
+        },
+        confirmButton = { TextButton(close) { Text(stringResource(R.string.settings_back)) } },
+    )
+}
+
+@Composable
+private fun ProfileThreadId(id: String) {
+    val copy = rememberPlainTextCopier(R.string.turn_text_copied)
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().testTag("thread-copy").clip(RoundedCornerShape(16.dp))
+        .background(colors.surfaceContainerHigh)
+        .clickable(role = Role.Button, onClickLabel = stringResource(R.string.thread_copy_id)) { copy(id) }
+        .heightIn(min = 60.dp).padding(horizontal = 18.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val measure = rememberTextMeasurer()
+            val style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr,
+                textAlign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left,
+                lineHeight = 20.sp, letterSpacing = 0.sp)
+            // Prefer the username-sized single line. Keep wrapping available for
+            // large system fonts and longer imported IDs, never shorten the value.
+            val size = (16 downTo 13).firstOrNull { points ->
+                measure.measure(id, style.copy(fontSize = points.sp), maxLines = 1).size.width <= constraints.maxWidth
+            } ?: 12
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(id, Modifier.fillMaxWidth().testTag("profile-thread-id"), style = style, fontSize = size.sp)
+                Text(stringResource(R.string.profile_thread_id), color = colors.onSurfaceVariant,
+                    fontSize = minOf(13, size - 1).sp, lineHeight = 17.sp, letterSpacing = 0.sp)
+            }
+        }
+        Icon(Icons.Outlined.ContentCopy, null, Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun ProfileControlRow(open: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().testTag("profile-action:Controls").clip(RoundedCornerShape(16.dp))
+        .background(colors.surfaceContainerHigh).clickable(role = Role.Button, onClick = open)
+        .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Icon(painterResource(R.drawable.ic_chat_toolbox), null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+        Text(stringResource(R.string.profile_controls), Modifier.weight(1f), fontSize = 14.sp, letterSpacing = 0.sp)
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+    }
+}
+
+@Composable
 private fun ProfileGroup(label: Int, tag: String, trailing: @Composable () -> Unit = {},
     body: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
@@ -282,7 +353,20 @@ private fun ProfileEnvironment(name: String?, ready: Boolean?, actions: Workspac
     }
     val change = stringResource(if (actions.selected) R.string.status_switch else R.string.panel_choose)
     val description = stringResource(status)
-    ProfileGroup(R.string.panel_work, "profile-environment") {
+    ProfileGroup(R.string.panel_work, "profile-environment", trailing = {
+        Row {
+            @Composable fun action(page: HostToolPage, icon: Int) {
+                IconButton({ actions.show(page) }, Modifier.size(44.dp).testTag("profile-action:${page.name}"),
+                    enabled = actions.enabled(page),
+                    colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
+                    Icon(painterResource(icon), stringResource(page.label), Modifier.size(18.dp))
+                }
+            }
+            action(HostToolPage.Settings, R.drawable.lucide_settings2)
+            action(HostToolPage.Files, R.drawable.lucide_folder_open)
+            action(HostToolPage.Terminal, R.drawable.lucide_terminal)
+        }
+    }) {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).testTag("profile-bind")
             .clickable(enabled = actions.enabled(HostToolPage.Environment), role = Role.Button, onClickLabel = change) {
                 actions.show(HostToolPage.Environment)

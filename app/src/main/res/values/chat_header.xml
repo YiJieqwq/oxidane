@@ -16,8 +16,8 @@
     <string name="header_local_short">Local</string>
     <string name="header_pending_short">Waiting</string>
     <string name="header_closed_short">Closed</string>
-    <string name="profile_settings">Settings</string>
-    <string name="profile_files">Files</string>
+    <string name="profile_subagents">Subagents</string>
+    <string name="profile_thread_id" translatable="false">Thread ID</string>
     <string name="profile_controls">Controls</string>
     <string name="profile_checking">Checking…</string>
     <string name="profile_appearance">Chat style</string>

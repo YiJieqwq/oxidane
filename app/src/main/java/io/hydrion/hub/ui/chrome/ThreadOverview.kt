@@ -52,6 +52,17 @@ internal fun ThreadOverview(chat: Conversation, assistant: String, environment: 
                 Icon(painterResource(R.drawable.ic_header_environment), null, Modifier.size(19.dp))
             })
         ThreadInformation(chat, usage, manageContext)
+        val copy = rememberPlainTextCopier(R.string.turn_text_copied)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.thread_id), style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.width(8.dp))
+            val id = chat.id
+            Text(if (id.length > 20) id.take(8) + "…" + id.takeLast(8) else id, Modifier.weight(1f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            IconButton({ copy(id) }, Modifier.testTag("thread-copy")) {
+                Icon(Icons.Outlined.ContentCopy, stringResource(R.string.thread_copy_id), Modifier.size(17.dp))
+            }
+        }
     }
 }
 
@@ -60,7 +71,6 @@ internal fun ThreadInformation(chat: Conversation, usage: ContextUsage, manageCo
     val colors = MaterialTheme.colorScheme
     val locale = LocalConfiguration.current.locales[0]
     val numbers = remember(locale) { ContextNumbers(locale) }
-    val copy = rememberPlainTextCopier(R.string.turn_text_copied)
     val missing = stringResource(R.string.thread_not_recorded)
     Column(Modifier.fillMaxWidth()) {
         val used = usage.tokens?.let { (if (usage.usesEstimate) "≈" else "") + numbers.count(it) }
@@ -79,16 +89,6 @@ internal fun ThreadInformation(chat: Conversation, usage: ContextUsage, manageCo
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         ContextInfoRow(stringResource(R.string.thread_created), missing, "thread-created")
         ContextInfoRow(stringResource(R.string.thread_active), messageTime(chat.updatedAt, includeDate = true), "thread-active")
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.thread_id), style = MaterialTheme.typography.bodySmall)
-            Spacer(Modifier.width(8.dp))
-            val id = chat.id
-            Text(if (id.length > 20) id.take(8) + "…" + id.takeLast(8) else id, Modifier.weight(1f),
-                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            IconButton({ copy(id) }, Modifier.testTag("thread-copy")) {
-                Icon(Icons.Outlined.ContentCopy, stringResource(R.string.thread_copy_id), Modifier.size(17.dp))
-            }
-        }
     }
 }
 

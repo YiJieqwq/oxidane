@@ -5,8 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.AbsoluteAlignment
@@ -25,8 +23,6 @@ import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.lerp as blend
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -46,8 +42,7 @@ import androidx.compose.ui.unit.lerp as mix
 import androidx.compose.ui.unit.sp
 import io.hydrion.hub.R
 import io.hydrion.hub.model.LocalAssistant
-import io.hydrion.hub.ui.composer.HostToolPage
-import io.hydrion.hub.ui.composer.WorkspaceActions
+import io.hydrion.hub.ui.settings.AssistantTab
 import io.hydrion.hub.ui.sidebar.AssistantAvatar
 import io.hydrion.hub.ui.sidebar.AssistantMark
 import io.hydrion.hub.ui.sidebar.hasAppMark
@@ -58,7 +53,7 @@ import io.hydrion.hub.ui.sidebar.hasAppMark
 internal fun ProfileHero(
     profile: ThreadProfileState, progress: () -> Float, assistant: LocalAssistant, title: String,
     top: Dp, side: Dp, glass: Boolean, pinned: Boolean, expansion: ProfileExpansion,
-    photo: State<Float>, onExpand: () -> Unit, actions: WorkspaceActions, onControls: (() -> Unit)?,
+    photo: State<Float>, onExpand: () -> Unit, configureAgent: ((AssistantTab) -> Unit)?, onSubagents: () -> Unit,
 ) {
     val wide = photo.value
     val cover = wide > 0f
@@ -86,8 +81,8 @@ internal fun ProfileHero(
             when {
                 !glass -> SolidColor(Color(0xFF37393E))
                 assistant.hasAppMark -> Brush.radialGradient(
-                    0f to Color(0xFFE3EEFF), .46f to Color(0xFFA8B8FF),
-                    .74f to Color(0xFF596EB5), 1f to Color(0xFF39508A),
+                    0f to Color(0xFF8596BD), .46f to Color(0xFF566896),
+                    .74f to Color(0xFF40537D), 1f to Color(0xFF253652),
                     center = with(density) { Offset(side.toPx() * .13f, side.toPx() * .74f) },
                     radius = with(density) { side.toPx() * 1.02f })
                 else -> Brush.verticalGradient(listOf(Color(0xFF26374A), Color(0xFF415C86)))
@@ -98,7 +93,7 @@ internal fun ProfileHero(
         val colorIn = (wide * 2.8f).coerceAtMost(1f)
         val artwork = if (cover) Modifier.drawWithCache {
             // Keep the travelling edge legible as it crosses the name. This
-            // soft edge disappears before the four shortcuts become translucent.
+            // soft edge disappears before the shortcuts become translucent.
             val crossing = (4f * wide * (1f - wide))
             val fadeStart = (size.height - (ProfileActionBand + 114.dp + 52.dp * crossing).toPx()).coerceAtLeast(0f)
             val bounds = lerp(round, Rect(Offset.Zero, size), wide)
@@ -116,7 +111,7 @@ internal fun ProfileHero(
                 shape.addRoundRect(RoundRect(frame, CornerRadius(radius)))
                 clipPath(shape) {
                     this@onDrawWithContent.drawContent()
-                    drawRect(shade, alpha = p * colorIn)
+                    drawRect(shade, alpha = p * colorIn * if (glass) .78f else 1f)
                     if (edge != null) drawRect(edge, alpha = p * crossing)
                 }
             }
@@ -196,7 +191,8 @@ internal fun ProfileHero(
                     alpha = ((p - .18f) / .82f).coerceIn(0f, 1f)
                     if (!cover) translationY = -size.height * .7f * (1f - p)
                 }, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                @Composable fun shortcut(id: String, label: Int, icon: Painter, enabled: Boolean, click: () -> Unit) {
+                val enabled = configureAgent != null
+                @Composable fun shortcut(id: String, label: Int, icon: Int, click: () -> Unit) {
                     val tile = RoundedCornerShape(16.dp)
                     val fill = profileButtonSurface(wide, glass)
                     val text = ink.copy(alpha = if (enabled) 1f else .44f)
@@ -205,18 +201,18 @@ internal fun ProfileHero(
                         .heightIn(min = 54.dp).padding(vertical = 5.dp, horizontal = 2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
-                        Icon(icon, null, Modifier.size(24.dp), tint = text)
+                        Icon(painterResource(icon), null, Modifier.size(24.dp), tint = text)
                         Text(stringResource(label), color = text, fontSize = 11.sp, fontWeight = FontWeight.Medium, lineHeight = 14.sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, letterSpacing = 0.sp)
                     }
                 }
-                @Composable fun workspace(page: HostToolPage, label: Int, icon: Painter) =
-                    shortcut(page.name, label, icon, actions.enabled(page)) { actions.show(page) }
-                workspace(HostToolPage.Settings, R.string.profile_settings, rememberVectorPainter(Icons.Outlined.Settings))
-                workspace(HostToolPage.Files, R.string.profile_files, painterResource(R.drawable.lucide_folder_open))
-                workspace(HostToolPage.Terminal, R.string.panel_terminal, painterResource(R.drawable.lucide_terminal))
-                if (onControls != null) shortcut("Controls", R.string.profile_controls,
-                    painterResource(R.drawable.ic_chat_toolbox), true, onControls)
+                shortcut("Prompt", AssistantTab.Prompt.label, R.drawable.lucide_file_pen) {
+                    configureAgent?.invoke(AssistantTab.Prompt)
+                }
+                shortcut("Memory", AssistantTab.Memory.label, R.drawable.lucide_brain) {
+                    configureAgent?.invoke(AssistantTab.Memory)
+                }
+                shortcut("Subagents", R.string.profile_subagents, R.drawable.lucide_bot, onSubagents)
             }
         }
     }

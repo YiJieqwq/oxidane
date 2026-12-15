@@ -580,7 +580,7 @@ private fun Workspace(vm: HubViewModel) {
                             if (current.mode == Mode.Chat) R.string.header_new_chat else R.string.header_image_mode),
                         environmentName, ready, connection, reading,
                         onRename = if (state.modeLocked) ({ renameId = current.id }) else null,
-                        configureAgent = threadAgent?.let { owner -> { configureAgent(owner.id) } },
+                        configureAgent = threadAgent?.let { owner -> { tab -> configureAgent(owner.id, tab) } },
                         manageContext = manageContext,
                         controls = if (toolsPage != null) ({ close -> controls(true, close) }) else null)
                 }

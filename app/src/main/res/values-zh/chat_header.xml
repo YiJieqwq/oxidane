@@ -16,8 +16,7 @@
     <string name="header_local_short">本机</string>
     <string name="header_pending_short">请求中</string>
     <string name="header_closed_short">已断开</string>
-    <string name="profile_settings">设置</string>
-    <string name="profile_files">文件</string>
+    <string name="profile_subagents">子代理</string>
     <string name="profile_controls">控制面板</string>
     <string name="profile_checking">检查中…</string>
     <string name="profile_appearance">聊天外观</string>

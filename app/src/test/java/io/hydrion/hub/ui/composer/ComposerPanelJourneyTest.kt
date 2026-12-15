@@ -61,6 +61,8 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import io.hydrion.hub.MainActivity
 import io.hydrion.hub.R
+import io.hydrion.hub.localtools.NoteType
+import io.hydrion.hub.localtools.memoryFile
 import io.hydrion.hub.model.*
 import io.hydrion.hub.provider.*
 import io.hydrion.hub.ui.assertChatTextStyle
@@ -79,6 +81,7 @@ import io.hydrion.hub.ui.messages.LocalMessageStyle
 import io.hydrion.hub.ui.messages.MessageStyle
 import io.hydrion.hub.ui.messages.MessageStyleStore
 import io.hydrion.hub.ui.messages.MessageTone
+import io.hydrion.hub.ui.settings.assistantFeatureDirectory
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -2987,12 +2990,12 @@ class ComposerPanelJourneyTest {
             fun red(x: Int, y: Int) = Color.red(frame.getPixel((area.left + x * dp).roundToInt(),
                 (area.top + y * dp).roundToInt()))
             fun step(x: Int, y: Int) = red(x + 1, y) - red(x - 1, y)
-            // At 400 dp, the mask starts at 304 and has full strength by 360.
+            // At 400 dp, the mask starts at 296 and has full strength by 352.
             if (glass.value && reveal.floatValue == 1f) {
                 val expected = if (reversed.value) 0 else 255
                 assertTrue("Shortcut band reflects the photo", abs(expected - red(310, 442)) < 5)
             }
-            return listOf(step(200, 280), step(200, 332), step(200, 380), step(200, 438),
+            return listOf(step(200, 280), step(200, 324), step(200, 373), step(200, 438),
                 step(29, 76), step(29, 120))
         }
         val normal = ramps()
@@ -3146,6 +3149,57 @@ class ComposerPanelJourneyTest {
     }
 
     @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun profileShortcutsOpenOnlyThisThreadsAgentAndExposeNoDispatch() {
+        val other = vm.state.value.assistants.single()
+        ui.runOnIdle {
+            check(vm.addAssistant("Garden"))
+            vm.selectAssistant(vm.state.value.assistants.last().id)
+        }
+        ui.seedStoppedReply(vm, "A synthetic question", "A synthetic answer", search = "禁用", imageTool = "禁用")
+        ui.runOnIdle { vm.setDraft(draft) }
+        val current = vm.state.value.current
+        val id = current.assistantId
+        assertNotEquals(other.id, id)
+        val dir = ui.activity.assistantFeatureDirectory()
+        runBlocking {
+            for ((key, note) in listOf(id to "Garden memory", other.id to "Other memory")) {
+                memoryFile(dir, key).update { it.copy(enabled = true).save(null, note, NoteType.Workflow) }
+            }
+        }
+        val owner = hasTestTag("assistant-detail-$id")
+        fun label(res: Int) = ui.activity.getString(res)
+        tag("conversation-chip").performTouchInput { click() }
+        tag("profile-action:Prompt").assertIsEnabled().performTouchInput { click() }
+        ui.onNode(owner).assertIsDisplayed()
+        val prompt = "Answer in two lines."
+        ui.onNodeWithTag("assistant-system-prompt").assertIsDisplayed().performTextReplacement(prompt)
+        ui.onNode(hasText(label(R.string.settings_save)) and hasAnyAncestor(owner)).performClick()
+        tag("profile-action:Memory").assertIsDisplayed().performTouchInput { click() }
+        ui.onNode(owner).assertIsDisplayed()
+        ui.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            ui.onAllNodesWithText("Garden memory").fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNodeWithText("Garden memory").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Other memory").assertDoesNotExist()
+        ui.onNode(hasContentDescription(label(R.string.settings_back)) and hasAnyAncestor(owner)).performClick()
+        tag("profile-action:Subagents").performTouchInput { click() }
+        tag("profile-subagents").assertIsDisplayed()
+        for (res in listOf(R.string.panel_agent_messages, R.string.panel_agent_dispatch)) {
+            ui.onNode(hasText(label(res)) and hasAnyAncestor(isDialog()))
+                .assertIsDisplayed().assertTextContains(label(R.string.panel_not_available))
+                .assert(!hasClickAction())
+        }
+        ui.onNode(hasText(label(R.string.settings_back)) and hasAnyAncestor(isDialog())).performClick()
+        tag("profile-back").performTouchInput { click() }
+        editor.assertTextEquals(draft)
+        val after = vm.state.value
+        assertEquals(prompt, after.assistants.single { it.id == id }.systemPrompt)
+        assertEquals(other, after.assistants.single { it.id == other.id })
+        assertEquals(current, after.current)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
     fun profileSharesTheHeaderPortraitAndHasBothEntrancePaths() {
         val store = MessageStyleStore.shared(ui.activity)
         val previous = store.style.value
@@ -3189,8 +3243,8 @@ class ComposerPanelJourneyTest {
                     if (cover && i in 5..12) {
                         val photo = drawn("profile-portrait")
                         assertTrue("Shortcuts stay inside the moving cover at frame $i",
-                            drawn("profile-action:Settings").left >= photo.left - 1f &&
-                                drawn("profile-action:Controls").right <= photo.right + 1f)
+                            drawn("profile-action:Prompt").left >= photo.left - 1f &&
+                                drawn("profile-action:Subagents").right <= photo.right + 1f)
                     }
                     if (System.getenv("OXIDANE_PROFILE_FRAMES") != null) profileCapture("$mode-" + i.toString().padStart(2, '0'))
                 }
@@ -3203,12 +3257,22 @@ class ComposerPanelJourneyTest {
                 assertEquals(200f * dp, end.center.x, 2f)
                 assertEquals(if (cover) 400f else 96f, end.width / dp, .5f)
                 val top = bounds("profile-hero")
-                val actions = listOf("Settings", "Files", "Terminal", "Controls").map { bounds("profile-action:$it") }
+                val actions = listOf("Prompt", "Memory", "Subagents").map { bounds("profile-action:$it") }
                 assertEquals(if (cover) 474f else 330f, top.height / dp, 1f)
                 assertEquals(14f, actions.first().left / dp, .5f)
                 assertEquals(54f, actions.first().height / dp, .5f)
                 assertEquals(12f, (top.bottom - actions.last().bottom) / dp, .5f)
                 actions.zipWithNext().forEach { (a, b) -> assertEquals(7f, (b.left - a.right) / dp, .5f) }
+                val idCard = bounds("thread-copy")
+                assertEquals(18f, (idCard.top - actions.last().bottom) / dp, .5f)
+                assertEquals(12f, idCard.left / dp, .5f)
+                assertEquals(60f, idCard.height / dp, .5f)
+                assertTrue(bounds("profile-action:Controls").top > idCard.bottom)
+                tag("profile-thread-id").assertTextEquals(id).assertIsDisplayed()
+                tag("thread-copy").assert(hasAnyDescendant(hasText("Thread ID")))
+                for (key in listOf("Settings", "Files", "Terminal")) {
+                    tag("profile-action:$key").assert(hasAnyAncestor(hasTestTag("profile-environment")))
+                }
                 tag("profile-title").assertTextEquals(name).assertIsDisplayed()
                 tag("profile-environment").assertIsDisplayed()
                 tag("profile-connection").assertIsDisplayed()
@@ -3257,6 +3321,7 @@ class ComposerPanelJourneyTest {
             profileCapture("solid-cover")
             back()
             tag("status-network").performTouchInput { click() }
+            assertTrue(bounds("profile-connection").top < bounds("thread-copy").top)
             assertTrue(bounds("profile-connection").top < bounds("profile-environment").top)
             ui.onNode(hasText("WebSocket") and hasAnyAncestor(hasTestTag("profile-connection")), true).assertIsDisplayed()
             tag("profile-more").performTouchInput { click() }
@@ -3264,6 +3329,7 @@ class ComposerPanelJourneyTest {
             assertTrue(ui.runOnIdle { MessageStyleStore(ui.activity).style.value.blueGlassHeader })
             back()
             tag("status-environment").performTouchInput { click() }
+            assertTrue(bounds("profile-environment").top < bounds("thread-copy").top)
             assertTrue(bounds("profile-connection").top > bounds("profile-environment").top)
             tag("profile-bind").performTouchInput { click() }
             ui.onNode(hasText("Oxidane") and hasAnyAncestor(isDialog())).assertIsDisplayed()
@@ -3301,6 +3367,16 @@ class ComposerPanelJourneyTest {
         tag("profile-action:Files").assertIsNotEnabled()
         profileCapture("narrow")
         tag("thread-copy").performScrollTo().assertIsDisplayed()
+        val layouts = mutableListOf<TextLayoutResult>()
+        tag("profile-thread-id").assertTextEquals(saved.current.id)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val text = layouts.single()
+        assertEquals(saved.current.id.length, text.getLineEnd(text.lineCount - 1, visibleEnd = true))
+        assertFalse(text.hasVisualOverflow)
+        tag("thread-copy").performTouchInput { click() }
+        val clipboard = ui.activity.getSystemService(android.content.ClipboardManager::class.java)
+        assertEquals(saved.current.id, clipboard.primaryClip!!.getItemAt(0).text.toString())
+        tag("thread-active").performScrollTo().assertIsDisplayed()
         tag("profile-back").performTouchInput { click() }
         tag("thread-profile").assertDoesNotExist()
         keyboard(228, 24)
@@ -3330,7 +3406,8 @@ class ComposerPanelJourneyTest {
             tag("conversation-chip").performTouchInput { click() }
             assertEquals(196.5f * ui.density.density, drawn("profile-portrait").center.x, 1f)
             assertTrue(bounds("profile-back").center.x > bounds("profile-more").center.x)
-            assertTrue(bounds("profile-action:Settings").left > bounds("profile-action:Controls").right)
+            assertTrue(bounds("profile-action:Prompt").left > bounds("profile-action:Subagents").right)
+            assertTrue(bounds("profile-action:Settings").left > bounds("profile-action:Terminal").right)
             tag("profile-more").performTouchInput { click() }
             tag("profile-solid").performClick()
             assertEquals(MessageTone.Light, store.style.value.tone)
@@ -3351,6 +3428,16 @@ class ComposerPanelJourneyTest {
 
     @Test @Config(qualifiers = "en-rUS-w393dp-h851dp-night-xxhdpi")
     fun profileAndQuickPanelOperateOnTheSamePermissionsAndRespectDenial() {
+        // Returning from a destination reloads the catalog. Tap only once it has
+        // confirmed the binding again, as a user would with the enabled icon.
+        fun openBoundAction(action: String) {
+            val key = "profile-action:$action"
+            ui.waitUntil(5_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                ui.onAllNodes(hasTestTag(key) and isEnabled(), true).fetchSemanticsNodes().isNotEmpty()
+            }
+            tag(key).assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
+        }
         val workspace = createWorkspace("Ice")
         val threadId = vm.state.value.current.id
         runBlocking { vm.bindEnvironment(threadId, workspace.id) }
@@ -3359,10 +3446,10 @@ class ComposerPanelJourneyTest {
         ui.onNode(hasText(ui.activity.getString(R.string.settings_environments)) and hasAnyAncestor(isDialog()))
             .assertIsDisplayed()
         ui.runOnUiThread { requireNotNull(ShadowDialog.getLatestDialog()).onBackPressed() }
-        tag("profile-action:Files").performTouchInput { click() }
+        openBoundAction("Files")
         tag("panel-directory-path").assertTextEquals("/workspace").assertIsDisplayed()
         ui.runOnUiThread { requireNotNull(ShadowDialog.getLatestDialog()).onBackPressed() }
-        tag("profile-action:Terminal").performTouchInput { click() }
+        openBoundAction("Terminal")
         ui.onNodeWithText(ui.activity.getString(R.string.panel_terminal_unavailable)).assertIsDisplayed()
         ui.runOnUiThread { requireNotNull(ShadowDialog.getLatestDialog()).onBackPressed() }
         tag("profile-action:Controls").performTouchInput { click() }

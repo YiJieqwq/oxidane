@@ -40,7 +40,7 @@ internal fun Modifier.profileFrost(
     val artwork = rememberGraphicsLayer()
     val soft = rememberGraphicsLayer()
     val mask = rememberGraphicsLayer()
-    val effect = remember { BlurEffect(12f, 12f, TileMode.Clamp) }
+    val effect = remember { BlurEffect(20f, 20f, TileMode.Clamp) }
     return drawWithCache {
         val small = IntSize((size.width / density).roundToInt().coerceAtLeast(1),
             (size.height / density).roundToInt().coerceAtLeast(1))
@@ -49,7 +49,8 @@ internal fun Modifier.profileFrost(
         // Resolve dp in the outer scope before recording the reduced layer.
         val frame = size
         val edge = frame.height - ProfileActionBand.toPx()
-        val fadeStart = small.height - ProfileActionBand.value - 96f
+        // Feather through the bottom of the photo, before the name and actions.
+        val fadeStart = small.height - ProfileActionBand.value - 104f
         val gradient = Brush.verticalGradient(listOf(Color.Transparent, Color.White), fadeStart, fadeStart + 56f)
         val buttons = Path().apply {
             val d = ChatHeaderLayout.ActionSize.value

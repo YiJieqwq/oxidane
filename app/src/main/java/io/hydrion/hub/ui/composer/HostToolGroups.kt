@@ -48,6 +48,12 @@ private data class Entry(val page: HostToolPage, @DrawableRes val icon: Int, val
     val enabled: Boolean = true)
 
 @Composable
+internal fun AgentCollaborationPermissions(compact: Boolean = false) {
+    UnavailablePermission(R.string.panel_agent_messages, compact)
+    UnavailablePermission(R.string.panel_agent_dispatch, compact)
+}
+
+@Composable
 internal fun HostAgentTools(vm: HubViewModel, modes: @Composable () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val ready by vm.workspaceLoad.collectAsStateWithLifecycle()
@@ -132,8 +138,7 @@ internal fun HostAgentTools(vm: HubViewModel, modes: @Composable () -> Unit) {
             }
         }
         UnavailablePermission(R.string.panel_cross_thread_records)
-        UnavailablePermission(R.string.panel_agent_messages)
-        UnavailablePermission(R.string.panel_agent_dispatch)
+        AgentCollaborationPermissions()
     }
     PanelSection("agent-tools", stringResource(R.string.panel_agent_tools),
         stringResource(R.string.panel_manual_only, active, localRows.size)) {
