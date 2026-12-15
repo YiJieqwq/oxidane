@@ -11,6 +11,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import io.hydrion.hub.model.Attachment
 import io.hydrion.hub.model.HubViewModel
 import androidx.core.content.FileProvider
@@ -74,6 +75,7 @@ internal fun rememberAttachmentPicker(
 @Composable
 internal fun rememberAttachmentCamera(vm: HubViewModel, onError: (String) -> Unit): () -> Unit {
     val context = LocalContext.current
+    val cameraUnavailable = stringResource(R.string.chat_camera_unavailable)
     val directory = File(context.filesDir, "camera-attachments")
     var pendingName by rememberSaveable { mutableStateOf<String?>(null) }
     var targetId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -89,7 +91,7 @@ internal fun rememberAttachmentCamera(vm: HubViewModel, onError: (String) -> Uni
                 vm.addAttachment(Attachment(source, photo.name, uri = source, mimeType = "image/jpeg"))
             } else {
                 photo.delete()
-                if (saved && sameDraft) onError(context.getString(R.string.chat_camera_unavailable))
+                if (saved && sameDraft) onError(cameraUnavailable)
             }
         }
     }
@@ -106,7 +108,7 @@ internal fun rememberAttachmentCamera(vm: HubViewModel, onError: (String) -> Uni
             pendingName?.let { File(directory, it).delete() }
             pendingName = null
             targetId = null
-            onError(context.getString(R.string.chat_camera_unavailable))
+            onError(cameraUnavailable)
         }
     }
 }

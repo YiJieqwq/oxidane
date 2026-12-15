@@ -353,10 +353,11 @@ internal fun ChatTurnOverlay(msg: Message, chat: Conversation, vm: HubViewModel,
                         textStyle = if (chat.mode == Mode.Chat) LocalTextStyle.current.forChatText()
                             else LocalTextStyle.current.copy(fontSize = MaterialTheme.typography.bodyLarge.fontSize))
                     if (chat.mode == Mode.Chat && chat.messages.lastOrNull()?.id != msg.id) {
+                        val searchSettings by vm.webSearch.settings.collectAsState()
                         val chatModel = catalog.selectedEntry(Mode.Chat)
                         val editedDraft = before.draft.copy(text = input, attachments = msg.attachments)
                         val usesImage = chatModel != null && chatModel.second.chatProtocol() == null &&
-                            selectedTool(Mode.Chat, editedDraft, vm.webSearch.settings.value.localEnabled)?.startsWith("图片生成") == true
+                            selectedTool(Mode.Chat, editedDraft, searchSettings.localEnabled)?.startsWith("图片生成") == true
                         val imageModel = if (usesImage) catalog.selectedEntry(Mode.Image) else null
                         if (chatModel != null) Text(stringResource(R.string.turn_branch_model, chatModel.routeLabel))
                         if (imageModel != null) Text(stringResource(R.string.turn_branch_image_model, imageModel.routeLabel))
