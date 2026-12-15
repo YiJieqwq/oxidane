@@ -4444,7 +4444,9 @@ class ComposerPanelJourneyTest {
         val frame = windowFrame()
         for (area in listOf(bounds("material-sample"), shell)) {
             fun pixel(x: Int) = frame.getPixel((area.left + x * ui.density.density).roundToInt(), area.center.y.roundToInt())
-            val black = Color.red(pixel(20))
+            val base = pixel(20)
+            val black = Color.red(base)
+            assertTrue("A subtle cool cast over black", Color.blue(base) - black in 12..18)
             val bubble = Color.red(pixel(60))
             val warm = pixel(100)
             val cool = pixel(140)

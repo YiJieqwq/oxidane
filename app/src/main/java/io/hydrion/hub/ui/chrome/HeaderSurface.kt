@@ -49,7 +49,7 @@ internal class ChatBackdrop(private val page: GraphicsLayer, private val strip: 
     private val reduction = 4f
     private val glassRadius = 6.dp
     private val sampleFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
-        setToSaturation(if (dark) 3f else 2f)
+        setToSaturation(2f)
         if (dark) {
             // Subtract half the Rec. 709 luma from the blurred sample's alpha.
             // This limits glare from photos while retaining dim chat bubbles.
@@ -120,7 +120,7 @@ internal fun rememberChatBackdrop(): ChatBackdrop? {
 }
 
 internal fun Modifier.glassHalo(shape: Shape, strength: Float = 1f): Modifier =
-    dropShadow(shape, Shadow(radius = 9.dp, color = Color(0x174682CB), alpha = strength))
+    dropShadow(shape, Shadow(radius = 9.dp, color = Color(0x1765809A), alpha = strength))
 
 @Composable
 internal fun BoxScope.ChatFinish(backdrop: ChatBackdrop?, shape: Shape, editor: Boolean = false) {
@@ -130,8 +130,8 @@ internal fun BoxScope.ChatFinish(backdrop: ChatBackdrop?, shape: Shape, editor: 
     val fill = when {
         !blue -> if (dark) Color(0xFF2B2B2B) else Color(0xFFF1F1F3)
         // A solid tint prevents ghost type on software canvases and pre-Android 12.
-        backdrop == null -> if (dark) Color(0xFF212D3B) else Color(0xFFE3F1FE)
-        dark -> Color(0x99243D4D)
+        backdrop == null -> if (dark) Color(0xFF252D35) else Color(0xFFE3F1FE)
+        dark -> Color(0x992F3B48)
         else -> Color(0xC2E3F1FE)
     }
     // The header already clips its contents. The editor has an independent foreground surface.
@@ -142,8 +142,8 @@ internal fun BoxScope.ChatFinish(backdrop: ChatBackdrop?, shape: Shape, editor: 
             val rim = when {
                 // Keep the glints near opposite corners as the editor stretches.
                 dark && blue && backdrop != null -> Brush.linearGradient(
-                    0f to Color(0x5BDFF3FF), .35f to Color(0x1FBDDFFF),
-                    .62f to Color(0x0FB2D3F6), 1f to Color(0x42A9D9FF),
+                    0f to Color(0x5BE8F1F8), .35f to Color(0x1FCCDDEB),
+                    .62f to Color(0x0FC3D2DE), 1f to Color(0x42BDD5E7),
                     end = Offset(size.height * .6f * size.height / size.width.coerceAtLeast(1f), size.height * 1.5f)
                 )
                 dark -> Brush.verticalGradient(listOf(Color(0x20FFFFFF), Color(0x14FFFFFF)))
