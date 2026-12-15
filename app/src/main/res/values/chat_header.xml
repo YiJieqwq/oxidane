@@ -18,7 +18,6 @@
     <string name="header_closed_short">Closed</string>
     <string name="profile_subagents">Subagents</string>
     <string name="profile_thread_id" translatable="false">Thread ID</string>
-    <string name="profile_controls">Controls</string>
     <string name="profile_checking">Checking…</string>
     <string name="profile_appearance">Chat style</string>
     <string name="profile_expand_avatar">Expand avatar</string>

@@ -3259,6 +3259,13 @@ class ComposerPanelJourneyTest {
                 val top = bounds("profile-hero")
                 val actions = listOf("Prompt", "Memory", "Subagents").map { bounds("profile-action:$it") }
                 assertEquals(if (cover) 474f else 330f, top.height / dp, 1f)
+                if (cover) {
+                    val frame = windowFrame()
+                    for (x in listOf(20, 380)) {
+                        val wash = frame.getPixel((x * dp).roundToInt(), top.center.y.roundToInt())
+                        assertTrue("Cool grey behind the default mark", Color.blue(wash) - Color.red(wash) in 4..30)
+                    }
+                }
                 assertEquals(14f, actions.first().left / dp, .5f)
                 assertEquals(54f, actions.first().height / dp, .5f)
                 assertEquals(12f, (top.bottom - actions.last().bottom) / dp, .5f)
@@ -3267,7 +3274,15 @@ class ComposerPanelJourneyTest {
                 assertEquals(18f, (idCard.top - actions.last().bottom) / dp, .5f)
                 assertEquals(12f, idCard.left / dp, .5f)
                 assertEquals(60f, idCard.height / dp, .5f)
-                assertTrue(bounds("profile-action:Controls").top > idCard.bottom)
+                tag("profile-action:Controls").assertDoesNotExist()
+                val sections = listOf("thread-copy", "profile-thread", "profile-environment",
+                    "profile-connection", "profile-agent-context", "profile-permissions").map { tag(it).getUnclippedBoundsInRoot() }
+                sections.zipWithNext().forEach { (a, b) ->
+                    assertEquals("One list with consistent gaps", 12f, (b.top - a.bottom).value, .5f)
+                }
+                assertTrue(drawn("thread-created").bottom <= drawn("thread-active").top)
+                assertTrue(drawn("thread-active").bottom < drawn("thread-context-bar").top)
+                tag("context-segments").assert(hasAnyAncestor(hasTestTag("profile-thread")))
                 tag("profile-thread-id").assertTextEquals(id).assertIsDisplayed()
                 tag("thread-copy").assert(hasAnyDescendant(hasText("Thread ID")))
                 for (key in listOf("Settings", "Files", "Terminal")) {
@@ -3275,10 +3290,12 @@ class ComposerPanelJourneyTest {
                 }
                 tag("profile-title").assertTextEquals(name).assertIsDisplayed()
                 tag("profile-environment").assertIsDisplayed()
-                tag("profile-connection").assertIsDisplayed()
+                tag("profile-connection").assert(hasAnyAncestor(hasTestTag("profile-scroll")))
                 tag("profile-action:Files").assertIsEnabled()
                 tag("profile-action:Terminal").assertIsEnabled()
-                tag("profile-action:Controls").assertIsEnabled()
+                tag("panel-action:InteractionContext").assertIsEnabled()
+                    .assert(hasAnyAncestor(hasTestTag("profile-agent-context")))
+                tag("chat-tools-section:shell").assert(hasAnyAncestor(hasTestTag("profile-permissions")))
                 profileCapture(mode)
                 if (!cover && System.getenv("OXIDANE_PROFILE_FRAMES") != null) captureProfilePull()
                 clock.autoAdvance = false
@@ -3301,36 +3318,41 @@ class ComposerPanelJourneyTest {
             ui.waitForIdle()
             assertFalse(MessageStyleStore(ui.activity).style.value.blueGlassHeader)
             profileCapture("solid")
-            tag("profile-action:Controls").performTouchInput { click() }
-            tag("chat-tools-page").assertIsDisplayed()
-            tag("panel-action:InteractionContext").assertIsDisplayed()
-            tag("chat-tools-section:shell").assertIsDisplayed()
+            tag("chat-tools-page").assertDoesNotExist()
+            tag("panel-action:InteractionContext").performScrollTo().assertIsDisplayed()
+            tag("chat-tools-section:shell").performScrollTo().assertIsDisplayed()
             ui.waitUntil(5_000) {
                 shadowOf(Looper.getMainLooper()).idle()
                 ui.onAllNodesWithText(ui.activity.getString(R.string.panel_loading)).fetchSemanticsNodes().isEmpty()
             }
             profileCapture("controls")
-            tag("profile-controls-back").performTouchInput { click() }
-            tag("chat-tools-page").assertDoesNotExist()
+            tag("profile-controls-back").assertDoesNotExist()
             tag("thread-profile").assertIsDisplayed()
             back()
             tag("thread-profile").assertDoesNotExist()
             profileCapture("solid-chat")
             tag("header-assistant-avatar").performTouchInput { click() }
-            tag("profile-action:Controls").assertIsDisplayed()
+            tag("profile-thread").assertIsDisplayed()
             profileCapture("solid-cover")
             back()
             tag("status-network").performTouchInput { click() }
-            assertTrue(bounds("profile-connection").top < bounds("thread-copy").top)
-            assertTrue(bounds("profile-connection").top < bounds("profile-environment").top)
+            tag("profile-connection").assertIsDisplayed()
+            assertTrue(drawn("profile-connection").top > drawn("profile-environment").bottom)
+            assertTrue(drawn("profile-connection").bottom <= bounds("thread-profile").bottom + 1f)
             ui.onNode(hasText("WebSocket") and hasAnyAncestor(hasTestTag("profile-connection")), true).assertIsDisplayed()
             tag("profile-more").performTouchInput { click() }
             tag("profile-glass").performClick()
             assertTrue(ui.runOnIdle { MessageStyleStore(ui.activity).style.value.blueGlassHeader })
+            profileCapture("connection")
+            tag("chat-tools-group:agent-tools").performScrollTo().assertIsDisplayed()
+            profileCapture("inline")
+            tag("panel-switch:Time").performScrollTo().assertIsDisplayed()
+            profileCapture("inline-tools")
             back()
             tag("status-environment").performTouchInput { click() }
-            assertTrue(bounds("profile-environment").top < bounds("thread-copy").top)
-            assertTrue(bounds("profile-connection").top > bounds("profile-environment").top)
+            assertTrue(drawn("profile-environment").top > drawn("profile-thread").bottom)
+            assertTrue(drawn("profile-connection").top > drawn("profile-environment").bottom)
+            tag("profile-bind").assertIsDisplayed()
             tag("profile-bind").performTouchInput { click() }
             ui.onNode(hasText("Oxidane") and hasAnyAncestor(isDialog())).assertIsDisplayed()
             ui.onNodeWithText(ui.activity.getString(R.string.panel_clear_binding)).performClick()
@@ -3386,12 +3408,38 @@ class ComposerPanelJourneyTest {
         assertEquals(saved, vm.state.value)
         keyboard(0, 24)
         editor.assertIsNotFocused()
+        // Dismissing the IME explicitly may collapse the selection before any profile tap.
+        val parkedSelection = editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
         tag("conversation-chip").performTouchInput { click() }
         tag("thread-profile").assertIsDisplayed()
         back()
         tag("thread-profile").assertDoesNotExist()
         editor.assertIsNotFocused()
         assertEquals(before + 1, shows)
+        assertEquals(parkedSelection, editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        for ((link, card) in listOf("status-environment" to "profile-environment", "status-network" to "profile-connection")) {
+            tag(link).performTouchInput { click() }
+            tag(card).assertIsDisplayed()
+            assertTrue(drawn(card).bottom <= bounds("thread-profile").bottom + 1f)
+            assertTrue(drawn(card).top > drawn("profile-thread").bottom)
+            back()
+            tag("thread-profile").assertDoesNotExist()
+            editor.assertIsNotFocused().assertTextEquals(draft)
+            assertEquals(parkedSelection, editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        }
+        assertEquals(before + 1, shows)
+        for (link in listOf("status-environment", "status-network")) {
+            editor.performClick().performTextInputSelection(selection)
+            keyboard(228, 24)
+            editor.assertIsFocused()
+            tag(link).performTouchInput { click() }
+            keyboard(0, 24)
+            tag("thread-profile").assertIsDisplayed()
+            back()
+            keyboard(228, 24)
+            editor.assertIsFocused().assertTextEquals(draft)
+            assertEquals(selection, editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        }
     }
 
     @Test @Config(qualifiers = "ar-rEG-ldrtl-w393dp-h851dp-night-xhdpi")
@@ -3452,23 +3500,22 @@ class ComposerPanelJourneyTest {
         openBoundAction("Terminal")
         ui.onNodeWithText(ui.activity.getString(R.string.panel_terminal_unavailable)).assertIsDisplayed()
         ui.runOnUiThread { requireNotNull(ShadowDialog.getLatestDialog()).onBackPressed() }
-        tag("profile-action:Controls").performTouchInput { click() }
+        tag("profile-action:Controls").assertDoesNotExist()
         val time = ui.onNodeWithTag("panel-switch:Time")
-        time.performScrollTo().assertIsOff().performClick().assertIsOn()
-        back()
+        time.performScrollTo().assertIsOff().performTouchInput { click() }.assertIsOn()
         tag("thread-profile").assertIsDisplayed()
         back()
+        tag("thread-profile").assertDoesNotExist()
         tag("header-more").performTouchInput { longClick() }
         time.performScrollTo().assertIsOn().performClick().assertIsOff()
         back()
         ui.runOnIdle { vm.setPanelActionsDenied(threadId, true) }
         tag("header-assistant-avatar").performTouchInput { click() }
         tag("profile-action:Files").assertIsNotEnabled()
-        tag("profile-action:Controls").performTouchInput { click() }
         ui.onNodeWithText(ui.activity.getString(R.string.panel_restore_actions)).performScrollTo().assertIsDisplayed()
-        back()
         tag("thread-profile").assertIsDisplayed()
         back()
+        tag("thread-profile").assertDoesNotExist()
         assertTrue(vm.state.value.current.panelActionsDenied)
         assertEquals(workspace.id, vm.state.value.current.environmentId)
         editor.assertTextEquals(draft)
@@ -3546,7 +3593,8 @@ class ComposerPanelJourneyTest {
         ui.runOnIdle { vm.setDraft("Test") }
         selectWorkspace(name)
         val bound = checkHeaderStatus()
-        assertEquals("Changing the environment must not resize the header", size, bound.size)
+        assertEquals("Binding preserves the status baseline", size.height, bound.height, 1f)
+        assertTrue("A long environment can use the remaining room", bound.width >= size.width - 1f)
         capture("workspace-narrow")
         back()
         ui.runOnIdle { vm.setDraft("") }
@@ -4755,8 +4803,11 @@ class ComposerPanelJourneyTest {
         assertEquals(shell.center.x, hint.fetchSemanticsNode().boundsInRoot.center.x, 1f)
         // All three surfaces have independent hit areas.
         assertEquals(138f, bounds("header-actions-capsule").width, 1f)
-        assertEquals(6f * dp, identity.left - bounds("header-drawer-capsule").right, 1f)
-        assertEquals(6f * dp, bounds("header-actions-capsule").left - identity.right, 1f)
+        val leading = identity.left - bounds("header-drawer-capsule").right
+        val trailing = bounds("header-actions-capsule").left - identity.right
+        assertTrue("Short titles release space on both sides", leading > 6f * dp)
+        assertEquals(leading, trailing, 1f)
+        assertEquals("Status sets the minimum width", dock.width + 66f * dp, identity.width, 1f)
         assertEquals(46f * dp, identity.height, 1f)
         val styles = MessageStyleStore.shared(ui.activity)
         fun glass(enabled: Boolean) {

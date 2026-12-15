@@ -159,7 +159,7 @@ private fun ConversationIdentity(assistant: LocalAssistant, title: String, chat:
     val gap = 6.dp
     val end = 16.dp
     val room = (available - start - avatarTarget - gap - end).coerceAtLeast(0.dp)
-    HeaderSurface(Modifier.fillMaxWidth().testTag("header-identity")
+    HeaderSurface(Modifier.widthIn(max = available).testTag("header-identity")
         .onGloballyPositioned { window.anchor = it.boundsInRoot() }, backdrop) {
         // Inset, avatar gutter and trailing padding belong to the same capsule.
         if (profile != null) Spacer(Modifier.matchParentSize().clearAndSetSemantics {}.enter(false))
@@ -177,7 +177,9 @@ private fun ConversationIdentity(assistant: LocalAssistant, title: String, chat:
                 }
             }
             Spacer(Modifier.width(gap))
-            Column(Modifier.weight(1f)) {
+            // Size to the wider line. Both rows keep the full resulting touch width,
+            // including the space after a short title above a longer status.
+            Column(Modifier.weight(1f, fill = false).width(IntrinsicSize.Max)) {
                 Box(Modifier.fillMaxWidth().testTag("conversation-chip")
                     .enter(false)
                     .height(with(LocalDensity.current) { 22.sp.toDp().coerceAtLeast(22.dp) }),

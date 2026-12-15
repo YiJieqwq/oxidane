@@ -2,18 +2,16 @@ package io.hydrion.hub.ui.chrome
 
 import android.animation.ValueAnimator
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -104,7 +102,7 @@ internal fun ThreadProfile(
     chat: Conversation, assistant: LocalAssistant, title: String, environment: String?, ready: Boolean?,
     connection: ConnectionInfo, usage: ContextUsage, onRename: (() -> Unit)?,
     configureAgent: ((AssistantTab) -> Unit)?, manageContext: (() -> Unit)?,
-    controls: (@Composable (close: () -> Unit) -> Unit)?,
+    permissions: (@Composable () -> Unit)?,
 ) {
     val entry = profile.entry ?: return
     val scroll = rememberScrollState()
@@ -116,9 +114,8 @@ internal fun ThreadProfile(
     }
     val reveal = remember { Animatable(0f) }
     val exit = remember { Animatable(0f) }
-    val tools = remember { MutableTransitionState(false) }
+    val destination = remember { BringIntoViewRequester() }
     var subagents by remember(assistant.id) { mutableStateOf(false) }
-    val covering = tools.targetState || tools.currentState || !tools.isIdle
     val closing = profile.closing
     val interactive by remember { derivedStateOf { !profile.closing && reveal.value == 1f } }
     // The source avatar is off-screen after a scroll. In that case return like the
@@ -135,7 +132,14 @@ internal fun ThreadProfile(
         }
         if (closing) profile.returned()
     }
-    BackHandler { if (covering) tools.targetState = false else profile.close() }
+    // Keep one reading order for every entrance. Only scroll as far as needed
+    // for a direct status tap, once the hero has reached its destination.
+    LaunchedEffect(entry, interactive) {
+        if (interactive && (entry == ProfileEntry.Environment || entry == ProfileEntry.Connection)) {
+            destination.bringIntoView()
+        }
+    }
+    BackHandler { profile.close() }
     val style = LocalMessageStyle.current
     val glass = style.blueGlassHeader
     val colors = timelineScheme(style.tone)
@@ -143,10 +147,10 @@ internal fun ThreadProfile(
         !glass -> colors.copy(background = if (style.tone == MessageTone.Dark) Color(0xFF101010) else Color(0xFFF2F2F5),
             surfaceContainerHigh = if (style.tone == MessageTone.Dark) Color(0xFF242424) else Color.White)
         style.tone == MessageTone.Dark -> colors.copy(
-            background = Color(0xFF151E27), surfaceContainerHigh = Color(0xFF1D2733),
-            surfaceContainerHighest = Color(0xFF273443),
-            surfaceVariant = Color(0xFF2E3E50), onSurface = Color(0xFFF1F5FA),
-            onSurfaceVariant = Color(0xFF8999A9), outlineVariant = Color(0xFF475A6E), primary = Color(0xFF79C4FC))
+            background = Color(0xFF14181D), surfaceContainerHigh = Color(0xFF1F252C),
+            surfaceContainerHighest = Color(0xFF2B333C),
+            surfaceVariant = Color(0xFF333D47), onSurface = Color(0xFFF1F4F7),
+            onSurfaceVariant = Color(0xFF9CAAB8), outlineVariant = Color(0xFF495764), primary = Color(0xFF99C9ED))
         else -> colors.copy(background = Color(0xFFEAF2FA), surfaceContainerHigh = Color.White)
     }
     MaterialTheme(colorScheme = scheme) {
@@ -164,11 +168,11 @@ internal fun ThreadProfile(
                 val contentWidth = Modifier.align(Alignment.TopCenter).widthIn(max = 640.dp).fillMaxWidth()
                 Spacer(Modifier.matchParentSize().graphicsLayer { alpha = (reveal.value * 1.6f).coerceAtMost(1f) }
                     .background(scheme.background))
-                WorkspaceDestinations(vm, panel, interactive && !covering) { actions ->
+                WorkspaceDestinations(vm, panel, interactive) { actions ->
                     Column(contentWidth
-                        .behindToolsPage(covering || !interactive).testTag("profile-scroll")
+                        .behindToolsPage(!interactive).testTag("profile-scroll")
                         .nestedScroll(expansion)
-                        .verticalScroll(scroll, enabled = interactive && !covering, overscrollEffect = null)
+                        .verticalScroll(scroll, enabled = interactive, overscrollEffect = null)
                         .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))) {
                         ProfileHero(profile, { reveal.value }, assistant, title, top, side, glass, pinned,
                             expansion, photo, onExpand = {
@@ -183,18 +187,23 @@ internal fun ThreadProfile(
                             translationY = 14.dp.toPx() * (1f - p)
                         }.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            // A tap on a specific status must show it even in a short window.
-                            // The avatar and title entrances lead with the thread identity.
-                            if (entry == ProfileEntry.Connection) ProfileConnection(connection)
-                            if (entry == ProfileEntry.Environment) ProfileEnvironment(environment, ready, actions)
                             ProfileThreadId(chat.id)
-                            if (controls != null) ProfileControlRow { tools.targetState = true }
-                            if (entry != ProfileEntry.Environment) ProfileEnvironment(environment, ready, actions)
-                            if (entry != ProfileEntry.Connection) ProfileConnection(connection)
                             if (chat.mode == Mode.Chat) {
                                 ProfileGroup(R.string.thread_overview, "profile-thread") {
-                                    Box(Modifier.padding(horizontal = 12.dp)) { ThreadInformation(chat, usage, manageContext) }
+                                    Box(Modifier.padding(horizontal = 12.dp)) {
+                                        ThreadInformation(chat, usage, manageContext, detailed = true)
+                                    }
                                 }
+                            }
+                            fun target(page: ProfileEntry) = if (entry == page)
+                                Modifier.bringIntoViewRequester(destination) else Modifier
+                            ProfileEnvironment(environment, ready, actions, target(ProfileEntry.Environment))
+                            ProfileConnection(connection, target(ProfileEntry.Connection))
+                            if (permissions != null) {
+                                ProfileGroup(R.string.panel_agent_context, "profile-agent-context") {
+                                    AgentContextRows(configureAgent)
+                                }
+                                ProfileGroup(R.string.panel_agent_permissions, "profile-permissions") { permissions() }
                             }
                         }
                     }
@@ -203,22 +212,14 @@ internal fun ThreadProfile(
                     .then(if (pinned) Modifier.background(Brush.verticalGradient(
                         listOf(scheme.background, scheme.background.copy(alpha = .95f), Color.Transparent))) else Modifier)
                     .padding(top = top + ChatHeaderLayout.TopPadding, bottom = ChatHeaderLayout.TopPadding)
-                    .behindToolsPage(covering || !interactive)) {
+                    .behindToolsPage(!interactive)) {
                     ProfileNavigation(if (pinned) 0f else photo.value, profile::close, onRename,
                         configureAgent?.let { configure -> { configure(AssistantTab.Basic) } })
                 }
                 if (subagents && configureAgent != null) {
                     SubagentStatus { subagents = false }
                 }
-                if (controls != null) {
-                    if (covering) BlockPanelTouches(Modifier.matchParentSize())
-                    AnimatedVisibility(visibleState = tools, enter = slideInHorizontally(tween(200)) { (it * direction).roundToInt() },
-                        exit = slideOutHorizontally(tween(180)) { (it * direction).roundToInt() }) {
-                        Box(Modifier.fillMaxSize().background(scheme.background).safeDrawingPadding()
-                            .behindToolsPage(!tools.isIdle)) { controls { tools.targetState = false } }
-                    }
-                }
-                if (!interactive || !tools.isIdle) BlockPanelTouches(Modifier.matchParentSize())
+                if (!interactive) BlockPanelTouches(Modifier.matchParentSize())
             }
         }
     }
@@ -314,25 +315,12 @@ private fun ProfileThreadId(id: String) {
 }
 
 @Composable
-private fun ProfileControlRow(open: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().testTag("profile-action:Controls").clip(RoundedCornerShape(16.dp))
-        .background(colors.surfaceContainerHigh).clickable(role = Role.Button, onClick = open)
-        .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(painterResource(R.drawable.ic_chat_toolbox), null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
-        Text(stringResource(R.string.profile_controls), Modifier.weight(1f), fontSize = 14.sp, letterSpacing = 0.sp)
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun ProfileGroup(label: Int, tag: String, trailing: @Composable () -> Unit = {},
+private fun ProfileGroup(label: Int, tag: String, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {},
     body: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
     val style = LocalMessageStyle.current
     val accent = if (!style.blueGlassHeader && style.tone == MessageTone.Dark) Color(0xFFB2C5DE) else colors.primary
-    Column(Modifier.fillMaxWidth().testTag(tag).clip(RoundedCornerShape(16.dp))
+    Column(modifier.fillMaxWidth().testTag(tag).clip(RoundedCornerShape(16.dp))
         .background(colors.surfaceContainerHigh).padding(horizontal = 4.dp, vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -345,7 +333,7 @@ private fun ProfileGroup(label: Int, tag: String, trailing: @Composable () -> Un
 }
 
 @Composable
-private fun ProfileEnvironment(name: String?, ready: Boolean?, actions: WorkspaceActions) {
+private fun ProfileEnvironment(name: String?, ready: Boolean?, actions: WorkspaceActions, modifier: Modifier) {
     val status = when (ready) {
         true -> R.string.workspace_ready
         false -> R.string.workspace_error
@@ -353,7 +341,7 @@ private fun ProfileEnvironment(name: String?, ready: Boolean?, actions: Workspac
     }
     val change = stringResource(if (actions.selected) R.string.status_switch else R.string.panel_choose)
     val description = stringResource(status)
-    ProfileGroup(R.string.panel_work, "profile-environment", trailing = {
+    ProfileGroup(R.string.panel_work, "profile-environment", modifier, trailing = {
         Row {
             @Composable fun action(page: HostToolPage, icon: Int) {
                 IconButton({ actions.show(page) }, Modifier.size(44.dp).testTag("profile-action:${page.name}"),
@@ -384,8 +372,8 @@ private fun ProfileEnvironment(name: String?, ready: Boolean?, actions: Workspac
 }
 
 @Composable
-private fun ProfileConnection(connection: ConnectionInfo) {
-    ProfileGroup(R.string.status_connection, "profile-connection", trailing = {
+private fun ProfileConnection(connection: ConnectionInfo, modifier: Modifier) {
+    ProfileGroup(R.string.status_connection, "profile-connection", modifier, trailing = {
         CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.labelMedium,
             LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
             ConnectionLabel(connection, connection.mode, Modifier)

@@ -72,6 +72,7 @@ import io.hydrion.hub.ui.chrome.contextTurnIndex
 import io.hydrion.hub.ui.chrome.visibleHistoryEstimate
 import io.hydrion.hub.model.isActive
 import io.hydrion.hub.ui.composer.ChatToolsPage
+import io.hydrion.hub.ui.composer.AgentPermissionRows
 import io.hydrion.hub.ui.composer.ComposerActionsPage
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -316,11 +317,9 @@ private fun Workspace(vm: HubViewModel) {
             val ready = workspaceReady(vm, workspacePanel, current.environmentId)
             val connection = connectionInfo(selectedEntry, turn, input)
             val threadAgent = assistant?.takeIf { current.mode == Mode.Chat && load == WorkspaceLoad.Ready }
-            @Composable fun controls(standalone: Boolean, close: () -> Unit) {
-                ChatToolsPage(state.draft.search, state.draft.imageTool, vm::setSearch, vm::setImageTool, vm,
-                    selectedEntry?.second?.chatProtocol() == null,
-                    configureAgent = threadAgent?.let { owner -> { tab -> configureAgent(owner.id, tab) } },
-                    modifier = Modifier.testTag("chat-tools-surface"), standalone = standalone, onBack = close)
+            val modelToolsEnabled = selectedEntry?.second?.chatProtocol() == null
+            val configureThreadAgent: ((AssistantTab) -> Unit)? = threadAgent?.let { owner ->
+                { tab -> configureAgent(owner.id, tab) }
             }
             val manageContext = threadAgent?.let { owner -> { configureAgent(owner.id, atLimit = true) } }
             // Legacy IMEs can remove the entire inset between composition and layout.
@@ -438,7 +437,8 @@ private fun Workspace(vm: HubViewModel) {
                                         modelClock = modelBrowse.clock,
                                         panelContent = when {
                                             toolsPage != null && toolsActive && toolsPage.page == ComposerActionsPage.Tools -> ({
-                                                controls(false, toolsPage::close)
+                                                ChatToolsPage(vm, state.draft, modelToolsEnabled, configureThreadAgent,
+                                                    Modifier.testTag("chat-tools-surface"), toolsPage::close)
                                             })
                                             modelBrowse.active -> ({
                                                 ChatModelBrowsePage(providers, chatPicker, chatOverride = current.modelRoutes?.get(Mode.Chat),
@@ -580,9 +580,11 @@ private fun Workspace(vm: HubViewModel) {
                             if (current.mode == Mode.Chat) R.string.header_new_chat else R.string.header_image_mode),
                         environmentName, ready, connection, reading,
                         onRename = if (state.modeLocked) ({ renameId = current.id }) else null,
-                        configureAgent = threadAgent?.let { owner -> { tab -> configureAgent(owner.id, tab) } },
+                        configureAgent = configureThreadAgent,
                         manageContext = manageContext,
-                        controls = if (toolsPage != null) ({ close -> controls(true, close) }) else null)
+                        permissions = if (toolsPage != null) ({
+                            AgentPermissionRows(vm, state.draft, modelToolsEnabled)
+                        }) else null)
                 }
             }
             assistantEditor?.let { id ->

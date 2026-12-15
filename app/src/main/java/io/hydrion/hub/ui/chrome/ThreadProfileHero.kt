@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.lerp as mix
 import androidx.compose.ui.unit.sp
 import io.hydrion.hub.R
 import io.hydrion.hub.model.LocalAssistant
+import io.hydrion.hub.ui.messages.LocalMessageStyle
+import io.hydrion.hub.ui.messages.MessageTone
 import io.hydrion.hub.ui.settings.AssistantTab
 import io.hydrion.hub.ui.sidebar.AssistantAvatar
 import io.hydrion.hub.ui.sidebar.AssistantMark
@@ -77,12 +79,15 @@ internal fun ProfileHero(
         val source = profile.title.translate(-origin)
         val backdrop = if (assistant.hasAppMark) Color.White else colors.surfaceContainerHigh
         val shape = remember { Path() }
-        val wash = remember(assistant.hasAppMark, glass, side, density) {
+        val dark = LocalMessageStyle.current.tone == MessageTone.Dark
+        val wash = remember(assistant.hasAppMark, glass, dark, side, density) {
             when {
                 !glass -> SolidColor(Color(0xFF37393E))
                 assistant.hasAppMark -> Brush.radialGradient(
-                    0f to Color(0xFF8596BD), .46f to Color(0xFF566896),
-                    .74f to Color(0xFF40537D), 1f to Color(0xFF253652),
+                    0f to Color(if (dark) 0xFF798693 else 0xFF8596BD),
+                    .46f to Color(if (dark) 0xFF535F6B else 0xFF566896),
+                    .74f to Color(if (dark) 0xFF3B4550 else 0xFF40537D),
+                    1f to Color(if (dark) 0xFF242B33 else 0xFF253652),
                     center = with(density) { Offset(side.toPx() * .13f, side.toPx() * .74f) },
                     radius = with(density) { side.toPx() * 1.02f })
                 else -> Brush.verticalGradient(listOf(Color(0xFF26374A), Color(0xFF415C86)))

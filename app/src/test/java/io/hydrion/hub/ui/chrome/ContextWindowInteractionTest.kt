@@ -52,8 +52,12 @@ import io.hydrion.hub.provider.ProviderStore
 import io.hydrion.hub.provider.externalModelId
 import io.hydrion.hub.provider.deepSeekProvider
 import io.hydrion.hub.ui.ChatPanelMotionMillis
+import io.hydrion.hub.ui.composer.WorkspacePanelState
+import io.hydrion.hub.ui.composer.connectionInfo
 import io.hydrion.hub.ui.messages.MessageStyleStore
 import io.hydrion.hub.ui.messages.MessageTone
+import io.hydrion.hub.ui.messages.ProvideMessageStyle
+import io.hydrion.hub.ui.theme.HydrionTheme
 import org.junit.After
 import org.junit.Before
 import org.junit.Assert.*
@@ -889,6 +893,99 @@ class ContextWindowInteractionTest {
         }
     }
 
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun profileShowsTheCurrentThreadsInputAndItsAvailableBreakdown() {
+        openFixture("Reading")
+        screen.runOnUiThread {
+            val content = screen.activity.findViewById<View>(android.R.id.content)
+            val bars = WindowInsetsCompat.Type.statusBars()
+            ViewCompat.dispatchApplyWindowInsets(content, WindowInsetsCompat.Builder()
+                .setInsets(bars, Insets.of(0, 144, 0, 0)).setVisible(bars, true).build())
+        }
+        val owner = screen.runOnIdle { model().state.value }
+        navigationFrame("profile-header")
+        fun show() {
+            chip().performTouchInput { click() }
+            tag("thread-context-bar").assertIsDisplayed()
+            tag("context-segments").assert(hasAnyAncestor(hasTestTag("profile-thread")))
+            tag("context-part-Messages").assertDoesNotExist()
+        }
+        show()
+        tag("context-part-Unattributed").assert(hasAnyDescendant(hasText("200")))
+        tag("context-part-Free").assert(hasAnyDescendant(hasText("800")))
+        val bar = tag("context-segments").fetchSemanticsNode().boundsInRoot
+        paintedFrame { pixels ->
+            fun at(f: Float) = pixels.getPixel((bar.left + bar.width * f).roundToInt(), bar.center.y.roundToInt())
+            assertNotEquals(at(.18f), at(.22f))
+            assertEquals(at(.22f), at(.85f))
+        }
+        navigationFrame("profile-receipt")
+        tag("thread-context").performTouchInput { click() }
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.assistant_limit)).assertIsDisplayed()
+        screen.onNode(hasContentDescription(screen.activity.getString(R.string.settings_back)) and hasAnyAncestor(isDialog()))
+            .performTouchInput { click() }
+        tag("thread-profile").assertIsDisplayed()
+        tag("chat-tools-group:agent-tools").performScrollTo().assertIsDisplayed()
+        navigationFrame("profile-controls")
+        back()
+        assertEquals(owner.current, screen.runOnIdle { model().state.value.current })
+        assertEquals(owner.draft, screen.runOnIdle { model().state.value.draft })
+        openFixture("Unknown")
+        show()
+        tag("context-part-Unattributed").assert(hasAnyDescendant(hasText("27")))
+        tag("context-part-Free").assertDoesNotExist()
+        back()
+        openFixture("Over")
+        show()
+        tag("context-part-Unattributed").assert(hasAnyDescendant(hasText("125%")))
+        tag("context-part-Free").assert(hasAnyDescendant(hasText("0")))
+        back()
+        openFixture("Total only")
+        show()
+        tag("context-part-Unattributed").assertDoesNotExist()
+        tag("context-part-Free").assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun profileSegmentsUseAnEstimateOnlyUntilTheProviderReports() {
+        openFixture("Reading")
+        val estimate = RequestInputEstimate(messages = 200, system = 100, tools = 50)
+        val reading = androidx.compose.runtime.mutableStateOf(ContextUsage(null, 1000, estimate))
+        val profile = ThreadProfileState().apply { show(ProfileEntry.Title) }
+        val panel = WorkspacePanelState()
+        screen.runOnIdle {
+            val vm = model()
+            val chat = vm.state.value.current
+            val agent = vm.state.value.assistants.first { it.id == chat.assistantId }
+            screen.activity.setContent {
+                HydrionTheme {
+                    ProvideMessageStyle {
+                        ThreadProfile(vm, profile, panel, chat, agent, chat.title, null, null,
+                            connectionInfo(null, null, null), reading.value, null, null, null, null)
+                    }
+                }
+            }
+        }
+        fun count(key: String, expected: String) =
+            tag("context-part-" + key).assert(hasAnyDescendant(hasText(expected)))
+        count("Messages", "200")
+        count("Tools", "50")
+        count("System", "100")
+        count("Free", "650")
+        tag("context-part-Unattributed").assertDoesNotExist()
+        val bar = tag("context-segments").fetchSemanticsNode().boundsInRoot
+        paintedFrame { pixels ->
+            val keys = listOf(.1f, .22f, .3f, .45f)
+            val colors = keys.map { pixels.getPixel((bar.left + bar.width * it).roundToInt(), bar.center.y.roundToInt()) }
+            assertEquals(4, colors.distinct().size)
+        }
+        navigationFrame("profile-estimate")
+        screen.runOnIdle { reading.value = reading.value.copy(reported = TokenUsage(inputTokens = 230)) }
+        for (part in listOf("Messages", "Tools", "System")) tag("context-part-" + part).assertDoesNotExist()
+        count("Unattributed", "230")
+        count("Free", "770")
+    }
+
     @Test fun opensFromTheChipAboveAFocusedDraftAndNavigatesToTheRealAssistantLimit() {
         openFixture("Reading")
         val field = screen.onNodeWithContentDescription("消息输入框")
@@ -1485,13 +1582,23 @@ class ContextWindowInteractionTest {
         fun bounds(id: String) = tag(id).fetchSemanticsNode().boundsInRoot
         val left = bounds("header-drawer-capsule")
         val right = bounds("header-actions-capsule")
+        val compact = bounds("header-identity")
+        val center = bounds("floating-header").center.x
+        assertEquals(center, compact.center.x, 1f)
+        assertTrue(compact.left >= left.right + 6 * dp - 1f)
+        assertTrue(compact.right <= right.left - 6 * dp + 1f)
+        navigationFrame("short-title")
+        screen.runOnIdle { model().rename("Reading", "A long conversation title reaching both sides of the header") }
         val plate = bounds("header-identity")
         val avatar = bounds("header-assistant-avatar")
         assertEquals(6f * dp, plate.left - left.right, 1f)
         assertEquals(6f * dp, right.left - plate.right, 1f)
-        screen.runOnIdle { model().rename("Reading", "A long conversation title reaching both sides of the header") }
-        assertEquals(plate, bounds("header-identity"))
-        assertEquals(avatar, bounds("header-assistant-avatar"))
+        assertEquals(center, plate.center.x, 1f)
+        if (bounds("floating-header").width / dp >= 360) assertTrue(plate.width > compact.width)
+        assertEquals(compact.height, plate.height, 1f)
+        assertEquals(left, bounds("header-drawer-capsule"))
+        assertEquals(right, bounds("header-actions-capsule"))
+        navigationFrame("long-title")
         val title = bounds("conversation-chip")
         val editor = bounds("composer-capsule")
         assertEquals(46f * dp, left.width, 1f)

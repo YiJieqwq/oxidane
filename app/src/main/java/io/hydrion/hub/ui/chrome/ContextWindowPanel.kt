@@ -162,7 +162,6 @@ private fun ContextWindowPanel(usage: ContextUsage, historyTokens: Long?, onMana
     val locale = LocalConfiguration.current.locales[0]
     val numbers = remember(locale) { ContextNumbers(locale) }
     val colors = MaterialTheme.colorScheme
-    val dark = colors.surface.luminance() < colors.onSurface.luminance()
     val unknown = stringResource(R.string.context_unmeasured)
     val limit = usage.window?.toLong()
     val unknownLimit = stringResource(R.string.context_unknown_limit)
@@ -191,40 +190,14 @@ private fun ContextWindowPanel(usage: ContextUsage, historyTokens: Long?, onMana
             Text(source, Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelSmall,
                 color = if (usage.usesEstimate) colors.primary else colors.onSurfaceVariant, textAlign = TextAlign.End)
             Spacer(Modifier.height(8.dp))
-            Canvas(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).testTag("context-segments")) {
-                // A neutral track with no colored segment means the share is unknown.
-                drawRect(colors.outlineVariant.copy(alpha = .4f))
-                var used = 0f
-                for (part in parts) {
-                    val amount = usage.share(usage.count(part)) ?: continue
-                    val width = (size.width * amount.coerceIn(0.0, 1.0)).toFloat().coerceAtMost((size.width - used).coerceAtLeast(0f))
-                    val x = if (layoutDirection == LayoutDirection.Ltr) used else size.width - used - width
-                    if (width > 0f) drawRect(part.color(dark), Offset(x, 0f), Size(width, size.height))
-                    used += width
-                }
-            }
+            ContextSegments(usage, parts)
         }
         Spacer(Modifier.height(6.dp))
         ContextInfoRow(R.string.context_model_limit, limitText, "context-model-limit", usage.modelName)
         ContextInfoRow(R.string.context_visible_history, historyText, "context-visible-history")
         Text(historyScope, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
         Spacer(Modifier.height(6.dp))
-        for (part in parts) {
-            val amount = usage.count(part)
-            val portion = usage.share(amount)
-            Row(Modifier.fillMaxWidth().heightIn(min = 24.dp)
-                .testTag("context-part-" + part.name).semantics(mergeDescendants = true) {},
-                verticalAlignment = Alignment.CenterVertically) {
-                Spacer(Modifier.size(8.dp).background(part.color(dark), RoundedCornerShape(3.dp)))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(part.label), Modifier.weight(1.65f), fontSize = 14.sp, lineHeight = 18.sp,
-                    fontWeight = FontWeight.Medium, color = colors.onSurface)
-                Text(amount?.let(numbers::count) ?: unknown, Modifier.weight(1f), fontSize = 13.sp, lineHeight = 17.sp,
-                    color = colors.onSurfaceVariant, textAlign = TextAlign.End)
-                if (portion != null) Text(numbers.share(portion), Modifier.weight(.65f).padding(start = 4.dp),
-                    fontSize = 13.sp, lineHeight = 17.sp, color = colors.onSurfaceVariant, textAlign = TextAlign.End)
-            }
-        }
+        ContextPartRows(usage, parts, numbers)
         Spacer(Modifier.height(4.dp))
         if (onManage != null) {
             Row(Modifier.fillMaxWidth().clip(HubShapes.Small).clickable(role = Role.Button, onClick = onManage)
@@ -237,6 +210,47 @@ private fun ContextWindowPanel(usage: ContextUsage, historyTokens: Long?, onMana
                 }
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(19.dp), tint = colors.onSurfaceVariant)
             }
+        }
+    }
+}
+
+@Composable
+internal fun ContextSegments(usage: ContextUsage, parts: List<ContextPart>) {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.surface.luminance() < colors.onSurface.luminance()
+    Canvas(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).testTag("context-segments")) {
+        // A neutral track with no colored segment means the share is unknown.
+        drawRect(colors.outlineVariant.copy(alpha = .4f))
+        var used = 0f
+        for (part in parts) {
+            val amount = usage.share(usage.count(part)) ?: continue
+            val width = (size.width * amount.coerceIn(0.0, 1.0)).toFloat().coerceAtMost((size.width - used).coerceAtLeast(0f))
+            val x = if (layoutDirection == LayoutDirection.Ltr) used else size.width - used - width
+            if (width > 0f) drawRect(part.color(dark), Offset(x, 0f), Size(width, size.height))
+            used += width
+        }
+    }
+}
+
+@Composable
+internal fun ContextPartRows(usage: ContextUsage, parts: List<ContextPart>, numbers: ContextNumbers) {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.surface.luminance() < colors.onSurface.luminance()
+    val unknown = stringResource(R.string.context_unmeasured)
+    for (part in parts) {
+        val amount = usage.count(part)
+        val portion = usage.share(amount)
+        Row(Modifier.fillMaxWidth().heightIn(min = 24.dp)
+            .testTag("context-part-" + part.name).semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.size(8.dp).background(part.color(dark), RoundedCornerShape(3.dp)))
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(part.label), Modifier.weight(1.65f), fontSize = 14.sp, lineHeight = 18.sp,
+                fontWeight = FontWeight.Medium, color = colors.onSurface)
+            Text(amount?.let(numbers::count) ?: unknown, Modifier.weight(1f), fontSize = 13.sp, lineHeight = 17.sp,
+                color = colors.onSurfaceVariant, textAlign = TextAlign.End)
+            if (portion != null) Text(numbers.share(portion), Modifier.weight(.65f).padding(start = 4.dp),
+                fontSize = 13.sp, lineHeight = 17.sp, color = colors.onSurfaceVariant, textAlign = TextAlign.End)
         }
     }
 }

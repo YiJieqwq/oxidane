@@ -165,7 +165,10 @@ internal fun HeaderStatus(name: String?, ready: Boolean?, connection: Connection
         measurer.measure(text, style = detail, maxLines = 1).size.width.toDp()
     }
     // Show the state at a glance. The protocol stays in the accessible label and connection page.
-    val budget = (room - 2.dp).coerceAtLeast(0.dp)
+    // Keep the rounding allowance in the connection target, including when
+    // the title capsule wraps its contents instead of filling the entire row.
+    val allowance = minOf(2.dp, room)
+    val budget = room - allowance
     val minTarget = minOf(44.dp, budget / 2)
     // Split the gutter across the two touch targets. The glyphs add their own side bearings.
     val halfGap = 2.25.dp
@@ -192,7 +195,7 @@ internal fun HeaderStatus(name: String?, ready: Boolean?, connection: Connection
                         contentDescription = "$work, $label"
                         if (status != null) stateDescription = status
                     }.padding(end = halfGap))
-            ConnectionLabel(connection, caption, Modifier.weight(1f).widthIn(min = minTarget).testTag("status-network")
+            ConnectionLabel(connection, caption, Modifier.weight(1f).widthIn(min = linkWidth + allowance).testTag("status-network")
                 .target(1).semantics { contentDescription = "$network, ${connection.mode}"; stateDescription = link }
                 .padding(start = halfGap))
         }

@@ -23,8 +23,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.AttachFile
@@ -121,47 +119,28 @@ internal fun toolControlScheme() = timelineScheme(LocalMessageStyle.current.tone
 
 @Composable
 internal fun ChatToolsPage(
-    search: String, imageTool: String, onSearch: (String) -> Unit, onImageTool: (String) -> Unit,
-    vm: HubViewModel, modelToolsEnabled: Boolean, configureAgent: ((AssistantTab) -> Unit)?,
-    modifier: Modifier = Modifier, standalone: Boolean = false, onBack: () -> Unit,
+    vm: HubViewModel, draft: Draft, modelToolsEnabled: Boolean, configureAgent: ((AssistantTab) -> Unit)?,
+    modifier: Modifier = Modifier, onBack: () -> Unit,
 ) {
     val browsing = rememberScrollState()
-    val count = if (modelToolsEnabled) listOf(search, imageTool).count { it != Disabled } else 0
+    val count = if (modelToolsEnabled) listOf(draft.search, draft.imageTool).count { it != Disabled } else 0
     val countLabel = stringResource(R.string.chat_tools_enabled_count, count)
-    val composerSurface = when {
-        standalone -> MaterialTheme.colorScheme.background
-        MaterialTheme.colorScheme.darkChatPanel -> HubStyle.DarkChatTools
-        else -> MaterialTheme.colorScheme.chatPanelSurface
-    }
-    val scheme = if (standalone) MaterialTheme.colorScheme else toolPanelScheme()
+    val composerSurface = if (MaterialTheme.colorScheme.darkChatPanel) HubStyle.DarkChatTools
+        else MaterialTheme.colorScheme.chatPanelSurface
+    val scheme = toolPanelScheme()
     MaterialTheme(colorScheme = scheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
         CompositionLocalProvider(LocalContentColor provides scheme.onSurface) {
             Column(modifier.fillMaxWidth()) {
-                if (standalone) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onBack, Modifier.testTag("profile-controls-back")) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.settings_back))
-                        }
-                        Text(stringResource(R.string.chat_tools_title), Modifier.weight(1f).semantics { heading() },
-                            textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.size(48.dp))
-                    }
-                } else ToolPanelHeading(onBack, countLabel)
+                ToolPanelHeading(onBack, countLabel)
                 Spacer(Modifier.height(4.dp))
                 PanelViewport(Modifier.weight(1f, fill = false).fillMaxWidth().padding(horizontal = 16.dp), composerSurface, { browsing.value }) {
-                    BoxWithConstraints {
-                        val rowWidth = maxWidth
-                        Column(Modifier.fillMaxWidth().testTag("chat-tools-page").verticalScroll(browsing).padding(bottom = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            AgentPanelSection(stringResource(R.string.panel_agent_context)) {
-                                AgentContextRows(configureAgent)
-                            }
-                            AgentPanelSection(stringResource(R.string.panel_agent_permissions)) {
-                                HostAgentTools(vm) {
-                                    ChatToolModes(search, imageTool, onSearch, onImageTool, modelToolsEnabled, rowWidth)
-                                }
-                            }
+                    Column(Modifier.fillMaxWidth().testTag("chat-tools-page").verticalScroll(browsing).padding(bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        AgentPanelSection(stringResource(R.string.panel_agent_context)) {
+                            AgentContextRows(configureAgent)
+                        }
+                        AgentPanelSection(stringResource(R.string.panel_agent_permissions)) {
+                            AgentPermissionRows(vm, draft, modelToolsEnabled)
                         }
                     }
                 }
@@ -182,7 +161,7 @@ private fun AgentPanelSection(title: String, content: @Composable ColumnScope.()
 }
 
 @Composable
-private fun AgentContextRows(configureAgent: ((AssistantTab) -> Unit)?) {
+internal fun AgentContextRows(configureAgent: ((AssistantTab) -> Unit)?) {
     Column {
         PanelToolRow(stringResource(R.string.panel_interaction_context), R.drawable.ic_context_management,
             stringResource(R.string.panel_interaction_context_detail), enabled = configureAgent != null,
@@ -190,6 +169,19 @@ private fun AgentContextRows(configureAgent: ((AssistantTab) -> Unit)?) {
         PanelToolRow(stringResource(R.string.panel_persistent_memory), R.drawable.lucide_brain,
             stringResource(R.string.panel_persistent_memory_detail), enabled = configureAgent != null,
             id = "PersistentMemory") { configureAgent?.invoke(AssistantTab.Memory) }
+    }
+}
+
+/** One set of gates and actions for the quick panel and the scrolling profile. */
+@Composable
+internal fun AgentPermissionRows(vm: HubViewModel, draft: Draft, modelToolsEnabled: Boolean) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val rowWidth = maxWidth
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            HostAgentTools(vm) {
+                ChatToolModes(draft.search, draft.imageTool, vm::setSearch, vm::setImageTool, modelToolsEnabled, rowWidth)
+            }
+        }
     }
 }
 
