@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -72,6 +73,31 @@ internal class ChatBackdrop(private val page: GraphicsLayer, private val strip: 
         layer.record(size = sampleSize) {
             scale(1f / reduction, pivot = Offset.Zero) {
                 translate(top = -start) { drawLayer(page) }
+            }
+        }
+    }
+
+    // Only the profile rows are recorded. The foreground lives above this
+    // layer, and the sampled band stays bounded even deep in the list.
+    fun Modifier.behindPinnedBar(height: Int, background: Color, overlap: () -> Int) = drawWithCache {
+        val radius = glassRadius.toPx()
+        val blur = radius / reduction
+        strip.renderEffect = BlurEffect(blur, blur, TileMode.Clamp)
+        strip.alpha = .48f
+        onDrawWithContent {
+            val end = overlap().toFloat().coerceAtMost(size.height)
+            if (end <= 0f) {
+                drawContent()
+                return@onDrawWithContent
+            }
+            val top = (end - height).coerceAtLeast(0f)
+            val start = floor((top - 2 * radius).coerceAtLeast(0f) / reduction) * reduction
+            page.record { this@onDrawWithContent.drawContent() }
+            drawLayer(page)
+            capture(strip, start, (end + 2 * radius).coerceAtMost(size.height))
+            clipRect(top = top, bottom = end) {
+                drawRect(background)
+                translate(top = start) { scale(reduction, pivot = Offset.Zero) { drawLayer(strip) } }
             }
         }
     }

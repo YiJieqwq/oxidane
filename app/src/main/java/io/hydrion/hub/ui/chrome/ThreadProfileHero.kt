@@ -63,7 +63,7 @@ import io.hydrion.hub.ui.sidebar.hasAppMark
 internal fun ProfileHero(
     profile: ThreadProfileState, progress: () -> Float, assistant: LocalAssistant, title: String,
     top: Dp, side: Dp, glass: Boolean, collapse: ProfileCollapse, expansion: ProfileExpansion,
-    photo: State<Float>, navigationOnCover: Boolean, onExpand: () -> Unit,
+    photo: State<Float>, navigationOnCover: Boolean, frostedBar: Boolean, onExpand: () -> Unit,
     configureAgent: ((AssistantTab) -> Unit)?, onSubagents: () -> Unit,
 ) {
     val wide = photo.value
@@ -75,6 +75,7 @@ internal fun ProfileHero(
     var centerX by remember { mutableFloatStateOf(0f) }
     val cutout = WindowInsets.cutoutPath?.getBounds()
     BoxWithConstraints(Modifier.fillMaxWidth().zIndex(1f).testTag("profile-hero")
+        .onSizeChanged { collapse.heroHeight = it.height }
         .offset { IntOffset(0, collapse.squeeze) }
         .onGloballyPositioned {
             origin = it.positionInRoot() + Offset(0f, collapse.consumed.toFloat())
@@ -148,7 +149,7 @@ internal fun ProfileHero(
             drawRect(wash, alpha = progress().interval(0f, .55f) * colorIn)
         } else Modifier.drawBehind {
             // Hold the bar over the scrolling cards only once the name has landed.
-            if (collapse.squeeze > 0) drawRect(colors.background, size = Size(size.width, collapse.nameBottom.toFloat()))
+            if (!frostedBar && collapse.squeeze > 0) drawRect(colors.background, size = Size(size.width, collapse.nameBottom.toFloat()))
             if (camera != null) {
                 val t = collapse.portrait
                 val hole = camera.translate(Offset(0f, collapse.consumed.toFloat()))
