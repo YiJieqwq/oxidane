@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import java.time.ZoneId
@@ -86,18 +87,19 @@ private fun Modifier.seekRail(threadId: String, list: LazyListState, count: Int,
 
 /** A down previews. A horizontal exit or OS cancellation is never a committed seek. */
 @Composable
-internal fun Modifier.railPointer(threadId: String, identity: Any,
+internal fun Modifier.railPointer(threadId: String, identity: Any, edgeInset: Dp = 1.dp,
     onPoint: (Float, Boolean) -> Unit, onFinish: (Float?) -> Unit): Modifier {
     val point by rememberUpdatedState(onPoint)
     val finish by rememberUpdatedState(onFinish)
+    val edge by rememberUpdatedState(edgeInset)
     return pointerInput(threadId, identity) {
         awaitEachGesture {
             val down = awaitFirstDown()
             if (down.position.x !in 0f..size.width.toFloat() || down.position.y !in 0f..size.height.toFloat())
                 return@awaitEachGesture
             fun fraction(y: Float) = when {
-                y <= 1.dp.toPx() -> 0f
-                y >= size.height - 1.dp.toPx() -> 1f
+                y <= edge.toPx() -> 0f
+                y >= size.height - edge.toPx() -> 1f
                 else -> y / size.height.coerceAtLeast(1)
             }
             var committed: Float? = null

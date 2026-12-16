@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.hydrion.hub.R
 import io.hydrion.hub.timeline.*
@@ -82,10 +83,13 @@ internal fun RecordedRailNavigator(thread: String, page: RecordedPage, zone: Zon
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val strip = Modifier.align(Alignment.CenterStart).padding(start = 8.dp).width(32.dp).fillMaxHeight()
+        val maxTicks = (maxHeight / 3.dp).toInt().coerceIn(1, MAX_RAIL_MARKERS)
+        val dense = range.last - range.first >= maxTicks
+        // On a dense rail a round stop's center can lie beyond the first or last turn's slot.
+        val slot = maxHeight / (range.last - range.first + 1f)
+        val endRadius = minOf(4.dp, maxHeight / 4, if (dense) maxHeight else slot / 3)
         if (held != null) {
             val limit = (maxHeight / 64.dp).toInt().coerceIn(2, 5)
-            val maxTicks = (maxHeight / 3.dp).toInt().coerceIn(1, MAX_RAIL_MARKERS)
-            val dense = range.last - range.first >= maxTicks
             var landmarks by remember { mutableStateOf(emptyList<RailLandmark>()) }
             LaunchedEffect(maxTicks, limit) {
                 val targets = if (dense) (0 until limit).map { range.numberAt(it.toFloat() / (limit - 1)) }.distinct()
@@ -105,7 +109,7 @@ internal fun RecordedRailNavigator(thread: String, page: RecordedPage, zone: Zon
                     RailLabel(center.toFloat(), it.label)
                 }
             }
-            FullRecordedRail(range, page.cards, landmarks, dense, strip)
+            FullRecordedRail(range, page.cards, landmarks, dense, endRadius, strip)
             RailHints(held.fraction, hit?.time, marks, zone, Modifier.matchParentSize(), pending = hit == null)
         }
         Spacer(strip.testTag("timeline-rail").semantics {
@@ -117,7 +121,8 @@ internal fun RecordedRailNavigator(thread: String, page: RecordedPage, zone: Zon
                 customActions = listOf(CustomAccessibilityAction(firstLabel) { point(0f, SeekMode.Commit); true },
                     CustomAccessibilityAction(lastLabel) { point(1f, SeekMode.Commit); true })
             }
-        }.railPointer(thread, page.at, onPoint = { f, moving -> point(f, if (moving) SeekMode.Drag else SeekMode.Preview) },
+        }.railPointer(thread, page.at, edgeInset = endRadius,
+            onPoint = { f, moving -> point(f, if (moving) SeekMode.Drag else SeekMode.Preview) },
             onFinish = { f ->
                 if (f == null) { aim = null; latestFinish(false) }
                 else point(f, SeekMode.Commit)
@@ -127,7 +132,7 @@ internal fun RecordedRailNavigator(thread: String, page: RecordedPage, zone: Zon
 
 @Composable
 private fun FullRecordedRail(range: LongRange, cards: List<StoredTurnCard>, landmarks: List<RailLandmark>,
-    dense: Boolean, modifier: Modifier) {
+    dense: Boolean, endRadius: Dp, modifier: Modifier) {
     val background = MaterialTheme.colorScheme.background
     val ink = MaterialTheme.colorScheme.onBackground
     val loadedNumbers = remember(cards) { cards.mapNotNull { it.turn.number }.toSet() }
@@ -135,7 +140,7 @@ private fun FullRecordedRail(range: LongRange, cards: List<StoredTurnCard>, land
         // Cover the local spine, leaving card contents and hit regions in place.
         drawRect(background)
         val slot = (size.height / (range.last - range.first + 1.0)).toFloat()
-        val radius = minOf(4.dp.toPx(), size.height / 4, if (dense) size.height else slot / 3)
+        val radius = endRadius.toPx()
         val inner = minOf(3.dp.toPx(), slot * .3f)
         fun stop(y: Float, r: Float, complete: Boolean) {
             val point = Offset(center.x, y.coerceIn(r, size.height - r))

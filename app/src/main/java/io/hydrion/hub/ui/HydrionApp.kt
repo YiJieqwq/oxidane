@@ -307,6 +307,8 @@ private fun Workspace(vm: HubViewModel) {
             val contextMessages = vm.contextMessages(current)
             val turnIndex = remember(contextMessages) { contextTurnIndex(contextMessages) }
             val turn = turnIndex?.let(contextMessages::get)
+            // Keep the original row for the request meter. Only the visible history follows streamed edits.
+            val liveTurn = turnIndex?.takeIf { turn?.status?.isActive == true }?.let(current.messages::get)
             val meter = vm.inputReading(current.id, turn)
             val input = key(meter) { meter?.collectAsStateWithLifecycle()?.value }
             val reading = remember(current.mode, current.modelRoutes, selectedEntry, turn, input) {
@@ -585,7 +587,7 @@ private fun Workspace(vm: HubViewModel) {
                         onRename = if (state.modeLocked) ({ renameId = current.id }) else null,
                         configureAgent = configureThreadAgent,
                         historyTokens = if (current.mode == Mode.Chat && reading.tokens == null)
-                            visibleHistoryEstimate(contextMessages, turn?.takeIf { it.status.isActive }) else null,
+                            visibleHistoryEstimate(contextMessages, liveTurn) else null,
                         onPin = if (state.modeLocked) ({ vm.togglePin(current.id) }) else null,
                         onExportThread = exportCurrent,
                         permissions = if (toolsPage != null) ({
@@ -605,8 +607,7 @@ private fun Workspace(vm: HubViewModel) {
                     assistantEditor = null
                 }
                 if (interactionContext && ownsThread) {
-                    val active = turnIndex?.takeIf { turn?.status?.isActive == true }?.let(current.messages::get)
-                    InteractionContextWindow(reading, visibleHistoryEstimate(contextMessages, active), manageContext) {
+                    InteractionContextWindow(reading, visibleHistoryEstimate(contextMessages, liveTurn), manageContext) {
                         interactionContext = false
                     }
                 }

@@ -16,18 +16,18 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 // The v1 rule can resume a cross-window seek on the worker that read the cards.
 // Queue the continuation on the UI test clock before observing the list and its semantics.
 class ChatTimelineRailTest : PlainChatFixture(createAndroidComposeRule<MainActivity>()) {
-    @Test fun pointerSeeksAcrossWindowsRestoresOnCancelAndReturnsToTheSelectedChatTurn() {
-        val app = isolatedApp()
-        val store = ThreadChatStore(AppRestoreStore.current(app).threads(app.filesDir))
-        val count = 241
+    private fun recordedThreads(store: ThreadChatStore, count: Int): Pair<Conversation, Conversation> {
         val rows = buildList {
             repeat(count) { i ->
                 val input = Message(role = Role.User, text = "Observation $i", createdAt = 1_700_000_000_000 + 1_000L * i)
@@ -48,6 +48,73 @@ class ChatTimelineRailTest : PlainChatFixture(createAndroidComposeRule<MainActiv
                 dispatch.finish(if (assistant == rows.last()) Outcome.INTERRUPTED else Outcome.COMPLETED)
             }
         }
+        return chat to fork
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w360dp-h720dp-night-mdpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun firstRoundStopPreviewsAndReturnsToTheFirstTurn() = checkRoundStop(first = true)
+
+    @Test @Config(qualifiers = "en-rUS-w360dp-h720dp-night-mdpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun lastRoundStopPreviewsAndReturnsToTheLastTurn() = checkRoundStop(first = false)
+
+    private fun checkRoundStop(first: Boolean) {
+        val app = isolatedApp()
+        val store = ThreadChatStore(AppRestoreStore.current(app).threads(app.filesDir))
+        val count = 241
+        val (chat, _) = recordedThreads(store, count)
+        val target = if (first) chat.messages.first() else chat.messages[chat.messages.size - 2]
+        val vm = attach(app, null, ResponsesTransport { error("Navigation opened a transport") })
+        val stamp = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss.SSS", Locale.US).withZone(ZoneId.systemDefault())
+        val expected = stamp.format(Instant.ofEpochMilli(target.createdAt))
+        val time = screen.onNodeWithTag("timeline-rail-time", true)
+        val rail = screen.onNodeWithTag("timeline-rail", true)
+        fun await(matcher: SemanticsMatcher) = screen.waitUntil(12_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            screen.onAllNodes(matcher, true).fetchSemanticsNodes().isNotEmpty()
+        }
+        try {
+            screen.runOnIdle { vm.openConversation(chat.id) }
+            screen.onNodeWithTag("message-timeline").performScrollToKey(chat.messages[200].id)
+            screen.openConversationTimeline()
+            await(hasTestTag("timeline-rail"))
+            fun press(inset: Float) = rail.performTouchInput {
+                val offset = inset.dp.toPx()
+                down(Offset(centerX, if (first) offset else height - offset))
+            }
+            press(.5f)
+            await(hasTestTag("timeline-rail-time") and hasText(expected))
+            rail.performTouchInput { cancel() }
+            time.assertDoesNotExist()
+
+            // The dense rail's endpoint centers are 4 dp from the ends, past the first slot.
+            val height = rail.getUnclippedBoundsInRoot().let { (it.bottom - it.top).value }
+            press(4f)
+            await(hasTestTag("timeline-rail-time") and !hasText(app.getString(R.string.panel_loading)))
+            val label = time.fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+            val preview = chat.messages.first { it.role == Role.User && stamp.format(Instant.ofEpochMilli(it.createdAt)) == label }
+            rail.performTouchInput { up() }
+            time.assertDoesNotExist()
+            await(hasTestTag("preview-card:" + preview.chatTurnId()))
+            val node = rail.fetchSemanticsNode()
+            val progress = node.config[SemanticsProperties.ProgressBarRangeInfo].current
+            val selected = (progress * (count - 1)).roundToInt() + 1
+            screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+            val shown = screen.onAllNodesWithTag("message-turn-" + target.id).fetchSemanticsNodes().isNotEmpty()
+            println("Round stop heightDp=$height first=$first preview=$label turn=$selected targetPresent=$shown")
+            assertEquals(if (first) 1 else count, selected)
+            assertEquals(expected, label)
+            screen.onNodeWithTag("message-turn-" + target.id).assertIsDisplayed()
+        } finally {
+            screen.runOnIdle { owner.viewModelStore.clear() }
+        }
+    }
+
+    @Test fun pointerSeeksAcrossWindowsRestoresOnCancelAndReturnsToTheSelectedChatTurn() {
+        val app = isolatedApp()
+        val store = ThreadChatStore(AppRestoreStore.current(app).threads(app.filesDir))
+        val count = 241
+        val (chat, fork) = recordedThreads(store, count)
+        val rows = chat.messages
         for (source in listOf(chat, fork)) runBlocking {
             val at = requireNotNull(store.snapshot(source.id)).use { it.at }
             val boundaries = requireNotNull(store.openCardView(source.id, at)).landmarks(listOf(1L, count.toLong()))
