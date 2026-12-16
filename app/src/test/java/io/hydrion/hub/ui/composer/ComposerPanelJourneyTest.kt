@@ -3391,6 +3391,112 @@ class ComposerPanelJourneyTest {
     }
 
     @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
+    fun profileShortcutsSnapToFullOrHiddenWithoutMovingThePinnedTitle() {
+        ui.runOnIdle { profileInsets(false) }
+        tag("conversation-chip").performTouchInput { click() }
+        val page = tag("thread-profile")
+        val dp = ui.density.density
+        val first = drawn("thread-copy").top
+        fun position() = (first - drawn("thread-copy").top) / dp
+        // The pinned row starts at 152 dp. Half of the 54 dp button is still visible at 179.
+        val settled = listOf(152, 164, 179, 180, 181, 196, 220, 173, 240).map { target ->
+            val direction = if (position() < target) -1f else 1f
+            page.performTouchInput { down(Offset(198 * dp, 500 * dp)); moveBy(Offset(0f, direction * 40 * dp), 135) }
+            val dy = (position() - target) * dp
+            page.performTouchInput { moveBy(Offset(0f, dy), 160); advanceEventTime(240) }
+            ui.mainClock.advanceTimeBy(350)
+            assertEquals("Held at $target", target.toFloat(), position(), .6f)
+            val pinned = bounds("profile-pinned-title")
+            if (target == 181) profileCapture("shortcuts-drag")
+            page.performTouchInput { up() }
+            assertEquals(pinned, bounds("profile-pinned-title"))
+            if (target == 179 || target == 181) profileCapture("shortcuts-release-$target")
+            position().roundToInt()
+        }
+        assertEquals(listOf(152, 152, 152, 226, 226, 226, 226, 152, 240), settled)
+        back()
+        editor.assertTextEquals(draft)
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
+    fun profileIconsFollowTheVisibleShortcutCentresWhenTheLabelsFade() {
+        ui.runOnIdle { profileInsets(false) }
+        tag("conversation-chip").performTouchInput { click() }
+        val page = tag("thread-profile")
+        val dp = ui.density.density
+        val first = drawn("thread-copy").top
+        fun hold(scroll: Int) {
+            val dy = first - drawn("thread-copy").top - scroll * dp
+            page.performTouchInput { moveBy(Offset(0f, dy), 170); advanceEventTime(220) }
+        }
+        page.performTouchInput { down(Offset(207 * dp, 560 * dp)); moveBy(Offset(0f, -138 * dp), 180) }
+        hold(152)
+        val actions = listOf("Prompt", "Memory", "Subagents").map { bounds("profile-action:$it") }
+        val reach = (12 * dp).roundToInt()
+        val offsets = listOf(14, 21, 29, 33, 17).flatMap { squeeze ->
+            hold(152 + squeeze)
+            ui.waitForIdle()
+            val frame = windowFrame()
+            actions.map { box ->
+                val bottom = box.bottom - squeeze * dp
+                val x = box.center.x.roundToInt()
+                val rows = (box.top.roundToInt() until bottom.roundToInt()).filter { y ->
+                    (x - reach..x + reach).any { Color.red(frame.getPixel(it, y)) > 66 }
+                }
+                assertTrue("Icon missing at $squeeze dp", rows.isNotEmpty())
+                ((rows.first() + rows.last() + 1) - (box.top + bottom)) / (2 * dp)
+            }
+        }
+        page.performTouchInput { up() }
+        assertTrue("Vertical offsets in dp: $offsets", offsets.all { abs(it) <= 1f })
+        back()
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h755dp-night-xxhdpi")
+    fun profileConnectionEntryCompletesTheShortcutFold() {
+        ui.runOnIdle { profileInsets(false) }
+        tag("status-network").performTouchInput { click() }
+        ui.mainClock.advanceTimeBy(800)
+        val dp = ui.density.density
+        assertTrue(drawn("profile-connection").bottom <= bounds("thread-profile").bottom + 1f)
+        // Showing just the last pixel of the connection card would leave a half-height row.
+        assertEquals(-226 * dp, drawn("profile-scroll").top, 1f)
+        back()
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
+    fun profileShortcutFlicksAndCancellationLandOnUsableEndpoints() {
+        ui.runOnIdle { profileInsets(false) }
+        tag("conversation-chip").performTouchInput { click() }
+        val dp = ui.density.density
+        val page = tag("thread-profile")
+        val first = drawn("thread-copy").top
+        fun distance() = (first - drawn("thread-copy").top) / dp
+        fun dragTo(target: Int) {
+            val direction = if (distance() < target) -1f else 1f
+            page.performTouchInput { down(Offset(200 * dp, 475 * dp)); moveBy(Offset(0f, direction * 44 * dp), 150) }
+            val dy = (distance() - target) * dp
+            page.performTouchInput { moveBy(Offset(0f, dy), 150); advanceEventTime(240) }
+            assertEquals(target.toFloat(), distance(), .6f)
+        }
+        dragTo(154)
+        page.performTouchInput { repeat(5) { moveBy(Offset(0f, -4 * dp), 8) }; up() }
+        assertEquals("Short fast fold", 226f, distance(), .6f)
+        tag("profile-action:Subagents").assertDoesNotExist()
+        dragTo(222)
+        page.performTouchInput { repeat(5) { moveBy(Offset(0f, 4 * dp), 8) }; up() }
+        assertEquals("Fast reverse", 152f, distance(), .6f)
+        dragTo(172)
+        page.performTouchInput { cancel() }
+        assertEquals("Cancelled fold", 152f, distance(), .6f)
+        tag("profile-action:Subagents").performTouchInput { click() }
+        tag("profile-subagents").assertIsDisplayed()
+        back()
+        back()
+        editor.assertTextEquals(draft)
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
     fun profilePinsBeforeFoldingShortcutsAndReversesWithoutMovingTheButtons() {
         ui.runOnIdle { profileInsets(false) }
         val dp = ui.density.density

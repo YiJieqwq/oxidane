@@ -32,7 +32,9 @@ private const val ProfileFlingPxPerSecond = 1000f
 internal class ProfileCollapse(private val scroll: ScrollState, val barHeight: Int) : SnapLayoutInfoProvider {
     var nameBottom by mutableIntStateOf(0)
     var heroHeight by mutableIntStateOf(0)
+    var shortcutHeight by mutableIntStateOf(0)
     private val travel get() = (nameBottom - barHeight).coerceAtLeast(1)
+    private val fullTravel get() = (heroHeight - barHeight).coerceAtLeast(travel)
     val rowsBehindBar get() = scroll.value + barHeight - heroHeight
     val consumed get() = min(scroll.value, travel)
     val pin get() = consumed.toFloat() / travel
@@ -40,34 +42,45 @@ internal class ProfileCollapse(private val scroll: ScrollState, val barHeight: I
     val portrait get() = (pin / .8f).coerceAtMost(1f)
 
     private val pinnedOffset get() = min(travel, scroll.maxValue)
-    private val betweenAnchors get() = scroll.value in 1 until pinnedOffset
+    private val foldedOffset get() = min(fullTravel, scroll.maxValue)
+    private val betweenAnchors get() = scroll.value in 1 until foldedOffset && scroll.value != pinnedOffset
 
-    // A short list can end halfway through the portrait. Only add room below
-    // the last card when the page actually overflows its viewport.
-    fun scrollHeight(content: Int, viewport: Int): Int =
-        if (content > viewport) maxOf(content, viewport + travel) else content
+    // Finish only the transition a short list actually reaches. A page that
+    // fits needs no scroll range, and reaching the title alone need not hide actions.
+    fun scrollHeight(content: Int, viewport: Int): Int = when {
+        content <= viewport -> content
+        content <= viewport + travel -> viewport + travel
+        else -> maxOf(content, viewport + fullTravel)
+    }
 
-    // A direct status link may need only part of the title's travel to reveal
-    // its card. Request the stable landing in the same scroll, never two jumps.
+    // Reveal the card and finish the current transition in the same scroll.
     fun statusEntry(default: BringIntoViewSpec) = object : BringIntoViewSpec by default {
         override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
             val required = default.calculateScrollDistance(offset, size, containerSize)
             if (required < 0f || (required == 0f && !betweenAnchors)) return required
-            return maxOf(required, pinnedOffset - scroll.value.toFloat())
+            val landing = if (scroll.value + required > pinnedOffset) foldedOffset else pinnedOffset
+            return maxOf(required, landing - scroll.value.toFloat())
         }
     }
 
-    // No free decay between the circle and the title. The measured action row
-    // contributes to the release point but remains visible at the pinned stop.
+    // Keep the existing portrait threshold. After the title pins, judge the
+    // visible button height, but collapse the surrounding padding with it.
     override fun calculateApproachOffset(velocity: Float, decayOffset: Float) = 0f
 
     override fun calculateSnapOffset(velocity: Float): Float {
-        val pinTitle = when {
+        val folding = scroll.value > pinnedOffset
+        val advance = when {
             velocity > ProfileFlingPxPerSecond -> true
             velocity < -ProfileFlingPxPerSecond -> false
-            else -> scroll.value > .4f * (heroHeight - barHeight)
+            folding -> squeeze > shortcutHeight * .5f
+            else -> scroll.value > .4f * fullTravel
         }
-        return (if (pinTitle) pinnedOffset else 0) - scroll.value.toFloat()
+        val target = when {
+            folding && advance -> foldedOffset
+            !folding && !advance -> 0
+            else -> pinnedOffset
+        }
+        return target - scroll.value.toFloat()
     }
 
     @OptIn(ExperimentalMaterial3Api::class)

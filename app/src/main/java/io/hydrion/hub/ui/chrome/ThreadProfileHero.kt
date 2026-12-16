@@ -301,6 +301,7 @@ private fun ProfileActions(
     configureAgent: ((AssistantTab) -> Unit)?, onSubagents: () -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 12.dp)
+        .onSizeChanged { collapse.shortcutHeight = it.height }
         .graphicsLayer {
             val p = progress()
             alpha = p.interval(.15f, .88f)
@@ -308,8 +309,10 @@ private fun ProfileActions(
         }, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         val enabled = configureAgent != null
         val cutoff = with(LocalDensity.current) { 14.dp.toPx() }
+        val spacing = 2.dp
         val folded by remember(collapse, cutoff) { derivedStateOf { collapse.squeeze >= cutoff } }
         @Composable fun shortcut(id: String, label: Int, icon: Int, click: () -> Unit) {
+            var labelHeight by remember { mutableIntStateOf(0) }
             val tile = RoundedCornerShape(16.dp)
             val fill = profileButtonSurface(wide, glass)
             val text = ink.copy(alpha = if (enabled) 1f else .44f)
@@ -323,16 +326,18 @@ private fun ProfileActions(
             }.then(action)
                 .heightIn(min = 54.dp).padding(vertical = 5.dp, horizontal = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
+                verticalArrangement = Arrangement.spacedBy(spacing, Alignment.CenterVertically)) {
                 Icon(painterResource(icon), null, Modifier.size(24.dp).graphicsLayer {
-                    val fold = (collapse.squeeze / 54.dp.toPx()).coerceAtMost(1f)
+                    val fold = (collapse.squeeze.toFloat() / collapse.shortcutHeight.coerceAtLeast(1)).coerceAtMost(1f)
                     alpha = 1f - fold.interval(.24f, .72f)
                     scaleX = 1f - .66f * fold
                     scaleY = scaleX
-                    translationY = -19.dp.toPx() * fold
+                    // Reclaim the caption's share of the centred stack as it fades.
+                    val reclaimed = (labelHeight + spacing.roundToPx()) * (collapse.squeeze / cutoff).coerceAtMost(1f)
+                    translationY = (reclaimed - collapse.squeeze) * .5f
                 }, tint = text)
-                Text(stringResource(label), Modifier.graphicsLayer {
-                    alpha = 1f - (collapse.squeeze / 14.dp.toPx()).coerceAtMost(1f)
+                Text(stringResource(label), Modifier.onSizeChanged { labelHeight = it.height }.graphicsLayer {
+                    alpha = 1f - (collapse.squeeze / cutoff).coerceAtMost(1f)
                     translationY = -collapse.squeeze.toFloat() * .5f
                 }, color = text, fontSize = 11.sp, fontWeight = FontWeight.Medium, lineHeight = 14.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, letterSpacing = 0.sp)
