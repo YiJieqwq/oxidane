@@ -27,6 +27,7 @@ import io.hydrion.hub.R
 import io.hydrion.hub.model.*
 import io.hydrion.hub.ui.messages.MessageStyleStore
 import io.hydrion.hub.ui.openConversationTimeline
+import io.hydrion.hub.ui.assertFaintGlassTint
 import io.hydrion.hub.ui.withChatFinish
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -621,11 +622,13 @@ class ChatTimelineViewportTest : PlainChatFixture() {
                     sample(rim, y + 1)
                     sample(fill, y + 4)
                 } else {
-                    // The cool gray cast (12–18 channel levels) fades into the neutral search dock.
-                    val base = Color(bitmap.getPixel(x, y + 5))
+                    // The same faint blue tint as the stationary editor fades to neutral.
+                    val face = bitmap.getPixel(x, y + 5)
+                    val base = Color(face)
                     assertTrue("Lit glass edge", Color(bitmap.getPixel(x, y)).blue > base.blue)
-                    assertEquals("Cool gray tint at $timelineFraction", 15f * (1f - timelineFraction),
-                        (base.blue - base.red) * 255f, 3f)
+                    if (timelineFraction == 0f) assertFaintGlassTint(face, "Chat dock")
+                    else assertEquals("Cool gray tint at $timelineFraction", 6f * (1f - timelineFraction),
+                        (base.blue - base.red) * 255f, 2f)
                 }
                 // The header has its own rim and stays put across pages.
                 val headerX = header.center.x.roundToInt()
