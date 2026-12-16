@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,6 +113,24 @@ class MessageAppearanceRenderTest {
         assertEquals("Unexpected outline", 0, counts.getOrDefault(parseColor(border), 0))
     }
 
+    @Test fun previewCardsKeepTheirCustomDefaultAndFrostedSurfaces() {
+        val style = MessageStyle(tone = MessageTone.Light, light = MessagePalette(assistant, user), assistantBubble = true)
+        val sample = mutableStateOf(style)
+        screen.runOnUiThread {
+            screen.activity.setContent {
+                Column(Modifier.verticalScroll(rememberScrollState())) { MessageStylePreview(sample.value) }
+            }
+        }
+        assertThoughtColors(pixels("message-thought"), assistant.border, assistant.background, assistant.text)
+        screen.runOnIdle { sample.value = style.copy(material = CardMaterial.Default) }
+        assertThoughtColors(pixels("message-thought"), "#C8CBD0", "#F0F1F2")
+        screen.runOnIdle { sample.value = style.copy(material = CardMaterial.Frosted) }
+        val frosted = pixels("message-thought")
+        assertThoughtColors(frosted, assistant.border, assistant.text)
+        assertTrue("Frosted fill must remain translucent and textured",
+            frosted.getOrDefault(parseColor(assistant.background), 0) < frosted.values.sum() / 4)
+    }
+
     @Test fun customAppearanceReachesActualMessagesAndSettingsPreview() {
         val style = MessageStyle(tone = MessageTone.Light, light = MessagePalette(assistant, user), assistantBubble = true)
         apply(style)
@@ -124,18 +144,21 @@ class MessageAppearanceRenderTest {
         scrollToTurn(0)
         assertInk(pixels("message-user-bubble"), user.background, user.border, user.text)
         scrollToTurn(1)
-        assertThoughtColors(pixels("message-thought"), assistant.border, assistant.background, assistant.text)
+        // Transcript steps use a plain text control even with custom reply bubbles.
+        val fold = screen.onNodeWithTag("steps-fold-control")
+        fold.assertHasClickAction().assertTextEquals(screen.activity.resources.getQuantityString(R.plurals.turn_show_steps, 1, 1))
+        assertThoughtColors(pixels("message-thought"), assistant.border, "#FAFAFB", "#116682")
+        fold.performClick()
+        screen.onNodeWithTag("step-thought-header:0").assertIsDisplayed()
+        assertThoughtColors(pixels("message-thought"), assistant.border, "#FAFAFB", "#4D616C")
         assertInk(pixels("message-assistant-body"), assistant.background, assistant.border, assistant.text)
 
         apply(style.copy(assistantBubble = false))
         assertInk(pixels("message-assistant-body"), "#FAFAFB", assistant.text)
         apply(style.copy(material = CardMaterial.Default))
-        assertThoughtColors(pixels("message-thought"), "#C8CBD0", "#F0F1F2")
+        assertThoughtColors(pixels("message-thought"), "#C8CBD0", "#FAFAFB", "#4D616C")
         apply(style.copy(material = CardMaterial.Frosted))
-        val frosted = pixels("message-thought")
-        assertThoughtColors(frosted, assistant.border, assistant.text)
-        assertTrue("Frosted fill must remain translucent and textured",
-            frosted.getOrDefault(parseColor(assistant.background), 0) < frosted.values.sum() / 4)
+        assertThoughtColors(pixels("message-thought"), assistant.border, "#FAFAFB", "#4D616C")
 
         apply(style)
         screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
