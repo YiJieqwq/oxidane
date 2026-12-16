@@ -68,7 +68,7 @@ internal fun ThreadOverview(chat: Conversation, assistant: String, environment: 
 
 @Composable
 internal fun ThreadInformation(chat: Conversation, usage: ContextUsage, manageContext: (() -> Unit)?,
-    detailed: Boolean = false) {
+    detailed: Boolean = false, historyTokens: Long? = null) {
     val colors = MaterialTheme.colorScheme
     val locale = LocalConfiguration.current.locales[0]
     val numbers = remember(locale) { ContextNumbers(locale) }
@@ -81,25 +81,18 @@ internal fun ThreadInformation(chat: Conversation, usage: ContextUsage, manageCo
         val ratio = stringResource(R.string.context_used_of, used ?: "—",
             usage.window?.let { numbers.count(it.toLong()) } ?: stringResource(R.string.context_unknown_limit))
         val share = usage.share(usage.tokens)
+        if (detailed) {
+            ProfileContext(chat.id, usage, numbers, ratio, historyTokens)
+            return@Column
+        }
         OverviewAction(R.string.thread_context, if (share == null) ratio else "$ratio · ${numbers.share(share)}",
             manageContext, "thread-context", icon = { Icon(painterResource(R.drawable.ic_context_management), null, Modifier.size(19.dp)) }) {
-            // Keep the long-press summary compact. On the profile, show only measured
-            // parts: a server total never inherits the local estimate's breakdown.
-            val parts = if (detailed) ContextPart.entries.filter { usage.count(it) != null } else emptyList()
-            if (detailed) {
-                Box(Modifier.testTag("thread-context-bar")) { ContextSegments(usage, parts) }
-            } else {
-                Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(colors.surfaceVariant)
-                    .testTag("thread-context-bar")) {
-                    if (share != null) Spacer(Modifier.fillMaxWidth(usage.fraction).fillMaxHeight().background(colors.primary))
-                }
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(colors.surfaceVariant)
+                .testTag("thread-context-bar")) {
+                if (share != null) Spacer(Modifier.fillMaxWidth(usage.fraction).fillMaxHeight().background(colors.primary))
             }
             Text(stringResource(usage.sourceLabel), Modifier.padding(top = 4.dp),
                 style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-            if (parts.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                ContextPartRows(usage, parts, numbers)
-            }
         }
     }
 }

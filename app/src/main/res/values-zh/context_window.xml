@@ -92,4 +92,11 @@
     <string name="timeline_rail_first">转到第一轮</string>
     <string name="timeline_rail_last">转到最后一轮</string>
     <string name="thread_data_unavailable">会话数据管理暂不可用</string>
+    <string name="profile_attachments">附件</string>
+    <string name="profile_manage">管理上下文</string>
+    <string name="profile_auto_compress">自动压缩上下文</string>
+    <string name="profile_compress_now">立即压缩</string>
+    <string name="profile_compression_history">压缩和上下文清除历史</string>
+    <string name="profile_image_context">图片上下文</string>
+    <string name="profile_clear">清除上下文</string>
 </resources>

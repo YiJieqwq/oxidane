@@ -100,7 +100,7 @@ internal fun ThreadProfile(
     vm: HubViewModel, profile: ThreadProfileState, panel: WorkspacePanelState,
     chat: Conversation, assistant: LocalAssistant, title: String, environment: String?, ready: Boolean?,
     connection: ConnectionInfo, usage: ContextUsage, onRename: (() -> Unit)?,
-    configureAgent: ((AssistantTab) -> Unit)?, manageContext: (() -> Unit)?,
+    configureAgent: ((AssistantTab) -> Unit)?, historyTokens: Long?,
     permissions: (@Composable () -> Unit)?,
     onPin: (() -> Unit)? = null, onExportThread: (() -> Unit)? = null,
 ) {
@@ -211,7 +211,7 @@ internal fun ThreadProfile(
                             if (chat.mode == Mode.Chat) {
                                 ProfileGroup(R.string.thread_overview, "profile-thread") {
                                     Box(Modifier.padding(horizontal = 12.dp)) {
-                                        ThreadInformation(chat, usage, manageContext, detailed = true)
+                                        ThreadInformation(chat, usage, manageContext = null, detailed = true, historyTokens = historyTokens)
                                     }
                                 }
                             }

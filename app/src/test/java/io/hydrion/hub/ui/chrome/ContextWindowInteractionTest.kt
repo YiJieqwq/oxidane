@@ -908,22 +908,36 @@ class ContextWindowInteractionTest {
             chip().performTouchInput { click() }
             tag("thread-context-bar").assertIsDisplayed()
             tag("context-segments").assert(hasAnyAncestor(hasTestTag("profile-thread")))
-            tag("context-part-Messages").assertDoesNotExist()
+            tag("profile-manage-context").assertHasClickAction()
         }
         show()
-        tag("context-part-Unattributed").assert(hasAnyDescendant(hasText("200")))
+        tag("context-part-Messages").assertDoesNotExist()
+        tag("context-part-Unattributed").assertDoesNotExist()
+        tag("context-part-Cached").assert(hasAnyDescendant(hasText("90"))).assert(hasAnyDescendant(hasText("9%")))
+        tag("context-part-Uncached").assert(hasAnyDescendant(hasText("110"))).assert(hasAnyDescendant(hasText("11%")))
         tag("context-part-Free").assert(hasAnyDescendant(hasText("800")))
         val bar = tag("context-segments").fetchSemanticsNode().boundsInRoot
         paintedFrame { pixels ->
             fun at(f: Float) = pixels.getPixel((bar.left + bar.width * f).roundToInt(), bar.center.y.roundToInt())
+            assertNotEquals(at(.04f), at(.14f))
             assertNotEquals(at(.18f), at(.22f))
             assertEquals(at(.22f), at(.85f))
         }
         navigationFrame("profile-receipt")
-        tag("thread-context").performTouchInput { click() }
-        screen.onNodeWithContentDescription(screen.activity.getString(R.string.assistant_limit)).assertIsDisplayed()
-        screen.onNode(hasContentDescription(screen.activity.getString(R.string.settings_back)) and hasAnyAncestor(isDialog()))
-            .performTouchInput { click() }
+        tag("thread-context").assert(!hasClickAction())
+        val manage = tag("profile-manage-context")
+        val rows = listOf("auto", "compress", "history", "images", "clear").map { tag("profile-context-" + it) }
+        rows.forEach { it.assertDoesNotExist() }
+        manage.performScrollTo().performTouchInput { click() }
+        rows.last().performScrollTo().assertIsDisplayed()
+        navigationFrame("profile-context-management")
+        for (row in rows) {
+            row.assertIsNotEnabled().assert(!hasClickAction()).performTouchInput { click() }
+            screen.onNode(isDialog()).assertDoesNotExist()
+            screen.onNode(isPopup()).assertDoesNotExist()
+        }
+        manage.performScrollTo().performTouchInput { click() }
+        rows.forEach { it.assertDoesNotExist() }
         tag("thread-profile").assertIsDisplayed()
         tag("chat-tools-group:agent-tools").performScrollTo().assertIsDisplayed()
         navigationFrame("profile-controls")
@@ -933,7 +947,7 @@ class ContextWindowInteractionTest {
         openFixture("Unknown")
         show()
         tag("context-part-Unattributed").assert(hasAnyDescendant(hasText("27")))
-        tag("context-part-Free").assertDoesNotExist()
+        tag("context-part-Free").assert(hasStateDescription(screen.activity.getString(R.string.context_unmeasured)))
         back()
         openFixture("Over")
         show()
@@ -943,7 +957,11 @@ class ContextWindowInteractionTest {
         openFixture("Total only")
         show()
         tag("context-part-Unattributed").assertDoesNotExist()
-        tag("context-part-Free").assertDoesNotExist()
+        for (key in listOf("Free", "Messages", "Tools", "Skills", "System", "Memory", "Search", "Attachments")) {
+            tag("context-part-" + key).assert(hasStateDescription(screen.activity.getString(R.string.context_unmeasured)))
+        }
+        tag("profile-history-estimate").assertExists()
+        navigationFrame("profile-unmeasured")
     }
 
     @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
@@ -980,6 +998,9 @@ class ContextWindowInteractionTest {
             assertEquals(4, colors.distinct().size)
         }
         navigationFrame("profile-estimate")
+        tag("profile-manage-context").performScrollTo().performTouchInput { click() }
+        tag("profile-context-clear").performScrollTo()
+        navigationFrame("profile-manage-estimate")
         screen.runOnIdle { reading.value = reading.value.copy(reported = TokenUsage(inputTokens = 230)) }
         for (part in listOf("Messages", "Tools", "System")) tag("context-part-" + part).assertDoesNotExist()
         count("Unattributed", "230")

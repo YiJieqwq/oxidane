@@ -92,4 +92,11 @@
     <string name="timeline_rail_first">Go to first turn</string>
     <string name="timeline_rail_last">Go to last turn</string>
     <string name="thread_data_unavailable">Thread data management unavailable</string>
+    <string name="profile_attachments">Attachments</string>
+    <string name="profile_manage">Manage context</string>
+    <string name="profile_auto_compress">Auto-compress this chat</string>
+    <string name="profile_compress_now">Compress now</string>
+    <string name="profile_compression_history">Compression and clear history</string>
+    <string name="profile_image_context">Image context</string>
+    <string name="profile_clear">Clear context</string>
 </resources>

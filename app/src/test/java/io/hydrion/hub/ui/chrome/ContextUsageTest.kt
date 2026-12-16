@@ -13,6 +13,26 @@ class ContextUsageTest {
     private fun reply(input: Long?, at: Long = 1) = Message(role = Role.Assistant, model = flash.name,
         parameters = flash.requestParameters(emptyMap()), remoteModel = route, createdAt = at, usage = TokenUsage(inputTokens = input))
 
+    @Test fun profileOnlySplitsVerifiedCacheSubsetsAndNeverAddsAnEstimateToAReceipt() {
+        for (cache in listOf(null, -1L, 0L, 90L, 200L, 201L, Long.MAX_VALUE)) {
+            val usage = ContextUsage(TokenUsage(200, 40, 240, cache), 1000, RequestInputEstimate(51, 8, 10))
+            assertFalse(usage.usesEstimate)
+            assertEquals(1000L, usage.profileParts.sumOf { usage.count(it) ?: 0L })
+            assertNull(usage.count(ContextPart.Messages))
+            if (cache != null && cache in 0L..200L) {
+                assertEquals(cache, usage.count(ContextPart.Cached))
+                assertEquals(200 - cache, usage.count(ContextPart.Uncached))
+                assertFalse(ContextPart.Unattributed in usage.profileParts)
+            } else {
+                assertNull(usage.count(ContextPart.Cached))
+                assertNull(usage.count(ContextPart.Uncached))
+                assertTrue(ContextPart.Unattributed in usage.profileParts)
+            }
+        }
+        val noInput = ContextUsage(TokenUsage(cachedInputTokens = 4), 1000)
+        assertTrue(noInput.profileParts.all { noInput.count(it) == null })
+    }
+
     @Test fun compactCountsZeroThresholdAndOverageKeepTheirMeaning() {
         fun reported(input: Long, limit: Int?) = ContextUsage(TokenUsage(inputTokens = input), limit)
         assertEquals("0", reported(0, 1000).label)

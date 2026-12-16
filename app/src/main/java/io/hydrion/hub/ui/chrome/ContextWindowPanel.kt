@@ -56,7 +56,7 @@ import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.util.Locale
 
-private val ContextPart.label: Int get() = when (this) {
+internal val ContextPart.label: Int get() = when (this) {
     ContextPart.Messages -> R.string.context_messages
     ContextPart.Tools -> R.string.context_tools
     ContextPart.Skills -> R.string.context_skills
@@ -64,11 +64,14 @@ private val ContextPart.label: Int get() = when (this) {
     ContextPart.Memory -> R.string.context_memory
     ContextPart.Workspace -> R.string.context_workspace
     ContextPart.Search -> R.string.context_search
+    ContextPart.Attachments -> R.string.profile_attachments
+    ContextPart.Cached -> R.string.context_cached_input
+    ContextPart.Uncached -> R.string.turn_uncached
     ContextPart.Unattributed -> R.string.context_unattributed
     ContextPart.Free -> R.string.context_free
 }
 
-private fun ContextPart.color(dark: Boolean): Color = when (this) {
+internal fun ContextPart.color(dark: Boolean): Color = when (this) {
     ContextPart.Messages -> Color(0xFF3B82F6)
     ContextPart.Tools -> Color(0xFFF59E0B)
     ContextPart.Skills -> Color(0xFFEAB308)
@@ -76,6 +79,9 @@ private fun ContextPart.color(dark: Boolean): Color = when (this) {
     ContextPart.Memory -> Color(0xFF14B8A6)
     ContextPart.Workspace -> Color(0xFF64748B)
     ContextPart.Search -> Color(0xFF06B6D4)
+    ContextPart.Attachments -> Color(0xFFBA8B69)
+    ContextPart.Cached -> Color(0xFF3B82F6)
+    ContextPart.Uncached -> Color(0xFF14B8A6)
     ContextPart.Unattributed -> if (dark) Color(0xFFA79AD1) else Color(0xFF736498)
     ContextPart.Free -> if (dark) Color(0xFF383838) else Color(0xFFCED3DC)
 }
@@ -169,7 +175,15 @@ private fun ContextWindowPanel(usage: ContextUsage, historyTokens: Long?, onMana
     val ratio = stringResource(R.string.context_used_of, used ?: "—", limit?.let(numbers::count) ?: unknownLimit)
     val exact = stringResource(R.string.context_used_of, usage.tokens?.let(numbers::exact) ?: unknown, limit?.let(numbers::exact) ?: unknownLimit)
     val share = usage.share(usage.tokens)?.let(numbers::share)
-    val parts = remember(usage) { ContextPart.entries.filter { it != ContextPart.Unattributed || usage.count(it) != null } }
+    val parts = remember(usage) {
+        ContextPart.entries.filter {
+            when (it) {
+                ContextPart.Unattributed -> usage.reportedInput != null
+                ContextPart.Cached, ContextPart.Uncached, ContextPart.Attachments -> false
+                else -> true
+            }
+        }
+    }
     val heading = stringResource(R.string.context_window)
     val reading = if (share == null) ratio else stringResource(R.string.context_used_share, ratio, share)
     val source = stringResource(usage.sourceLabel)
@@ -233,23 +247,28 @@ internal fun ContextSegments(usage: ContextUsage, parts: List<ContextPart>) {
 }
 
 @Composable
-internal fun ContextPartRows(usage: ContextUsage, parts: List<ContextPart>, numbers: ContextNumbers) {
+internal fun ContextPartRows(usage: ContextUsage, parts: List<ContextPart>, numbers: ContextNumbers,
+    compact: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < colors.onSurface.luminance()
     val unknown = stringResource(R.string.context_unmeasured)
     for (part in parts) {
         val amount = usage.count(part)
         val portion = usage.share(amount)
+        val unmeasured = compact && amount == null
         Row(Modifier.fillMaxWidth().heightIn(min = 24.dp)
-            .testTag("context-part-" + part.name).semantics(mergeDescendants = true) {},
+            .testTag("context-part-" + part.name).semantics(mergeDescendants = true) {
+                if (unmeasured) stateDescription = unknown
+            },
             verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.size(8.dp).background(part.color(dark), RoundedCornerShape(3.dp)))
+            val dot = part.color(dark)
+            Spacer(Modifier.size(8.dp).background(if (unmeasured) dot.copy(alpha = .5f) else dot, RoundedCornerShape(3.dp)))
             Spacer(Modifier.width(6.dp))
             Text(stringResource(part.label), Modifier.weight(1.65f), fontSize = 14.sp, lineHeight = 18.sp,
                 fontWeight = FontWeight.Medium, color = colors.onSurface)
-            Text(amount?.let(numbers::count) ?: unknown, Modifier.weight(1f), fontSize = 13.sp, lineHeight = 17.sp,
+            Text(amount?.let(numbers::count) ?: if (compact) "—" else unknown, Modifier.weight(1f), fontSize = 13.sp, lineHeight = 17.sp,
                 color = colors.onSurfaceVariant, textAlign = TextAlign.End)
-            if (portion != null) Text(numbers.share(portion), Modifier.weight(.65f).padding(start = 4.dp),
+            if (portion != null || compact) Text(portion?.let(numbers::share) ?: "—", Modifier.weight(.65f).padding(start = 4.dp),
                 fontSize = 13.sp, lineHeight = 17.sp, color = colors.onSurfaceVariant, textAlign = TextAlign.End)
         }
     }

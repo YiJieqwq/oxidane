@@ -4,7 +4,7 @@
     <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFFFF"
         android:strokeWidth="1.6" android:strokeLineCap="round" android:strokeLineJoin="round"
         android:pathData="M3.56,4V17.33A1.78,1.78 0,0 0,5.34 19.11H10.67
-            M12.89,2.93H16.27A3.29,3.29 0,0 1,19.56 6.22V18.67
+            M12.89,2.93H17.78A1.78,1.78 0,0 1,19.56 4.71V18.67
             M7.56,9.33H15.11 M7.56,13.33H12.89"/>
     <path android:fillColor="#FFFFFFFF"
         android:pathData="M1.65,4a1.91,1.91 0,1 0,3.82 0a1.91,1.91 0,1 0,-3.82 0Z

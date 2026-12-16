@@ -4160,7 +4160,8 @@ class ComposerPanelJourneyTest {
                     tag("profile-action:$key").assert(hasAnyAncestor(hasTestTag("profile-environment")))
                 }
                 tag("profile-title").assertTextEquals(name).assertIsDisplayed()
-                tag("profile-environment").assertIsDisplayed()
+                tag("profile-manage-context").assert(hasAnyAncestor(hasTestTag("profile-thread")))
+                tag("profile-environment").assert(hasAnyAncestor(hasTestTag("profile-scroll")))
                 tag("profile-connection").assert(hasAnyAncestor(hasTestTag("profile-scroll")))
                 tag("profile-action:Files").assertIsEnabled()
                 tag("profile-action:Terminal").assertIsEnabled()

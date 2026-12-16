@@ -23,7 +23,9 @@ import io.hydrion.hub.provider.knownContextWindowTokens
 import io.hydrion.hub.provider.namedContextWindowTokens
 import java.util.Locale
 
-internal enum class ContextPart { Messages, Tools, Skills, System, Memory, Workspace, Search, Unattributed, Free }
+internal enum class ContextPart {
+    Messages, Tools, Skills, System, Memory, Workspace, Search, Attachments, Cached, Uncached, Unattributed, Free
+}
 
 internal data class ContextUsage(val reported: TokenUsage?, val window: Int?, val estimate: RequestInputEstimate? = null,
     val modelName: String? = null, val requestNumber: Int? = null, val timeline: List<RequestTimeline> = emptyList()) {
@@ -41,10 +43,21 @@ internal data class ContextUsage(val reported: TokenUsage?, val window: Int?, va
         if (usesEstimate) "≈$compact" else compact
     }
 
+    // Cached tokens are a subset of the provider input, never an extra contribution.
+    private val cached = reported?.cachedInputTokens?.takeIf { reportedInput != null && it in 0L..reportedInput }
+    val profileParts: List<ContextPart> get() = when {
+        cached != null -> listOf(ContextPart.Cached, ContextPart.Uncached, ContextPart.Free)
+        reportedInput != null -> listOf(ContextPart.Unattributed, ContextPart.Free)
+        else -> listOf(ContextPart.Messages, ContextPart.Tools, ContextPart.Skills, ContextPart.System,
+            ContextPart.Memory, ContextPart.Search, ContextPart.Attachments, ContextPart.Free)
+    }
+
     fun count(part: ContextPart): Long? = when (part) {
         ContextPart.Messages -> attributed?.messages
         ContextPart.System -> attributed?.system
         ContextPart.Tools -> attributed?.tools
+        ContextPart.Cached -> cached
+        ContextPart.Uncached -> if (reportedInput != null && cached != null) reportedInput - cached else null
         ContextPart.Unattributed -> reportedInput
         ContextPart.Free -> if (tokens != null && window != null) (window - tokens).coerceAtLeast(0) else null
         else -> null

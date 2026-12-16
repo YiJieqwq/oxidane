@@ -584,7 +584,8 @@ private fun Workspace(vm: HubViewModel) {
                         environmentName, ready, connection, reading,
                         onRename = if (state.modeLocked) ({ renameId = current.id }) else null,
                         configureAgent = configureThreadAgent,
-                        manageContext = manageContext,
+                        historyTokens = if (current.mode == Mode.Chat && reading.tokens == null)
+                            visibleHistoryEstimate(contextMessages, turn?.takeIf { it.status.isActive }) else null,
                         onPin = if (state.modeLocked) ({ vm.togglePin(current.id) }) else null,
                         onExportThread = exportCurrent,
                         permissions = if (toolsPage != null) ({

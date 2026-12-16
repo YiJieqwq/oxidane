@@ -95,7 +95,7 @@ internal fun ReplyUsagePanel(usage: ReplyUsageReading) {
     }
 }
 
-private data class UsageBand(val key: String, val label: Int?, val count: Long?, val share: Double?, val color: Color)
+internal data class UsageBand(val key: String, val label: Int?, val count: Long?, val share: Double?, val color: Color)
 
 @Composable
 private fun compactContextCount(count: Long): String {
@@ -117,8 +117,8 @@ private fun compactContextCount(count: Long): String {
 }
 
 @Composable
-private fun ContextBar(bands: List<UsageBand>) {
-    BoxWithConstraints(Modifier.fillMaxWidth().height(8.dp).testTag("usage-context-bar").clearAndSetSemantics {}) {
+internal fun ContextBar(bands: List<UsageBand>, tag: String = "usage-context-bar") {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(8.dp).testTag(tag).clearAndSetSemantics {}) {
         if (maxWidth <= 0.dp) return@BoxWithConstraints
         val gap = minOf(2.dp / maxWidth, .5f / bands.size)
         val paint = 1f - gap * (bands.size - 1)
