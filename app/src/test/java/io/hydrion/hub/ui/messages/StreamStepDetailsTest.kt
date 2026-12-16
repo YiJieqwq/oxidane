@@ -253,6 +253,63 @@ class StreamStepDetailsTest : PlainChatFixture() {
         assertEquals("A later preview update keeps the reader's chat position", afterDrag, verticalRange(list).value(), .001f)
     }
 
+    @Test fun firstBodyCharacterFoldsOnlyItsOwnChainAndRespectsEarlierManualExpansion() {
+        startChat("Check the readings, then compare the two beds.")
+        tool(0, "north")
+        tool(0, "north", "North sample", complete = true)
+        awaitReply { it.toolCalls.singleOrNull()?.state == ToolCallState.Completed }
+        fun body(value: String, slot: Int) = sendFrame("response.output_text.delta", slot, "delta", value)
+        fun single() = screen.onNodeWithText("Show 1 more step")
+        fun second() = screen.onNodeWithText("Show 2 more steps")
+        fun visibleTools(n: Int) = screen.onAllNodes(hasText("soil_probe") and hasClickAction()).assertCountEquals(n)
+        visibleTools(1)
+        single().assertDoesNotExist()
+        body(" ", 1)
+        awaitReply { it.text.isNotEmpty() }
+        visibleTools(1)
+        val first = "The northern bed is ready."
+        body(first, 1)
+        awaitReply { it.text.endsWith(first) && it.status == Generation.Generating }
+        single().assertIsDisplayed().assertHasClickAction()
+        visibleTools(0)
+        single().performTouchInput { click() }
+        visibleTools(1)
+        screen.onNodeWithText("Collapse").assertIsDisplayed()
+        tool(2, "south")
+        awaitReply { it.toolCalls.last().slot == 2 }
+        visibleTools(2)
+        field("tool:2", "south").assertIsDisplayed()
+        tool(2, "south", "South sample", complete = true)
+        tool(3, "light")
+        tool(3, "light", "Filtered sun", complete = true)
+        awaitReply { it.toolCalls.size == 3 && it.toolCalls.all { row -> row.state == ToolCallState.Completed } }
+        visibleTools(3)
+        val last = "The two beds receive similar light."
+        body(last, 4)
+        awaitReply { it.text.endsWith(last) && it.status == Generation.Generating }
+        visibleTools(1)
+        second().assertIsDisplayed()
+        screen.onNodeWithText("Collapse").assertIsDisplayed()
+        savePreview("two-groups")
+        second().performTouchInput { click() }
+        visibleTools(3)
+        body(" Both are ready.", 4)
+        awaitReply { it.text.endsWith("Both are ready.") }
+        visibleTools(3)
+        sendFrame("response.completed", 4, "response", JSONObject().put("status", "completed"))
+        awaitReply { it.status == Generation.Completed }
+        screen.onAllNodesWithText("Collapse").assertCountEquals(2)
+        visibleTools(3)
+        screen.onAllNodesWithText("Collapse")[0].performTouchInput { click() }
+        single().assertIsDisplayed()
+        visibleTools(2)
+        screen.onNodeWithText("Collapse").performTouchInput { click() }
+        second().assertIsDisplayed()
+        visibleTools(0)
+        savePreview("both-folded")
+        assertEquals(3, vm.state.value.current.messages.last().toolCalls.size)
+    }
+
     @Test fun liveThoughtAndParallelToolStepsDiscloseOnlyTheCurrentRecordAndKeepManualAccess() {
         startChat()
         sendFrame("response.output_item.added", 0, "item", JSONObject().put("type", "reasoning").put("id", "plan"))
@@ -292,7 +349,7 @@ class StreamStepDetailsTest : PlainChatFixture() {
         awaitReply { it.status == Generation.Completed }
         screen.onNodeWithText("Compared both beds.").assertIsDisplayed()
         savePreview("03-completed")
-
+        screen.onNodeWithText("Show 3 more steps").assertIsDisplayed().performTouchInput { click() }
         toggleTool(1)
         field("tool:1", "North sample confirmed").assertIsDisplayed()
         field("tool:1", "north-bed").assertIsDisplayed()
@@ -303,7 +360,7 @@ class StreamStepDetailsTest : PlainChatFixture() {
         screen.onNode(hasAnyAncestor(hasTestTag("turn-action-sheet")) and hasText("North sample confirmed"),
             useUnmergedTree = true).assertIsDisplayed()
         screen.onNodeWithContentDescription(screen.activity.getString(R.string.turn_close_details)).performClick()
-        screen.onNodeWithTag("steps-fold-control").performScrollTo().performClick()
+        screen.onNodeWithText("Collapse").assertExists()
         header.performScrollTo().performClick()
         field("thought:0", "Check each bed.").assertIsDisplayed()
         screen.onNode(hasTestTag("step-detail-divider") and hasAnyAncestor(hasTestTag("step-inline-detail:thought:0")),

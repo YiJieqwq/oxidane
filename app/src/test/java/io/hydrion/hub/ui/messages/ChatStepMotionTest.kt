@@ -326,6 +326,9 @@ class ChatStepMotionTest : PlainChatFixture() {
             call?.state == ToolCallState.Running && call.bodyOffset == prose.length
         }
         measuredAt(11_000)
+        bars().assertCountEquals(1)
+        screen.onNodeWithText("Show 1 more step").performClick()
+        settle()
         bars().assertCountEquals(2)
         val body = bounds(text(prose))
         assertTrue("Prose separates the two step groups", bounds(bars()[0]).bottom <= body.top && body.bottom <= bounds(bars()[1]).top)

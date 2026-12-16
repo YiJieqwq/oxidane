@@ -979,7 +979,7 @@ class HostToolPanelTest {
         assertEquals(ToolCallState.Completed, finishedA.messages.last().toolCalls.single().state)
         assertEquals(listOf(ReplyStep.Tool(0), ReplyStep.Thought(1, 0, 0, 6), ReplyStep.Thought(2, 0, 8, 14),
             ReplyStep.Thought(3, 0, 14, 19)), finishedA.messages.last().replySteps)
-        screen.tapInChat(screen.onNodeWithText("Show 2 more steps"))
+        screen.tapInChat(screen.onNodeWithText("Show 4 more steps"))
         val receipt = screen.onNodeWithTag("step-inline-detail:tool:0", useUnmergedTree = true)
         receipt.assertDoesNotExist()
         screen.tapInChat(screen.onNodeWithTag("step-inline-toggle:tool:0"))

@@ -57,13 +57,18 @@ class ChatStepRenderTest : PlainChatFixture() {
         val current = answer("The current observation follows.", 10_000, 5_000, foldable = true)
         openChat(Conversation(title = "Step measurements", messages = listOf(question, previous)).appendVersion(previous, current))
 
-        val fold = screen.onNodeWithTag("steps-fold-control")
+        val summary = hasTestTag("steps-fold-control")
+        fun revealThought() = screen.onNode(summary and hasAnyAncestor(hasTestTag("message-thought")))
+            .assert(hasText("Show 1 more step")).performClick()
+        val fold = screen.onNode(summary and hasAnyAncestor(hasTestTag("message-tool-chain")))
         fun measure(name: String, ends: List<Int>, total: Int) {
             val chat = frame("steps-turn-scale-$name")
             try { measuredSegments(chat, ends, total) } finally { chat.recycle() }
         }
         screen.onNodeWithText(current.text).assertIsDisplayed()
         screen.onNodeWithText("read_observation").assertDoesNotExist()
+        screen.onAllNodes(summary and hasText("Show 1 more step")).assertCountEquals(2)
+        revealThought()
         measure("folded", listOf(0, 10_000), 15_000)
         fold.performClick()
         screen.onNodeWithText("read_observation").assertIsDisplayed()
@@ -73,9 +78,11 @@ class ChatStepRenderTest : PlainChatFixture() {
 
         screen.onNodeWithContentDescription(screen.activity.getString(R.string.turn_previous)).performClick()
         screen.onNodeWithText(previous.text).assertIsDisplayed()
+        revealThought()
         measure("previous-version", listOf(0, 2_000, 8_000), 8_000)
         screen.onNodeWithContentDescription(screen.activity.getString(R.string.turn_next)).performClick()
         screen.onNodeWithText(current.text).assertIsDisplayed()
+        revealThought()
         measure("current-version", listOf(0, 10_000), 15_000)
     }
 
@@ -109,6 +116,8 @@ class ChatStepRenderTest : PlainChatFixture() {
         val reply = Message(role = Role.Assistant, replyTo = question.id, text = "The sample record is ready.",
             toolCalls = calls, replySteps = calls.map { ReplyStep.Tool(requireNotNull(it.slot), 800) })
         openChat(Conversation(title = "Sample journal", messages = listOf(question, reply)), draft)
+        val label = screen.activity.resources.getQuantityString(R.plurals.turn_show_steps, calls.size, calls.size)
+        screen.onNodeWithTag("steps-fold-control").assert(hasText(label)).performScrollTo().performClick()
     }
 
     private fun shell(slot: Int, title: String, command: String, output: String) =
@@ -294,7 +303,6 @@ class ChatStepRenderTest : PlainChatFixture() {
         val empty = JSONObject().put("stdout", "").put("stderr", warning).toString()
         openShells(listOf(shell(0, "Combined record", "fixture-combined", textOnly),
             shell(1, "Missing stream", "fixture-missing", absent), shell(2, "Empty stream", "fixture-empty", empty)))
-        screen.onNodeWithTag("steps-fold-control").performScrollTo().performClick()
         openShellRecord("Combined record")
         val inSheet = hasAnyAncestor(hasTestTag("turn-action-sheet"))
         screen.onNode(inSheet and hasText(textOnly), useUnmergedTree = true).assertIsDisplayed()
@@ -352,17 +360,21 @@ class ChatStepRenderTest : PlainChatFixture() {
         text(reply.text).assertIsDisplayed()
         text(hint).assertIsDisplayed()
         thoughtHeader.assertDoesNotExist()
+        text(search.stepTitle(resources)).assertDoesNotExist()
+        durations().assertCountEquals(0)
+        fold.assert(hasText(local("Show 3 more steps", "显示 3 个步骤"))).assertIsDisplayed()
+        frame("$locale-collapsed").recycle()
+        fold.performClick()
         val title = text(search.stepTitle(resources)).assertIsDisplayed()
         val layouts = mutableListOf<TextLayoutResult>()
         title.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertEquals(2, layouts.single().lineCount)
         assertTrue("Long titles must ellipsize at two lines", layouts.single().isLineEllipsized(1))
-        val collapsedFrame = frame("$locale-collapsed")
-        val collapsedSegments = try {
-            measuredSegments(collapsedFrame, listOf(820, 2_140, 2_600))
-        } finally { collapsedFrame.recycle() }
+        val summaryFrame = frame("$locale-steps")
+        val summarySegments = try {
+            measuredSegments(summaryFrame, listOf(0, 820, 2_140, 2_600))
+        } finally { summaryFrame.recycle() }
 
-        fold.performClick()
         text(output).assertDoesNotExist()
         thoughtHeader.assertHasClickAction().performClick()
         screen.onNodeWithTag("step-inline-toggle:tool:2").performClick()
@@ -376,8 +388,8 @@ class ChatStepRenderTest : PlainChatFixture() {
         val chatFrame = frame("$locale-expanded")
         try {
             val expandedSegments = measuredSegments(chatFrame, listOf(0, 820, 2_140, 2_600))
-            assertEquals("Revealing the thought must not move the tool segments horizontally",
-                collapsedSegments, expandedSegments.drop(1))
+            assertEquals("Opening step details must not move any segment horizontally",
+                summarySegments, expandedSegments)
             val list = screen.onNodeWithTag("message-timeline")
             list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 240f) }
             screen.waitForIdle()

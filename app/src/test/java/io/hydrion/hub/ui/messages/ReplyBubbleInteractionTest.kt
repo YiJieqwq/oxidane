@@ -204,6 +204,7 @@ class ReplyBubbleInteractionTest {
         val position = screen.activity.getString(R.string.turn_tool_position, body.length)
         open(initial = usageChat(reply))
         setStyle(if (dark) MessageStyle(tone = MessageTone.Dark) else style)
+        screen.onNodeWithText("Show 1 more step").performClick()
         val warning = textInk("Offline warning")
         assertNotEquals(bodyInk, warning)
         fun checkCards() {
@@ -531,7 +532,7 @@ class ReplyBubbleInteractionTest {
             arguments = """{"query":"archived swatches"}""", result = oldResult, slot = 2)
         val reply = answer.copy(toolCalls = listOf(reducer.message.toolCalls.single(), provider, old))
         open(initial = Conversation(messages = listOf(reply)))
-        screen.onNodeWithText("Show 1 more step").performScrollTo().performClick()
+        screen.onNodeWithText("Show 3 more steps").performScrollTo().performClick()
         val turn = hasAnyAncestor(hasTestTag("message-turn-" + reply.id))
         val sheet = hasAnyAncestor(hasTestTag("turn-action-sheet"))
         fun openRow(name: String) = screen.onNode(turn and hasText(name) and hasClickAction()).performScrollTo().performClick()
@@ -1260,6 +1261,7 @@ class ReplyBubbleInteractionTest {
         val reply = answer.copy(thought = "Review the checklist",
             toolCalls = listOf(ReplyToolCall("file_search", ToolCallState.Completed, answer.text.length, result = "One public match.")))
         open(initial = usageChat(reply))
+        screen.onNodeWithText("Show 1 more step").performClick()
         fun button(text: String) = screen.onNode(hasText(text) and hasClickAction())
         val thought = screen.onNodeWithTag("step-thought-header:0").assertHasClickAction()
             .assert(hasText(label(R.string.turn_thinking)) and hasText(reply.thought))
@@ -1351,7 +1353,7 @@ class ReplyBubbleInteractionTest {
         val title = label(R.string.turn_thinking)
         val position = label(R.string.turn_tool_before_body)
         val density = screen.density.density
-        screen.onNodeWithText("Show 1 more step").performClick()
+        screen.onNodeWithText("Show 3 more steps").performClick()
         val original = card.fetchSemanticsNode().boundsInWindow
         assertReplyCardEdges()
         fun checkBody(tag: String, headerText: String, bodyText: String, next: String?) {
@@ -1431,7 +1433,7 @@ class ReplyBubbleInteractionTest {
             ReplyStep.Thought(1, body.length, firstThought.length, thought.length)
         ))
         open(initial = Conversation(messages = listOf(reply)))
-        screen.onNodeWithText("展开更多 3 步").performScrollTo().performClick()
+        screen.onNodeWithText("显示 5 个步骤").performScrollTo().performClick()
         val turn = hasAnyAncestor(hasTestTag("message-turn-" + reply.id))
         val bars = screen.onAllNodes(turn and hasTestTag("step-duration-bar"), useUnmergedTree = true)
         bars.assertCountEquals(4)
@@ -1484,12 +1486,12 @@ class ReplyBubbleInteractionTest {
         open(initial = Conversation(messages = listOf(reply)))
         val chain = hasAnyAncestor(hasTestTag("message-tool-chain"))
         fun exitLabels() = screen.onAllNodes(chain and hasText("exit ", substring = true), useUnmergedTree = true)
+        exitLabels().assertCountEquals(0)
+        screen.onNodeWithText("显示 3 个步骤").performClick()
         screen.onNode(chain and hasText("仅有标准输出")).assertDoesNotExist()
         toolDetailToggle(1).performClick()
         screen.onNode(chain and hasText("仅有标准输出")).assertIsDisplayed()
-        exitLabels().assertCountEquals(1)
         screen.onNode(chain and hasText("exit 0")).assertIsDisplayed()
-        screen.onNodeWithText("展开更多 1 步").performClick()
         exitLabels().assertCountEquals(2)
         screen.onNode(chain and hasText("exit 2")).assertIsDisplayed()
         screen.onNode(chain and hasText("退出码", substring = true), useUnmergedTree = true).assertDoesNotExist()
@@ -1533,6 +1535,8 @@ class ReplyBubbleInteractionTest {
                 ReplyToolCall("archived_lookup", ToolCallState.Incomplete)))
         val fixture = Conversation(title = "Ordered steps", messages = listOf(question, reply), modelRoutes = emptyMap())
         val vm = open(initial = fixture)
+        screen.onNodeWithText("Show 2 more steps").performClick()
+        screen.onNodeWithText("Show 1 more step").performClick()
         screen.onNodeWithText("Chosen offline option").assertIsDisplayed()
             .assert(!hasAnyAncestor(hasTestTag("message-thought") or hasTestTag("message-tool-chain")))
         val thought = screen.onNodeWithTag("step-thought-header:0")
@@ -1565,6 +1569,7 @@ class ReplyBubbleInteractionTest {
     @Test fun toolBeforeTextKeepsMeasuredOutputAndOmitsUnattributedRates() {
         val vm = open()
         screen.runOnIdle { vm.openConversation(recorded.id) }
+        screen.onNodeWithText("Show 2 more steps").performClick()
         screen.onNodeWithText("catalog_lookup").assertIsDisplayed()
         screen.onNodeWithText(label(R.string.turn_tool_requested)).assertIsDisplayed()
         val tool = screen.onNodeWithText("catalog_lookup")
@@ -1585,6 +1590,7 @@ class ReplyBubbleInteractionTest {
         val reply = answer.copy(thought = "Short thought.")
         open(initial = Conversation(messages = listOf(reply)))
         setStyle(MessageStyle())
+        screen.onNodeWithText("Show 1 more step").performClick()
         val card = screen.onNodeWithTag("message-thought")
         val header = screen.onNode(hasText(label(R.string.turn_thinking)) and hasClickAction())
         fun height() = card.getUnclippedBoundsInRoot().let { (it.bottom - it.top).value }
@@ -1651,6 +1657,7 @@ class ReplyBubbleInteractionTest {
         val reply = answer.copy(text = body, thought = "Review **soil** with `sample`", toolCalls = listOf(ReplyToolCall("lookup", ToolCallState.Completed, 0,
             arguments = "{}", result = "A sample result.")))
         open(fontScale = 1.5f, initial = Conversation(messages = listOf(reply)))
+        screen.onNodeWithText("Show 2 more steps").performScrollTo().performClick()
         fun size(text: String) = textLayout(text).layoutInput.style.fontSize.value
         val paragraph = textLayout("Paragraph body with inline").layoutInput
         assertChatTextStyle(paragraph.style, weight = 380)
@@ -1730,8 +1737,11 @@ class ReplyBubbleInteractionTest {
         screen.runOnIdle { resumeStream.complete(Unit) }
         awaitHost { !session.state.value.isGenerating }
         screen.onNodeWithText("Monday.").assertIsDisplayed()
-        header.assert(hasState(R.string.turn_collapsed))
-        header.assertTextEquals(label(R.string.turn_thinking), "Checked the date")
+        screen.onNodeWithTag("step-thought-header:0").assertDoesNotExist()
+        screen.onNodeWithText("Show 1 more step").performClick()
+        val restored = screen.onNodeWithTag("step-thought-header:0")
+        restored.assert(hasState(R.string.turn_collapsed))
+        restored.assertTextEquals(label(R.string.turn_thinking), "Checked the date")
         preview.assertDoesNotExist()
         full.assertDoesNotExist()
         assertReplyCardEdges()
@@ -1855,7 +1865,7 @@ class ReplyBubbleInteractionTest {
         val saved = session.state.first { !it.isGenerating }.current
         val vm = open(initial = saved)
         fun expandChain() {
-            val button = screen.onAllNodesWithText("Show 2 more steps")
+            val button = screen.onAllNodesWithText("Show 4 more steps")
             if (button.fetchSemanticsNodes().isNotEmpty()) button[0].performClick()
         }
         expandChain()

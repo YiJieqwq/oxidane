@@ -100,7 +100,7 @@
     <string name="turn_collapsed">已收起</string>
     <string name="turn_thinking">深度思考</string>
     <plurals name="turn_show_steps">
-        <item quantity="other">展开更多 %1$d 步</item>
+        <item quantity="other">显示 %1$d 个步骤</item>
     </plurals>
     <string name="turn_collapse_steps">收起</string>
     <string name="turn_step_duration">%1$s，本步观测耗时 %2$s</string>

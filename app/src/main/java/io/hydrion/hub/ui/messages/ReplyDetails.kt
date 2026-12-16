@@ -229,7 +229,10 @@ internal fun ReplyTimeline(msg: Message, query: String, chatId: String? = null, 
             } else AssistantBody(block.text, query, Mode.Chat, fragments, graphics.entries, target, proseWeight)
         }
         is ReplyBlock.Chain -> key(if (inlineSteps) msg.sourceId else msg.id, block.steps.first().slot, block.steps.first() is ReplyStep.Thought) {
-            ReplyToolChain(msg.id, block, readingsByBlock[index], calls, query, msg.thought, forms.keys, inlineSteps, msg.status == Generation.Generating, timeColumn, (currentStep as? ReplyStep.Tool)?.slot, answerCard = { call ->
+            val followedByBody = inlineSteps && blocks.getOrNull(index + 1) is ReplyBlock.Body
+            ReplyToolChain(msg.id, block, readingsByBlock[index], calls, query, msg.thought, forms.keys,
+                inlineSteps, followedByBody, msg.status == Generation.Generating, timeColumn,
+                (currentStep as? ReplyStep.Tool)?.slot, answerCard = { call ->
                 if (inbox != null) AskUserCard(call, forms[call.slot], inbox)
             }, openRecord = { selected = it }) { step, index, count, reading ->
                 val detail = remember(msg.thought, step.start, step.end) { msg.thought.substring(step.start, step.end) }
@@ -378,21 +381,30 @@ private fun animatedStepReadings(steps: List<ReplyStep>, readings: List<StepRead
 
 @Composable
 private fun ReplyToolChain(replyId: String, block: ReplyBlock.Chain, readings: List<StepReading>, calls: Map<Int, ReplyToolCall>, query: String, thought: String, pendingSlots: Set<Int>,
-    inline: Boolean, generating: Boolean, timeColumn: Dp?, currentTool: Int?, answerCard: @Composable (ReplyToolCall) -> Unit, openRecord: (Int) -> Unit,
+    inline: Boolean, followedByBody: Boolean, generating: Boolean, timeColumn: Dp?, currentTool: Int?,
+    answerCard: @Composable (ReplyToolCall) -> Unit, openRecord: (Int) -> Unit,
     thoughtRow: @Composable (ReplyStep.Thought, Int, Int, StepReading) -> Unit) {
     val hasThought = block.steps.any { it is ReplyStep.Thought }
+    // The caller keys each chain by reply revision and its first step. A body delta
+    // changes the automatic cutoff, never a user's decision to open this chain.
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val hidden = remember(block.steps, pendingSlots, calls, query, thought) {
-        val tail = (block.steps.size - 2).coerceAtLeast(0)
-        if (pendingSlots.isEmpty() && query.isBlank()) return@remember tail
-        // Keep the first actionable form or highlighted search hit and everything following it.
-        (0 until tail).firstOrNull { i ->
+    val hidden = remember(block.steps, followedByBody, generating, pendingSlots, calls, query, thought) {
+        val limit = if (followedByBody) block.steps.size else (block.steps.size - 2).coerceAtLeast(0)
+        // Never tuck an answer form, live tool or highlighted search hit behind the summary.
+        (0 until limit).firstOrNull { i ->
             when (val step = block.steps[i]) {
-                is ReplyStep.Tool -> step.slot in pendingSlots ||
-                    (query.isNotBlank() && calls[step.slot]?.name?.contains(query, ignoreCase = true) == true)
-                is ReplyStep.Thought -> query.isNotBlank() && thought.substring(step.start, step.end).contains(query, ignoreCase = true)
+                is ReplyStep.Tool -> {
+                    val call = calls.getValue(step.slot)
+                    step.slot in pendingSlots || (followedByBody && generating &&
+                        (call.state == ToolCallState.Running || call.state == ToolCallState.Requested)) ||
+                        (query.isNotBlank() && (call.name.contains(query, ignoreCase = true) ||
+                            call.arguments?.contains(query, ignoreCase = true) == true ||
+                            call.result?.contains(query, ignoreCase = true) == true))
+                }
+                is ReplyStep.Thought -> query.isNotBlank() &&
+                    thought.substring(step.start, step.end).contains(query, ignoreCase = true)
             }
-        } ?: tail
+        } ?: limit
     }
     val search = LocalThreadPageSearch.current
     val target = search?.current?.id
@@ -406,19 +418,15 @@ private fun ReplyToolChain(replyId: String, block: ReplyBlock.Chain, readings: L
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         val tag = if (hasThought) "message-thought" else "message-tool-chain"
         val steps: @Composable () -> Unit = {
-            val foldNode = inline && hidden > 0
-            val offset = if (foldNode) 1 else 0
             Column(Modifier.padding(horizontal = if (inline) 0.dp else 12.dp, vertical = 4.dp)) {
-                if (hidden > 0) ChainFoldControl(expanded, hidden, foldNode) { expanded = !expanded }
+                if (hidden > 0) ChainFoldControl(expanded, hidden, plain = inline) { expanded = !expanded }
                 for (i in 0 until count) {
                     val step = block.steps[start + i]
-                    val index = i + offset
-                    val nodeCount = count + offset
                     val reading = readings[start + i]
                     key(step.slot, step is ReplyStep.Thought) {
                         when (step) {
-                            is ReplyStep.Thought -> thoughtRow(step, index, nodeCount, reading)
-                            is ReplyStep.Tool -> RecordedToolStep(calls.getValue(step.slot), reading, query, index, nodeCount,
+                            is ReplyStep.Thought -> thoughtRow(step, i, count, reading)
+                            is ReplyStep.Tool -> RecordedToolStep(calls.getValue(step.slot), reading, query, i, count,
                                 slot = step.slot, inline = inline, generating = generating, timeColumn = timeColumn, isCurrent = step.slot == currentTool, pendingForm = step.slot in pendingSlots,
                                 modifier = Modifier.pageSearchTarget(step.pageItemId(replyId)),
                                 answerCard = answerCard, openRecord = { openRecord(step.slot) })
@@ -527,31 +535,28 @@ private fun ThoughtDetail(value: String, query: String) {
 }
 
 @Composable
-private fun ChainFoldControl(expanded: Boolean, hidden: Int, connected: Boolean, toggle: () -> Unit) {
+private fun ChainFoldControl(expanded: Boolean, hidden: Int, plain: Boolean, toggle: () -> Unit) {
     val dark = LocalMessageStyle.current.tone == MessageTone.Dark
-    val colors = chatStepColors(dark)
-    val ink = when {
-        connected -> colors.primary
-        dark -> Color(0xFF91D0EE)
-        else -> MaterialTheme.colorScheme.primary
-    }
     val state = stringResource(if (expanded) R.string.turn_expanded else R.string.turn_collapsed)
     val label = if (expanded) stringResource(R.string.turn_collapse_steps)
         else pluralStringResource(R.plurals.turn_show_steps, hidden, hidden)
-    Row(Modifier.fillMaxWidth().testTag("steps-fold-control").drawBehind {
-        if (connected) {
-            val x = stepAxisX()
-            val from = (size.height / 2 + 8.dp.toPx()).coerceAtMost(size.height)
-            drawLine(colors.outlineVariant, Offset(x, from), Offset(x, size.height), 1.dp.toPx())
+    val control = Modifier.fillMaxWidth().testTag("steps-fold-control")
+        .clickable(interactionSource = null, indication = StepIndication, role = UiRole.Button, onClick = toggle)
+        .semantics { stateDescription = state }
+    if (plain) {
+        Box(control.padding(vertical = 6.dp)) {
+            Text(label, color = chatStepColors(dark).primary, style = MaterialTheme.typography.labelLarge)
         }
-    }.clickable(interactionSource = null, indication = StepIndication, role = UiRole.Button, onClick = toggle)
-        .semantics { stateDescription = state }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(stepColumnGap)) {
-        Box(Modifier.width(stepIconColumn), contentAlignment = Alignment.Center) {
-            Icon(painterResource(if (expanded) R.drawable.lucide_chevron_up else R.drawable.lucide_chevron_down),
-                null, Modifier.size(16.dp), tint = ink)
+    } else {
+        val ink = if (dark) Color(0xFF91D0EE) else MaterialTheme.colorScheme.primary
+        Row(control.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(stepColumnGap)) {
+            Box(Modifier.width(stepIconColumn), contentAlignment = Alignment.Center) {
+                Icon(painterResource(if (expanded) R.drawable.lucide_chevron_up else R.drawable.lucide_chevron_down),
+                    null, Modifier.size(16.dp), tint = ink)
+            }
+            Text(label, color = ink, style = MaterialTheme.typography.labelMedium)
         }
-        Text(label, color = ink, style = MaterialTheme.typography.labelMedium)
     }
 }
 
