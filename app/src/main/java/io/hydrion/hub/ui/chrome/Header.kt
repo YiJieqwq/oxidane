@@ -92,10 +92,8 @@ internal fun Header(
             }
             DropdownMenu(expanded = more, onDismissRequest = { more = false },
                 shape = HubShapes.Large, containerColor = if (colors.surface.luminance() < .5f) Color(0xFF303030) else colors.surfaceContainerHigh) {
-                @Composable fun action(text: Int, glyph: Painter, enabled: Boolean = true, click: () -> Unit) {
-                    DropdownMenuItem(text = { Text(stringResource(text)) }, enabled = enabled,
-                        leadingIcon = { Icon(glyph, null, Modifier.size(19.dp)) },
-                        onClick = { more = false; click() })
+                @Composable fun action(text: Int, glyph: Painter, click: () -> Unit) {
+                    ThreadMenuItem(text, glyph) { more = false; click() }
                 }
                 action(R.string.drawer_new, painterResource(R.drawable.ic_compose), click = onNew)
                 if (chat) {
@@ -109,16 +107,34 @@ internal fun Header(
                     }
                 } else {
                     if (page == 0) action(R.string.header_find, painterResource(R.drawable.lucide_search), click = onFind)
-                    action(if (pinned) R.string.drawer_unpin else R.string.drawer_pin,
-                        rememberVectorPainter(Icons.Outlined.PushPin), click = onPin)
-                    if (chat) action(R.string.thread_export_current, painterResource(R.drawable.lucide_hard_drive),
-                        enabled = onExportThread != null) { onExportThread?.invoke() }
+                    ThreadPinAndExport(pinned, chat, onPin, onExportThread) { more = false }
                     HorizontalDivider()
-                    action(R.string.drawer_delete, painterResource(R.drawable.lucide_trash2), click = onDelete)
+                    ThreadMenuItem(R.string.history_archive, painterResource(R.drawable.ic_thread_archive), enabled = false) {}
+                    ThreadMenuItem(R.string.drawer_delete, painterResource(R.drawable.lucide_trash2), tint = Color(0xFFFF6A63)) {
+                        more = false
+                        onDelete()
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+internal fun ThreadMenuItem(text: Int, glyph: Painter, enabled: Boolean = true, tint: Color? = null, click: () -> Unit) {
+    DropdownMenuItem(text = { Text(stringResource(text)) }, enabled = enabled,
+        leadingIcon = { Icon(glyph, null, Modifier.size(19.dp), tint = tint ?: LocalContentColor.current) },
+        onClick = click)
+}
+
+@Composable
+internal fun ThreadPinAndExport(
+    pinned: Boolean, chat: Boolean, pin: () -> Unit, export: (() -> Unit)?, dismiss: () -> Unit,
+) {
+    ThreadMenuItem(if (pinned) R.string.drawer_unpin else R.string.drawer_pin,
+        rememberVectorPainter(Icons.Outlined.PushPin)) { dismiss(); pin() }
+    if (chat) ThreadMenuItem(R.string.thread_export_current, painterResource(R.drawable.lucide_hard_drive),
+        enabled = export != null) { dismiss(); export?.invoke() }
 }
 
 @Composable

@@ -102,8 +102,10 @@ internal fun ThreadProfile(
     connection: ConnectionInfo, usage: ContextUsage, onRename: (() -> Unit)?,
     configureAgent: ((AssistantTab) -> Unit)?, manageContext: (() -> Unit)?,
     permissions: (@Composable () -> Unit)?,
+    onPin: (() -> Unit)? = null, onExportThread: (() -> Unit)? = null,
 ) {
     val entry = profile.entry ?: return
+    val showMore = onRename != null || onPin != null
     // The visit itself isn't restored. A saved offset from a dismissed profile
     // must not be claimed by the next tap on the title.
     val scroll = remember { ScrollState(0) }
@@ -192,7 +194,8 @@ internal fun ThreadProfile(
                         .padding(horizontal = gutter)
                         .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))) {
                         ProfileHero(profile, { reveal.value }, assistant, title, top, side, glass, collapse,
-                            expansion, photo, navigationOnCover = gutter == 0.dp, frostedBar = backdrop != null, onExpand = {
+                            expansion, photo, navigationOnCover = gutter == 0.dp, frostedBar = backdrop != null,
+                            showMore = showMore, onRename = onRename, onExpand = {
                                 scope.launch {
                                     if (scroll.value > 0) scroll.animateScrollTo(0)
                                     expansion.expand()
@@ -215,9 +218,6 @@ internal fun ThreadProfile(
                             ProfileEnvironment(environment, ready, actions)
                             ProfileConnection(connection)
                             if (permissions != null) {
-                                ProfileGroup(R.string.panel_agent_context, "profile-agent-context") {
-                                    AgentContextRows(configureAgent)
-                                }
                                 ProfileGroup(R.string.panel_agent_permissions, "profile-permissions") { permissions() }
                             }
                         }
@@ -227,8 +227,7 @@ internal fun ThreadProfile(
                     .padding(top = top + ChatHeaderLayout.TopPadding, bottom = ChatHeaderLayout.TopPadding)
                     .behindToolsPage(!interactive)) {
                     ProfileNavigation(if (pinned || gutter > 0.dp) 0f else photo.value, backdrop != null,
-                        profile::close, onRename,
-                        configureAgent?.let { configure -> { configure(AssistantTab.Basic) } })
+                        profile::close, chat, onRename, onPin, onExportThread)
                 }
                 if (subagents && configureAgent != null) {
                     SubagentStatus { subagents = false }
@@ -249,7 +248,8 @@ internal fun profileButtonSurface(photo: Float, glass: Boolean): Color {
 
 @Composable
 private fun ProfileNavigation(
-    photo: Float, frosted: Boolean, back: () -> Unit, rename: (() -> Unit)?, configure: (() -> Unit)?,
+    photo: Float, frosted: Boolean, back: () -> Unit, chat: Conversation,
+    rename: (() -> Unit)?, pin: (() -> Unit)?, export: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
     val style = LocalMessageStyle.current
@@ -264,15 +264,16 @@ private fun ProfileNavigation(
         IconButton(back, slot.testTag("profile-back")) {
             Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.status_back), Modifier.size(21.dp), tint = ink)
         }
-        if (rename != null || configure != null) Box {
+        if (rename != null || pin != null) Box {
             IconButton({ menu = true }, slot.testTag("profile-more")) {
                 Icon(Icons.Outlined.MoreVert, stringResource(R.string.header_actions), Modifier.size(22.dp), tint = ink)
             }
             DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(20.dp), containerColor = colors.surfaceContainerHigh) {
-                if (rename != null) DropdownMenuItem(text = { Text(stringResource(R.string.header_rename_chat)) },
-                    onClick = { menu = false; rename() })
-                if (configure != null) DropdownMenuItem(text = { Text(stringResource(R.string.assistant_detail)) },
-                    onClick = { menu = false; configure() })
+                if (rename != null) ThreadMenuItem(R.string.header_rename_chat, painterResource(R.drawable.ic_compose)) {
+                    menu = false
+                    rename()
+                }
+                if (pin != null) ThreadPinAndExport(chat.pinned, chat.mode == Mode.Chat, pin, export) { menu = false }
             }
         }
     }

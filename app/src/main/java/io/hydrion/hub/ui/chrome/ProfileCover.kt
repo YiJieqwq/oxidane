@@ -1,6 +1,7 @@
 package io.hydrion.hub.ui.chrome
 
 import android.os.Build
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -22,6 +23,7 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
@@ -34,9 +36,12 @@ internal val ProfileActionBand = 74.dp
  */
 @Composable
 internal fun Modifier.profileFrost(
-    enabled: Boolean, top: Dp, overPhoto: Boolean, progress: () -> Float,
+    enabled: Boolean, top: Dp, overPhoto: Boolean, showMore: Boolean = true, progress: () -> Float,
 ): Modifier {
     if (!enabled || Build.VERSION.SDK_INT < 31 || !LocalView.current.isHardwareAccelerated) return this
+    val buttonSize = ChatHeaderLayout.ActionSize.value
+    val minimum = LocalMinimumInteractiveComponentSize.current.value
+    val diameter = if (minimum.isFinite()) maxOf(buttonSize, minimum) else buttonSize
     val artwork = rememberGraphicsLayer()
     val soft = rememberGraphicsLayer()
     val mask = rememberGraphicsLayer()
@@ -53,11 +58,13 @@ internal fun Modifier.profileFrost(
         val fadeStart = small.height - ProfileActionBand.value - 104f
         val gradient = Brush.verticalGradient(listOf(Color.Transparent, Color.White), fadeStart, fadeStart + 56f)
         val buttons = Path().apply {
-            val d = ChatHeaderLayout.ActionSize.value
-            val y = top.value + ChatHeaderLayout.TopPadding.value
-            for (x in listOf(ChatHeaderLayout.SidePadding.value, small.width - ChatHeaderLayout.SidePadding.value - d)) {
-                addOval(Rect(x, y, x + d, y + d))
-            }
+            // IconButton's minimum touch area may extend beyond its layout slot.
+            val inset = (buttonSize - diameter) / 2f
+            val start = ChatHeaderLayout.SidePadding.value + inset
+            val y = top.value + ChatHeaderLayout.TopPadding.value + inset
+            val end = small.width - start - diameter
+            if (showMore || layoutDirection == LayoutDirection.Ltr) addOval(Rect(start, y, start + diameter, y + diameter))
+            if (showMore || layoutDirection == LayoutDirection.Rtl) addOval(Rect(end, y, end + diameter, y + diameter))
         }
         soft.renderEffect = effect
         mask.compositingStrategy = CompositingStrategy.Offscreen

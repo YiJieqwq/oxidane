@@ -199,11 +199,13 @@ private fun Workspace(vm: HubViewModel) {
     val blockEditorFocus = editVisit != null && !returning
     var assistantEditor by key(current.id) { rememberSaveable { mutableStateOf<String?>(null) } }
     var initialAgentTab by key(current.id) { rememberSaveable { mutableStateOf(AssistantTab.Basic) } }
+    var shortcutOnly by key(current.id) { rememberSaveable { mutableStateOf(false) } }
     var editContextLimit by key(current.id) { rememberSaveable { mutableStateOf(false) } }
     fun configureAgent(id: String, tab: AssistantTab = AssistantTab.Basic, atLimit: Boolean = false) {
         interactionContext = false
         contextWindow.open = false
         initialAgentTab = tab
+        shortcutOnly = profile.active && (tab == AssistantTab.Prompt || tab == AssistantTab.Memory)
         editContextLimit = atLimit
         assistantEditor = id
     }
@@ -321,6 +323,8 @@ private fun Workspace(vm: HubViewModel) {
             val configureThreadAgent: ((AssistantTab) -> Unit)? = threadAgent?.let { owner ->
                 { tab -> configureAgent(owner.id, tab) }
             }
+            val exportCurrent: (() -> Unit)? = if (current.mode == Mode.Chat && vm.threadStore != null &&
+                load == WorkspaceLoad.Ready && state.history.any { it.id == current.id }) ({ exportThread(current.id) }) else null
             val manageContext = threadAgent?.let { owner -> { configureAgent(owner.id, atLimit = true) } }
             // Legacy IMEs can remove the entire inset between composition and layout.
             // Place the host using the same inset frame that determines the composer shape.
@@ -499,8 +503,7 @@ private fun Workspace(vm: HubViewModel) {
                                             }
                                         },
                                         onPage = { openThreadPage(it) },
-                                        onExportThread = if (vm.threadStore != null && load == WorkspaceLoad.Ready &&
-                                            state.history.any { it.id == current.id }) ({ exportThread(current.id) }) else null,
+                                        onExportThread = exportCurrent,
                                         assistant = assistant,
                                         onMode = vm::setMode, onNew = ::newChat,
                                         onDrawer = { focus.clearFocus(); drawerScope.launch { drawer.open() } },
@@ -582,6 +585,8 @@ private fun Workspace(vm: HubViewModel) {
                         onRename = if (state.modeLocked) ({ renameId = current.id }) else null,
                         configureAgent = configureThreadAgent,
                         manageContext = manageContext,
+                        onPin = if (state.modeLocked) ({ vm.togglePin(current.id) }) else null,
+                        onExportThread = exportCurrent,
                         permissions = if (toolsPage != null) ({
                             AgentPermissionRows(vm, state.draft, modelToolsEnabled)
                         }) else null)
@@ -590,6 +595,7 @@ private fun Workspace(vm: HubViewModel) {
             assistantEditor?.let { id ->
                 val ownsThread = threadAgent?.id == id
                 AssistantDetail(vm, id, initialTab = initialAgentTab, openAtContextLimit = editContextLimit,
+                    shortcutOnly = shortcutOnly,
                     onThreadContext = if (ownsThread) ({
                         editContextLimit = false
                         interactionContext = true

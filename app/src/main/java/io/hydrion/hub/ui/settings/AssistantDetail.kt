@@ -49,7 +49,8 @@ internal enum class AssistantTab(val label: Int) {
 
 @Composable
 internal fun AssistantDetail(vm: HubViewModel, id: String, initialTab: AssistantTab = AssistantTab.Basic,
-    openAtContextLimit: Boolean = false, onThreadContext: (() -> Unit)? = null, close: () -> Unit) {
+    openAtContextLimit: Boolean = false, onThreadContext: (() -> Unit)? = null,
+    shortcutOnly: Boolean = false, close: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val load by vm.workspaceLoad.collectAsStateWithLifecycle()
     val owner = state.assistants.find { it.id == id }
@@ -61,7 +62,8 @@ internal fun AssistantDetail(vm: HubViewModel, id: String, initialTab: Assistant
     key(id) {
         AssistantEditor(owner, catalog, save = { draft ->
             vm.updateAssistant(id, draft.name, draft.avatarText, draft.systemPrompt, draft.chatModel, draft.contextLimit)
-        }, close = close, initialTab = initialTab, openAtContextLimit = openAtContextLimit, onThreadContext = onThreadContext) { tab ->
+        }, close = close, initialTab = initialTab, openAtContextLimit = openAtContextLimit,
+            onThreadContext = onThreadContext, shortcutOnly = shortcutOnly) { tab ->
             when (tab) {
                 AssistantTab.Memory -> MemorySettings(vm, close, id)
                 AssistantTab.Custom -> Text(stringResource(R.string.agent_custom_request_scope),
@@ -76,7 +78,7 @@ internal fun AssistantDetail(vm: HubViewModel, id: String, initialTab: Assistant
 internal fun AssistantEditor(
     owner: LocalAssistant, catalog: ModelCatalog, save: (LocalAssistant) -> Boolean, close: () -> Unit,
     initialTab: AssistantTab = AssistantTab.Basic, openAtContextLimit: Boolean = false, onThreadContext: (() -> Unit)? = null,
-    toolPage: @Composable (AssistantTab) -> Unit,
+    shortcutOnly: Boolean = false, toolPage: @Composable (AssistantTab) -> Unit,
 ) {
     var name by rememberSaveable { mutableStateOf(owner.name) }
     var avatar by rememberSaveable { mutableStateOf(owner.avatarText) }
@@ -88,7 +90,8 @@ internal fun AssistantEditor(
     val limit = if (limitEnabled) limitText.toIntOrNull() else null
     val validLimit = !limitEnabled || (limit != null && limit in LocalAssistant.ContextLimits)
     val selected = providerId?.let { p -> modelId?.let { m -> RemoteModel(p, m) } }
-    val dirty = name.trim() != owner.name || avatar.trim() != owner.avatarText || prompt != owner.systemPrompt || selected != owner.chatModel || limit != owner.contextLimit || !validLimit
+    val dirty = if (shortcutOnly) initialTab == AssistantTab.Prompt && prompt != owner.systemPrompt
+        else name.trim() != owner.name || avatar.trim() != owner.avatarText || prompt != owner.systemPrompt || selected != owner.chatModel || limit != owner.contextLimit || !validLimit
     var discard by rememberSaveable { mutableStateOf(false) }
     var editingAvatar by rememberSaveable { mutableStateOf(false) }
     var picking by rememberSaveable { mutableStateOf(false) }
@@ -97,11 +100,12 @@ internal fun AssistantEditor(
     val limitLabel = stringResource(R.string.assistant_limit)
     val basicScroll = rememberScrollState(initial = if (openAtContextLimit) Int.MAX_VALUE else 0)
     LaunchedEffect(openAtContextLimit) { if (openAtContextLimit) basicScroll.scrollTo(basicScroll.maxValue) }
-    val pager = rememberPagerState(initialPage = initialTab.ordinal) { AssistantTab.entries.size }
+    val pages = if (shortcutOnly) listOf(initialTab) else AssistantTab.entries
+    val pager = rememberPagerState(initialPage = pages.indexOf(initialTab)) { pages.size }
     val tabs = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val back: () -> Unit = { if (dirty) discard = true else close() }
-    LaunchedEffect(pager.currentPage) {
+    if (!shortcutOnly) LaunchedEffect(pager.currentPage) {
         tabs.animateScrollToItem(pager.currentPage)
     }
     Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false,
@@ -111,31 +115,35 @@ internal fun AssistantEditor(
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.settings_back)) }
                     Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.assistant_detail), style = MaterialTheme.typography.titleLarge)
+                        Text(stringResource(if (shortcutOnly) initialTab.label else R.string.assistant_detail),
+                            style = MaterialTheme.typography.titleLarge)
                         Text(owner.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    TextButton({
-                        val draft = owner.copy(name = name.trim(), avatarText = avatar.trim(), systemPrompt = prompt, chatModel = selected, contextLimit = limit)
+                    if (!shortcutOnly || initialTab == AssistantTab.Prompt) TextButton({
+                        val draft = if (shortcutOnly) owner.copy(systemPrompt = prompt)
+                            else owner.copy(name = name.trim(), avatarText = avatar.trim(), systemPrompt = prompt,
+                                chatModel = selected, contextLimit = limit)
                         if (save(draft)) close() else failed = true
-                    }, enabled = dirty && validLimit && LocalAssistant.validName(name.trim()) && LocalAssistant.validAvatar(avatar.trim()) && LocalAssistant.validPrompt(prompt)) {
+                    }, enabled = dirty && LocalAssistant.validPrompt(prompt) && (shortcutOnly ||
+                        validLimit && LocalAssistant.validName(name.trim()) && LocalAssistant.validAvatar(avatar.trim()))) {
                         Text(stringResource(R.string.settings_save))
                     }
                 }
                 val colors = MaterialTheme.colorScheme
-                BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp)) {
-                    val n = AssistantTab.entries.size
+                if (!shortcutOnly) BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp)) {
+                    val n = pages.size
                     val available = maxWidth
                     val width = maxOf(48.dp, (available - 8.dp - 6.dp * (n - 1)) / n)
                     LazyRow(Modifier.fillMaxWidth().selectableGroup().clip(HubShapes.Large).background(colors.surfaceContainer),
                         state = tabs, horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(4.dp)) {
-                        items(AssistantTab.entries.size) { i ->
+                        items(n) { i ->
                             val active = pager.currentPage == i
                             Box(Modifier.widthIn(min = width, max = maxOf(width, available)).clip(HubShapes.Small)
                                 .then(if (active) Modifier.background(colors.primary.copy(alpha = .14f)) else Modifier)
                                 .selectable(active, role = Role.Tab, onClick = { scope.launch { pager.animateScrollToPage(i) } })
                                 .heightIn(min = 36.dp).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
-                                Text(stringResource(AssistantTab.entries[i].label), fontSize = 14.sp, maxLines = 1,
+                                Text(stringResource(pages[i].label), fontSize = 14.sp, maxLines = 1,
                                     color = if (active) colors.primary else colors.onSurface.copy(alpha = .82f))
                             }
                         }
@@ -143,7 +151,7 @@ internal fun AssistantEditor(
                 }
                 if (failed) Text(stringResource(R.string.assistant_save_failed), color = colors.error, modifier = Modifier.padding(horizontal = 16.dp))
                 HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.Top) { i ->
-                    when (AssistantTab.entries[i]) {
+                    when (pages[i]) {
                         AssistantTab.Basic -> Column(Modifier.fillMaxSize()
                             .verticalScroll(basicScroll)
                             .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
@@ -208,7 +216,7 @@ internal fun AssistantEditor(
                                 Text(stringResource(R.string.assistant_persona_help), style = MaterialTheme.typography.bodySmall)
                             }
                         }
-                        else -> toolPage(AssistantTab.entries[i])
+                        else -> toolPage(pages[i])
                     }
                 }
             }

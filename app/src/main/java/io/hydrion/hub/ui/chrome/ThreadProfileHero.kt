@@ -63,7 +63,8 @@ import io.hydrion.hub.ui.sidebar.hasAppMark
 internal fun ProfileHero(
     profile: ThreadProfileState, progress: () -> Float, assistant: LocalAssistant, title: String,
     top: Dp, side: Dp, glass: Boolean, collapse: ProfileCollapse, expansion: ProfileExpansion,
-    photo: State<Float>, navigationOnCover: Boolean, frostedBar: Boolean, onExpand: () -> Unit,
+    photo: State<Float>, navigationOnCover: Boolean, frostedBar: Boolean,
+    showMore: Boolean, onRename: (() -> Unit)?, onExpand: () -> Unit,
     configureAgent: ((AssistantTab) -> Unit)?, onSubagents: () -> Unit,
 ) {
     val wide = photo.value
@@ -144,7 +145,7 @@ internal fun ProfileHero(
                     if (edge != null) drawRect(edge, alpha = p * crossing)
                 }
             }
-        }.profileFrost(glass, top, navigationOnCover && collapse.consumed == 0) { progress() * wide }.drawBehind {
+        }.profileFrost(glass, top, navigationOnCover && collapse.consumed == 0, showMore) { progress() * wide }.drawBehind {
             drawRect(backdrop)
             drawRect(wash, alpha = progress().interval(0f, .55f) * colorIn)
         } else Modifier.drawBehind {
@@ -203,7 +204,7 @@ internal fun ProfileHero(
         }
         Column(Modifier.fillMaxWidth().then(caption)) {
             val clear = mix(inset + circle + 10.dp, top + 56.dp, wide)
-            ProfileHeading(title, assistant.name, profile.title, progress, collapse, top, minimum, clear, wide, ink, widthPx)
+            ProfileHeading(title, assistant.name, profile.title, progress, collapse, top, minimum, clear, wide, ink, widthPx, onRename)
             ProfileActions(progress, collapse, wide, glass, ink, configureAgent, onSubagents)
         }
     }
@@ -212,7 +213,7 @@ internal fun ProfileHero(
 @Composable
 private fun ProfileHeading(
     title: String, assistant: String, source: Rect, progress: () -> Float, collapse: ProfileCollapse,
-    top: Dp, minimum: Dp, clear: Dp, wide: Float, ink: Color, widthPx: Float,
+    top: Dp, minimum: Dp, clear: Dp, wide: Float, ink: Color, widthPx: Float, onRename: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -221,6 +222,8 @@ private fun ProfileHeading(
     val align = BiasAlignment.Horizontal(-wide)
     val bar = with(density) { collapse.barHeight.toDp() } - top
     val compact by remember(collapse) { derivedStateOf { collapse.pin > .68f } }
+    val editTitle = if (onRename == null) Modifier else Modifier
+        .clickable(role = Role.Button, onClickLabel = stringResource(R.string.header_rename_chat), onClick = onRename)
     val gutter = ChatHeaderLayout.SidePadding + ChatHeaderLayout.ActionSize + ChatHeaderLayout.Gap
     var headingSize by remember { mutableStateOf(IntSize.Zero) }
     val needsEllipsis = !cover && with(density) {
@@ -266,7 +269,7 @@ private fun ProfileHeading(
                         alpha = ((p - .4f) / .6f).coerceIn(0f, 1f)
                         translationY = 8.dp.toPx() * left
                     }
-                }.semantics { heading() },
+                }.then(if (compact && needsEllipsis) Modifier else editTitle).semantics { heading() },
                 fontSize = (19.6f + 4.4f * wide).sp,
                 lineHeight = (24f + 6f * wide).sp, fontWeight = FontWeight.SemiBold,
                 letterSpacing = 0.sp, textAlign = if (wide >= .5f) TextAlign.Start else TextAlign.Center,
@@ -285,7 +288,8 @@ private fun ProfileHeading(
                     translationY = -8.dp.toPx() * (1f - pin)
                 }.then(if (compact) Modifier.testTag("profile-pinned-title") else Modifier.clearAndSetSemantics {}),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Text(title, Modifier.semantics { heading() }, fontSize = 17.sp, lineHeight = 20.sp,
+                Text(title, Modifier.then(if (compact) editTitle else Modifier).semantics { heading() },
+                    fontSize = 17.sp, lineHeight = 20.sp,
                     letterSpacing = 0.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurface)
                 Text(assistant, fontSize = 12.sp, lineHeight = 16.sp, color = colors.onSurfaceVariant,

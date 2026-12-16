@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
@@ -2968,17 +2969,19 @@ class ComposerPanelJourneyTest {
         val glass = mutableStateOf(true)
         val reversed = mutableStateOf(false)
         val overPhoto = mutableStateOf(true)
+        val showMore = mutableStateOf(true)
         val reveal = mutableFloatStateOf(1f)
         ui.runOnIdle {
             ui.activity.setContent {
                 androidx.compose.foundation.Canvas(Modifier.size(400.dp, 474.dp).testTag("cover-sample")
-                    .profileFrost(glass.value, 48.dp, overPhoto.value) { reveal.floatValue }) {
+                    .profileFrost(glass.value, 48.dp, overPhoto.value, showMore.value) { reveal.floatValue }) {
                     val first = if (reversed.value) ComposeColor.White else ComposeColor.Black
                     val second = if (reversed.value) ComposeColor.Black else ComposeColor.White
                     drawRect(first)
                     val x = 29.dp.toPx()
                     drawRect(second, topLeft = Offset(x, 0f), size = Size(90.dp.toPx(), size.height))
                     drawRect(second, topLeft = Offset(size.width / 2, 0f))
+                    drawRect(first, topLeft = Offset(371.dp.toPx(), 0f), size = Size(29.dp.toPx(), 140.dp.toPx()))
                     // This sentinel below the picture must not tint the reflected button strip.
                     drawRect(first, topLeft = Offset(260.dp.toPx(), 400.dp.toPx()))
                 }
@@ -2998,14 +3001,17 @@ class ComposerPanelJourneyTest {
                 assertTrue("Shortcut band reflects the photo", abs(expected - red(310, 442)) < 5)
             }
             return listOf(step(200, 280), step(200, 324), step(200, 373), step(200, 438),
-                step(29, 76), step(29, 120))
+                step(29, 76), step(29, 120), -step(371, 76))
         }
         val normal = ramps()
         println("Portrait, transition, caption, actions, back, adjacent: $normal")
         assertTrue(normal[0] > 245 && normal[5] > 245)
         assertTrue(normal[1] in 80..190)
-        assertTrue(listOf(2, 3, 4).all { normal[it] in 0..54 })
-        ui.runOnIdle { reversed.value = true }
+        assertTrue(listOf(2, 3, 4, 6).all { normal[it] in 0..54 })
+        ui.runOnIdle { showMore.value = false }
+        val noMenu = ramps()
+        assertTrue("No stray blur where there is no menu", noMenu[6] > 245 && noMenu[4] in 0..54)
+        ui.runOnIdle { reversed.value = true; showMore.value = true }
         val flipped = ramps()
         assertTrue("Samples update with the artwork: $flipped", normal.zip(flipped).all { (a, b) -> abs(a + b) < 5 })
         ui.runOnIdle { overPhoto.value = false }
@@ -3053,6 +3059,104 @@ class ComposerPanelJourneyTest {
         travel("pin", 545, -4, 70, rest = 3, hold = 10)
         travel("unpin", 265, 4, 70, rest = 3, hold = 10)
         assertEquals(96f, drawn("profile-portrait").width / dp, 1f)
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
+    fun profileTitleRenamesOnlyThisConversationFromCircleCoverAndPinnedLayouts() {
+        val prior = vm.state.value.current
+        val assistant = vm.state.value.assistants
+        ui.runOnIdle { profileInsets(false) }
+        fun rename(text: String, pinned: Boolean = false) {
+            val title = if (pinned) ui.onNode(hasText(vm.state.value.current.title) and hasClickAction() and
+                hasAnyAncestor(hasTestTag("profile-pinned-title")), true) else tag("profile-title")
+            title.assertIsDisplayed().performTouchInput { click() }
+            ui.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextReplacement(text)
+            ui.onNode(hasText(ui.activity.getString(R.string.settings_save)) and hasAnyAncestor(isDialog())).performClick()
+            ui.waitForIdle()
+            assertEquals(text, vm.state.value.current.title)
+        }
+        tag("conversation-chip").performTouchInput { click() }
+        rename("First name")
+        tag("profile-portrait").performTouchInput { click() }
+        rename("A very long conversation name that must be ellipsized when the title is pinned")
+        val dp = ui.density.density
+        tag("thread-profile").performTouchInput {
+            down(Offset(200 * dp, 484 * dp))
+            moveBy(Offset(0f, -302 * dp), 240)
+            advanceEventTime(240)
+            up()
+        }
+        tag("profile-pinned-title").assertIsDisplayed()
+        rename("Short name", pinned = true)
+        tag("profile-pinned-title").assertIsDisplayed()
+        tag("profile-title").performTouchInput { click() }
+        ui.onNode(hasText(ui.activity.getString(R.string.settings_cancel)) and hasAnyAncestor(isDialog())).performClick()
+        back()
+        ui.onNode(hasText("Short name") and hasAnyAncestor(hasTestTag("conversation-chip")), true).assertIsDisplayed()
+        assertEquals(prior.id, vm.state.value.current.id)
+        assertEquals(prior.messages, vm.state.value.current.messages)
+        assertEquals(assistant, vm.state.value.assistants)
+        editor.assertTextEquals(draft)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
+    fun profilePinAndExportTargetThisThreadAndCancelRemovesOnlyTheSnapshot() {
+        val prior = vm.state.value.current
+        tag("conversation-chip").performTouchInput { click() }
+        fun choose(res: Int) {
+            tag("profile-more").performTouchInput { click() }
+            ui.onNode(hasText(ui.activity.getString(res)) and hasAnyAncestor(isPopup()))
+                .assertIsEnabled().performTouchInput { click() }
+        }
+        choose(R.string.drawer_pin)
+        assertTrue(ui.runOnIdle { vm.state.value.current.pinned })
+        choose(R.string.drawer_unpin)
+        assertFalse(ui.runOnIdle { vm.state.value.current.pinned })
+        val host = shadowOf(ui.activity)
+        choose(R.string.thread_export_current)
+        var result: Intent? = null
+        ui.waitUntil(15_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            result = host.nextStartedActivityForResult?.intent
+            result != null
+        }
+        val request = requireNotNull(result)
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT, request.action)
+        assertEquals("application/zip", request.type)
+        val file = ui.activity.cacheDir.listFiles().orEmpty().single { it.name.startsWith("thread-choice-") }
+        java.util.zip.ZipFile(file).use { zip ->
+            val manifest = zip.getInputStream(zip.getEntry("manifest.json")).bufferedReader().use { it.readText() }
+            assertEquals(prior.id, org.json.JSONObject(manifest).getString("thread"))
+        }
+        ui.runOnUiThread { host.receiveResult(request, Activity.RESULT_CANCELED, Intent()) }
+        ui.waitForIdle()
+        assertFalse(file.exists())
+        tag("thread-profile").assertIsDisplayed()
+        back()
+        assertEquals(prior.messages, vm.state.value.current.messages)
+        editor.assertTextEquals(draft)
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
+    fun chatArchiveIsInertAndTheRedDeleteStillRequiresConfirmation() {
+        val before = vm.state.value.current
+        tag("header-more").performTouchInput { click() }
+        fun item(res: Int) = ui.onNode(hasText(ui.activity.getString(res)) and hasAnyAncestor(isPopup()))
+        val archive = item(R.string.history_archive).assertIsNotEnabled()
+        val delete = item(R.string.drawer_delete).assertIsEnabled()
+        assertTrue(archive.fetchSemanticsNode().boundsInRoot.bottom <= delete.fetchSemanticsNode().boundsInRoot.top)
+        val picture = ui.onNode(isPopup()).captureToImage().asAndroidBitmap()
+        capture("profile-chat-menu", picture, "OXIDANE_STATUS_PREVIEW_DIR")
+        val red = Color.rgb(255, 106, 99)
+        val points = IntArray(picture.width * picture.height)
+        picture.getPixels(points, 0, picture.width, 0, 0, picture.width, picture.height)
+        assertTrue(points.count { it == red } > 24)
+        archive.performTouchInput { click() }
+        assertEquals(before, ui.runOnIdle { vm.state.value.current })
+        delete.assertIsDisplayed().performTouchInput { click() }
+        ui.onNode(hasText(ui.activity.getString(R.string.settings_cancel)) and hasAnyAncestor(isDialog())).performClick()
+        assertEquals(before, ui.runOnIdle { vm.state.value.current })
+        editor.assertTextEquals(draft)
     }
 
     @Test @Config(qualifiers = "en-rUS-w360dp-h584dp-night-xhdpi")
@@ -3159,7 +3263,9 @@ class ComposerPanelJourneyTest {
         tag("profile-more").performTouchInput { click() }
         fun option(id: Int) = ui.onNode(hasText(ui.activity.getString(id)) and hasAnyAncestor(isPopup()))
         option(R.string.header_rename_chat).assertIsDisplayed()
-        option(R.string.assistant_detail).assertIsDisplayed()
+        option(R.string.assistant_detail).assertDoesNotExist()
+        option(R.string.drawer_pin).assertIsEnabled()
+        option(R.string.thread_export_current).assertIsEnabled()
         option(R.string.header_gray).assertDoesNotExist()
         option(R.string.header_glass).assertDoesNotExist()
     }
@@ -3927,12 +4033,22 @@ class ComposerPanelJourneyTest {
         fun label(res: Int) = ui.activity.getString(res)
         tag("conversation-chip").performTouchInput { click() }
         tag("profile-action:Prompt").assertIsEnabled().performTouchInput { click() }
-        ui.onNode(owner).assertIsDisplayed()
+        fun standalone(title: Int) {
+            ui.onNode(owner).assertIsDisplayed()
+            ui.onNode(hasAnyAncestor(owner) and hasText(label(title))).assertIsDisplayed()
+            for (res in listOf(R.string.assistant_detail, R.string.assistant_basic, R.string.assistant_custom)) {
+                ui.onNode(hasAnyAncestor(owner) and hasText(label(res))).assertDoesNotExist()
+            }
+            ui.onNode(hasAnyAncestor(owner) and SemanticsMatcher.expectValue(SemanticsProperties.Role, UiRole.Tab))
+                .assertDoesNotExist()
+        }
+        standalone(R.string.assistant_prompts)
         val prompt = "Answer in two lines."
         ui.onNodeWithTag("assistant-system-prompt").assertIsDisplayed().performTextReplacement(prompt)
         ui.onNode(hasText(label(R.string.settings_save)) and hasAnyAncestor(owner)).performClick()
         tag("profile-action:Memory").assertIsDisplayed().performTouchInput { click() }
-        ui.onNode(owner).assertIsDisplayed()
+        standalone(R.string.settings_memory)
+        ui.onNode(hasAnyAncestor(owner) and hasText(label(R.string.settings_save))).assertDoesNotExist()
         ui.waitUntil(10_000) {
             shadowOf(Looper.getMainLooper()).idle()
             ui.onAllNodesWithText("Garden memory").fetchSemanticsNodes().isNotEmpty()
@@ -4031,7 +4147,7 @@ class ComposerPanelJourneyTest {
                 assertEquals(60f, idCard.height / dp, .5f)
                 tag("profile-action:Controls").assertDoesNotExist()
                 val sections = listOf("thread-copy", "profile-thread", "profile-environment",
-                    "profile-connection", "profile-agent-context", "profile-permissions").map { tag(it).getUnclippedBoundsInRoot() }
+                    "profile-connection", "profile-permissions").map { tag(it).getUnclippedBoundsInRoot() }
                 sections.zipWithNext().forEach { (a, b) ->
                     assertEquals("One list with consistent gaps", 12f, (b.top - a.bottom).value, .5f)
                 }
@@ -4048,8 +4164,9 @@ class ComposerPanelJourneyTest {
                 tag("profile-connection").assert(hasAnyAncestor(hasTestTag("profile-scroll")))
                 tag("profile-action:Files").assertIsEnabled()
                 tag("profile-action:Terminal").assertIsEnabled()
-                tag("panel-action:InteractionContext").assertIsEnabled()
-                    .assert(hasAnyAncestor(hasTestTag("profile-agent-context")))
+                tag("profile-agent-context").assertDoesNotExist()
+                tag("panel-action:InteractionContext").assertDoesNotExist()
+                tag("panel-action:PersistentMemory").assertDoesNotExist()
                 tag("chat-tools-section:shell").assert(hasAnyAncestor(hasTestTag("profile-permissions")))
                 profileCapture(mode)
                 if (!cover && System.getenv("OXIDANE_PROFILE_FRAMES") != null) captureProfilePull()
@@ -4097,7 +4214,7 @@ class ComposerPanelJourneyTest {
             assertFalse(MessageStyleStore(ui.activity).style.value.blueGlassHeader)
             profileCapture("solid")
             tag("chat-tools-page").assertDoesNotExist()
-            tag("panel-action:InteractionContext").performScrollTo().assertIsDisplayed()
+            tag("panel-action:InteractionContext").assertDoesNotExist()
             tag("chat-tools-section:shell").performScrollTo().assertIsDisplayed()
             ui.waitUntil(5_000) {
                 shadowOf(Looper.getMainLooper()).idle()
