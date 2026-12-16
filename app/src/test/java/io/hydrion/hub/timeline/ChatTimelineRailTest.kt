@@ -5,7 +5,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
+import io.hydrion.hub.MainActivity
 import io.hydrion.hub.R
 import io.hydrion.hub.timeline.preview.page
 import io.hydrion.hub.model.*
@@ -19,7 +21,9 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 
-class ChatTimelineRailTest : PlainChatFixture() {
+// The v1 rule can resume a cross-window seek on the worker that read the cards.
+// Queue the continuation on the UI test clock before observing the list and its semantics.
+class ChatTimelineRailTest : PlainChatFixture(createAndroidComposeRule<MainActivity>()) {
     @Test fun pointerSeeksAcrossWindowsRestoresOnCancelAndReturnsToTheSelectedChatTurn() {
         val app = isolatedApp()
         val store = ThreadChatStore(AppRestoreStore.current(app).threads(app.filesDir))
