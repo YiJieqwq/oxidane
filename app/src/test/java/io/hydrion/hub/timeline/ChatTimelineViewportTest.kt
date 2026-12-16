@@ -435,9 +435,9 @@ class ChatTimelineViewportTest : PlainChatFixture() {
             assertEquals(initialMore, rect("header-more-icon").center)
             tag("header-data-icon").assertDoesNotExist()
             tag("header-new-icon").assertDoesNotExist()
-            assertEquals("Identity stays centred while the back arrow grows", title, rect("header-identity"))
-            assertEquals(width / 2f, title.center.x, 1f)
-            assertEquals(title.center.x, rect("thread-indicator").center.x, 1f)
+            assertEquals("Identity stays put while the back arrow grows", title, rect("header-identity"))
+            assertEquals(left.right + 6f * screen.density.density, title.left, 1f)
+            assertEquals(width / 2f, rect("thread-indicator").center.x, 1f)
             assertEquals(dock.width, h.width, 0f)
             assertEquals(dock.bottom, h.bottom, 0f)
             assertEquals(dock.height + (48f - dock.height) * f, h.height, 1f)
@@ -621,11 +621,11 @@ class ChatTimelineViewportTest : PlainChatFixture() {
                     sample(rim, y + 1)
                     sample(fill, y + 4)
                 } else {
-                    // The steel tint recedes as the Timeline search dock takes over.
+                    // The cool gray cast (12–18 channel levels) fades into the neutral search dock.
                     val base = Color(bitmap.getPixel(x, y + 5))
                     assertTrue("Lit glass edge", Color(bitmap.getPixel(x, y)).blue > base.blue)
-                    assertEquals("Blue tint at $timelineFraction", 0.09f * (1f - timelineFraction),
-                        base.blue - base.red, .025f)
+                    assertEquals("Cool gray tint at $timelineFraction", 15f * (1f - timelineFraction),
+                        (base.blue - base.red) * 255f, 3f)
                 }
                 // The header has its own rim and stays put across pages.
                 val headerX = header.center.x.roundToInt()

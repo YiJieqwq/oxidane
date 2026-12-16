@@ -73,7 +73,7 @@ class RecordedCaptureRecoveryTest : PlainChatFixture() {
             screen.waitUntil(15_000) { shadowOf(Looper.getMainLooper()).idle(); vm.state.value.current.messages.lastOrNull()?.status == Generation.Completed }
             val normal = vm.state.value.current.id
             val normalAt = at(root, normal)
-            screen.onNodeWithContentDescription("New conversation").performClick()
+            newChatFromHeader()
             val interrupted = vm.state.value.current.id
             wire.write(frames("Saved", false).toByteArray())
             wire.flush()

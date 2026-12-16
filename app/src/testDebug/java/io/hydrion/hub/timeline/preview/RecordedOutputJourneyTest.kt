@@ -133,7 +133,7 @@ class RecordedOutputJourneyTest : PlainChatFixture() {
             checkDatabase(File(root, first.id))
 
             tag("header-previous-page").performClick()
-            screen.onNodeWithContentDescription("New conversation").performClick()
+            newChatFromHeader()
             send("sample-output-hold")
             until { paused.get() == 3 }
             assertTrue(resume.trySend(Unit).isSuccess)

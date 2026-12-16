@@ -79,7 +79,7 @@ class RecordedConversationPageTest : PlainChatFixture() {
         fun horizon(id: String) = runBlocking { ThreadTimeline.open(File(root, id)).use { it.watermark() } }
         try {
             val first = send("First orchard", Generation.Completed)
-            screen.onNodeWithContentDescription("New conversation").performClick()
+            newChatFromHeader()
             val second = send("Second meadow", Generation.Error)
             val before = listOf(horizon(first), horizon(second))
             screen.runOnIdle { owner.viewModelStore.clear() }

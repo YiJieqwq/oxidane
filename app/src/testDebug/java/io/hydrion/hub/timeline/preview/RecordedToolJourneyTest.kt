@@ -78,7 +78,7 @@ class RecordedToolJourneyTest : PlainChatFixture() {
                 db.events(turn.id, at).any { it.kind == FactKind.ENTITY_END && it.parent == turn.id }
             } } }
         }
-        fun fresh() = screen.onNodeWithContentDescription("New conversation").performClick()
+        fun fresh() = newChatFromHeader()
         try {
             val delivered = send()
             answer("Orchard $credential")

@@ -154,7 +154,14 @@ class ChatTimelineRailTest : PlainChatFixture() {
             rail.performTouchInput { up() }
             val list = tag("thread-timeline-list")
             val before = tag(card(fork, 0)).fetchSemanticsNode().boundsInRoot.top
-            list.performTouchInput { down(Offset(44.dp.toPx(), height * .82f)); moveTo(Offset(44.dp.toPx(), height * .3f), 400) }
+            // The list draws behind the search field. Start beside the rail, above the dock.
+            val area = list.fetchSemanticsNode().boundsInRoot
+            val dock = tag("composer-capsule").fetchSemanticsNode().boundsInRoot
+            val visibleBottom = minOf(area.bottom, dock.top) - area.top
+            list.performTouchInput {
+                down(Offset(44.dp.toPx(), visibleBottom * .82f))
+                moveTo(Offset(44.dp.toPx(), height * .3f), 400)
+            }
             time.assertDoesNotExist()
             list.performTouchInput { up() }
             val first = screen.onAllNodesWithTag(card(fork, 0), true).fetchSemanticsNodes().firstOrNull()
