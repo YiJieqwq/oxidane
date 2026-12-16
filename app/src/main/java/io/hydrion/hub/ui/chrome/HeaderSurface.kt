@@ -1,6 +1,7 @@
 package io.hydrion.hub.ui.chrome
 
 import android.os.Build
+import androidx.compose.animation.core.EaseInOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -15,6 +16,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -29,6 +31,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -77,16 +80,31 @@ internal class ChatBackdrop(private val page: GraphicsLayer, private val strip: 
         }
     }
 
-    // Only the profile rows are recorded. The foreground lives above this
-    // layer, and the sampled band stays bounded even deep in the list.
+    // Both brushes end at zero in strip coordinates. Moving the origin keeps
+    // the fade pinned to the screen while the captured rows move underneath.
+    private fun fade(color: Color, length: Float) = Brush.verticalGradient(
+        List(8) { color.copy(alpha = color.alpha * EaseInOut.transform(1f - it / 7f)) },
+        startY = -length / reduction, endY = 0f,
+    )
+
+    // The title and controls are siblings of the sampled rows. Only the
+    // reduced strip needs an isolated mask, never the full scrolling column.
     fun Modifier.behindPinnedBar(height: Int, background: Color, overlap: () -> Int) = drawWithCache {
         val radius = glassRadius.toPx()
         val blur = radius / reduction
         strip.renderEffect = BlurEffect(blur, blur, TileMode.Clamp)
-        strip.alpha = .48f
+        strip.alpha = if (dark) 1f else .48f
+        val feather = if (dark) obtainGraphicsLayer().apply {
+            compositingStrategy = CompositingStrategy.Offscreen
+        } else null
+        // Centre the transition on the lower edge to protect the second line.
+        val tail = if (dark) 16.dp.toPx() else 0f
+        val mask = fade(Color.White, 32.dp.toPx())
+        val tint = fade(background.copy(alpha = .52f), 56.dp.toPx())
         onDrawWithContent {
             val end = overlap().toFloat().coerceAtMost(size.height)
-            if (end <= 0f) {
+            val bottom = (end + tail).coerceAtMost(size.height)
+            if (bottom <= 0f) {
                 drawContent()
                 return@onDrawWithContent
             }
@@ -94,10 +112,20 @@ internal class ChatBackdrop(private val page: GraphicsLayer, private val strip: 
             val start = floor((top - 2 * radius).coerceAtLeast(0f) / reduction) * reduction
             page.record { this@onDrawWithContent.drawContent() }
             drawLayer(page)
-            capture(strip, start, (end + 2 * radius).coerceAtMost(size.height))
-            clipRect(top = top, bottom = end) {
+            capture(strip, start, (bottom + 2 * radius).coerceAtMost(size.height))
+            feather?.record(size = strip.size) {
                 drawRect(background)
-                translate(top = start) { scale(reduction, pivot = Offset.Zero) { drawLayer(strip) } }
+                drawLayer(strip)
+                val edge = (end + tail - start) / reduction
+                translate(top = edge) {
+                    val origin = Offset(0f, -edge)
+                    drawRect(mask, origin, size, blendMode = BlendMode.DstIn)
+                    drawRect(tint, origin, size)
+                }
+            }
+            clipRect(top = top, bottom = bottom) {
+                if (feather == null) drawRect(background)
+                translate(top = start) { scale(reduction, pivot = Offset.Zero) { drawLayer(feather ?: strip) } }
             }
         }
     }
@@ -171,7 +199,7 @@ internal fun BoxScope.ChatFinish(backdrop: ChatBackdrop?, shape: Shape, editor: 
         !blue -> if (dark) Color(0xFF2B2B2B) else Color(0xFFF1F1F3)
         // A solid tint prevents ghost type on software canvases and pre-Android 12.
         backdrop == null -> if (dark) Color(0xFF252D35) else Color(0xFFE3F1FE)
-        dark -> Color(0x992F3B48)
+        dark -> Color(0x99333A3D)
         else -> Color(0xC2E3F1FE)
     }
     // The header already clips its contents. The editor has an independent foreground surface.

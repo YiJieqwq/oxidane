@@ -30,10 +30,15 @@ internal fun assertTwoPixelChatRim(frame: Bitmap, bounds: IntRect, name: String,
     assertEquals("$name solid fill", fill, pixel(5))
 }
 
+internal fun assertFaintGlassTint(face: Int, name: String) {
+    val tint = Color.blue(face) - Color.red(face)
+    assertTrue("$name faint cool tint over neutral content, B-R=$tint", tint in 3..7)
+}
+
 internal fun assertGlassEditor(frame: Bitmap, bounds: IntRect, name: String) {
     val face = frame.getPixel(bounds.center.x, bounds.top + 5)
     val rim = frame.getPixel(bounds.center.x, bounds.top)
-    assertTrue("$name blue face", Color.blue(face) - Color.red(face) >= 12)
+    assertFaintGlassTint(face, name)
     assertTrue("$name cool mid-tone", Color.green(face) in (Color.red(face) + 1) until Color.blue(face))
     assertTrue("$name fine highlight", Color.blue(rim) > Color.blue(face))
 }

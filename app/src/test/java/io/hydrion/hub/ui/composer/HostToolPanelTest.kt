@@ -27,6 +27,7 @@ import io.hydrion.hub.ui.tapInChat
 import io.hydrion.hub.ui.closeInteractionContext
 import io.hydrion.hub.ui.contextBack
 import io.hydrion.hub.ui.assertChatTextStyle
+import io.hydrion.hub.ui.assertFaintGlassTint
 import io.hydrion.hub.MainActivity
 import io.hydrion.hub.R
 import io.hydrion.hub.localtools.SkillDocument
@@ -683,8 +684,7 @@ class HostToolPanelTest {
             return layouts.single().layoutInput.style.color.toArgb()
         }
         val editorFill = composerFill()
-        assertTrue("Blue glass before the opaque tools page",
-            android.graphics.Color.blue(editorFill) > android.graphics.Color.red(editorFill) + 12)
+        assertFaintGlassTint(editorFill, "Editor before the opaque tools page")
         open()
         val darkFill = composerFill()
         assertEquals("Tools panel backing", 0xFF353535.toInt(), darkFill)

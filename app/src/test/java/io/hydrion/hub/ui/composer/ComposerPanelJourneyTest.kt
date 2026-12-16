@@ -66,6 +66,7 @@ import io.hydrion.hub.localtools.memoryFile
 import io.hydrion.hub.model.*
 import io.hydrion.hub.provider.*
 import io.hydrion.hub.ui.assertChatTextStyle
+import io.hydrion.hub.ui.assertFaintGlassTint
 import io.hydrion.hub.ui.assertGlassEditor
 import io.hydrion.hub.ui.assertTwoPixelChatRim
 import io.hydrion.hub.ui.withChatFinish
@@ -3136,6 +3137,49 @@ class ComposerPanelJourneyTest {
     }
 
     @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
+    fun profileGlassReleasesTheRowsGraduallyAtThePinnedEdge() {
+        val overlap = mutableStateOf(104)
+        ui.runOnIdle {
+            ui.activity.setContent {
+                CompositionLocalProvider(LocalMessageStyle provides MessageStyle(blueGlassHeader = true)) {
+                    val glass = checkNotNull(rememberChatBackdrop())
+                    val dp = androidx.compose.ui.platform.LocalDensity.current.density
+                    val frost = with(glass) {
+                        Modifier.behindPinnedBar((104 * dp).roundToInt(), ComposeColor(0xFF14181D)) {
+                            (overlap.value * dp).roundToInt()
+                        }
+                    }
+                    androidx.compose.foundation.Canvas(Modifier.size(120.dp, 260.dp).testTag("pinned-rows").then(frost)) {
+                        drawRect(ComposeColor.Black)
+                        for (x in 0 until 120 step 4) {
+                            drawRect(ComposeColor.White, Offset(x.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
+                        }
+                    }
+                }
+            }
+        }
+        val box = bounds("pinned-rows")
+        val dp = ui.density.density
+        for (edge in listOf(104, 205, 8)) {
+            ui.runOnIdle { overlap.value = edge }
+            ui.waitForIdle()
+            val frame = windowFrame()
+            fun contrast(dy: Int): Int {
+                val y = (box.top + (edge + dy) * dp).roundToInt()
+                val x = box.center.x.roundToInt()
+                val pixels = (x - 12..x + 12).map { Color.red(frame.getPixel(it, y)) }
+                return pixels.max() - pixels.min()
+            }
+            val ramp = (maxOf(-20, 1 - edge)..20).map(::contrast)
+            if (edge >= 20) assertTrue("Fine detail stays blurred under the title", ramp.first() <= 4)
+            assertTrue("The seam must be inside the blend", contrast(0) in 40..215)
+            assertEquals("Rows below the fade stay sharp", 255, ramp.last())
+            assertTrue("No hard cut or reverse step at $edge dp: $ramp",
+                ramp.zipWithNext().all { (a, b) -> b - a in -2..36 })
+        }
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
     fun profilePinnedBarSamplesOnlyTheMovingRowsBehindItsTitle() {
         val styles = MessageStyleStore.shared(ui.activity)
         ui.runOnIdle { profileInsets(false) }
@@ -4279,7 +4323,7 @@ class ComposerPanelJourneyTest {
                 for (id in listOf("header-drawer-capsule", "header-actions-capsule")) {
                     val capsule = tag(id).fetchSemanticsNode().boundsInWindow.roundToIntRect()
                     val face = frame.getPixel(capsule.left + 3, capsule.center.y)
-                    assertTrue("$density $id has a steel-blue face", Color.blue(face) > Color.red(face))
+                    assertFaintGlassTint(face, "$density $id")
                     assertTrue("$density $id has a lit edge", Color.blue(frame.getPixel(capsule.center.x, capsule.top)) > 0)
                 }
             }
@@ -4984,7 +5028,7 @@ class ComposerPanelJourneyTest {
             fun pixel(x: Int) = frame.getPixel((area.left + x * ui.density.density).roundToInt(), area.center.y.roundToInt())
             val base = pixel(20)
             val black = Color.red(base)
-            assertTrue("A subtle cool cast over black", Color.blue(base) - black in 12..18)
+            assertFaintGlassTint(base, "Glass over black")
             val bubble = Color.red(pixel(60))
             val warm = pixel(100)
             val cool = pixel(140)
@@ -5339,7 +5383,7 @@ class ComposerPanelJourneyTest {
             it.recycle()
         }
         val glassPixel = backingPixel(bounds("header-actions-capsule"))
-        assertTrue("Glass is blue", Color.blue(glassPixel) > Color.red(glassPixel) + 12)
+        assertFaintGlassTint(glassPixel, "Header actions")
 
         tag("status-environment").performTouchInput { longClick() }
         tag("status-title").assertTextEquals("Oxidane")
