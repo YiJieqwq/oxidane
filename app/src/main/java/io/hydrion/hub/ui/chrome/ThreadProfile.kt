@@ -6,8 +6,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.MutatePriority
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -33,6 +37,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -104,7 +109,9 @@ internal fun ThreadProfile(
     permissions: (@Composable () -> Unit)?,
 ) {
     val entry = profile.entry ?: return
-    val scroll = rememberScrollState()
+    // The visit itself isn't restored. A saved offset from a dismissed profile
+    // must not be claimed by the next tap on the title.
+    val scroll = remember { ScrollState(0) }
     val scope = rememberCoroutineScope()
     val expansion = remember { ProfileExpansion(entry == ProfileEntry.Avatar, scope) }
     val photo = animateFloatAsState(if (expansion.expanded) 1f else 0f, ProfileMorph, label = "Profile photo")
@@ -114,12 +121,14 @@ internal fun ThreadProfile(
     val reveal = remember { Animatable(0f) }
     val exit = remember { Animatable(0f) }
     val destination = remember { BringIntoViewRequester() }
+    var seeking by remember { mutableStateOf(entry == ProfileEntry.Environment || entry == ProfileEntry.Connection) }
     var subagents by remember(assistant.id) { mutableStateOf(false) }
     val closing = profile.closing
     val interactive by remember { derivedStateOf { !profile.closing && reveal.value == 1f } }
     // Reverse the flight only for the resting circle. A cover or a scrolled
     // profile dissolves in place, without first jumping to the top.
     LaunchedEffect(closing) {
+        if (closing) scroll.stopScroll(MutatePriority.PreventUserInput)
         when {
             !ValueAnimator.areAnimatorsEnabled() -> reveal.snapTo(if (closing) 0f else 1f)
             !closing -> reveal.animateTo(1f, tween(240, easing = ProfileEasing))
@@ -131,11 +140,11 @@ internal fun ThreadProfile(
         }
         if (closing) profile.returned()
     }
-    // Keep one reading order for every entrance. Only scroll as far as needed
-    // for a direct status tap, once the hero has reached its destination.
+    // Only direct status taps should scroll on entry. Restore ordinary focus
+    // scrolling as soon as the one request finishes or a gesture interrupts it.
     LaunchedEffect(entry, interactive) {
-        if (interactive && (entry == ProfileEntry.Environment || entry == ProfileEntry.Connection)) {
-            destination.bringIntoView()
+        if (interactive && seeking) {
+            try { destination.bringIntoView() } finally { seeking = false }
         }
     }
     BackHandler { profile.close() }
@@ -152,17 +161,25 @@ internal fun ThreadProfile(
             onSurfaceVariant = Color(0xFF9CAAB8), outlineVariant = Color(0xFF495764), primary = Color(0xFF99C9ED))
         else -> colors.copy(background = Color(0xFFEAF2FA), surfaceContainerHigh = Color.White)
     }
+    val top = WindowInsets.safeDrawing.only(WindowInsetsSides.Top).asPaddingValues().calculateTopPadding()
+    val density = LocalDensity.current
+    val barHeight = with(density) { (top + maxOf(56.dp, 36.sp.toDp() + 10.dp)).roundToPx() }
+    val collapse = remember(scroll, barHeight) { ProfileCollapse(scroll, barHeight) }
+    val normal = LocalBringIntoViewSpec.current
+    val focusScroll = if (seeking) remember(collapse, normal) { collapse.statusEntry(normal) } else normal
     MaterialTheme(colorScheme = scheme) {
-        CompositionLocalProvider(LocalContentColor provides scheme.onSurface) {
+        CompositionLocalProvider(LocalContentColor provides scheme.onSurface, LocalBringIntoViewSpec provides focusScroll) {
             val label = stringResource(R.string.thread_overview)
-            val top = WindowInsets.safeDrawing.only(WindowInsetsSides.Top).asPaddingValues().calculateTopPadding()
             BoxWithConstraints(Modifier.fillMaxSize().testTag("thread-profile").semantics { paneTitle = label }
                 .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
                 .graphicsLayer { alpha = 1f - exit.value }) {
                 val side = minOf(640.dp, maxWidth, (maxHeight - ProfileActionBand).coerceAtLeast(220.dp))
-                val density = LocalDensity.current
-                val barHeight = with(density) { (top + maxOf(56.dp, 36.sp.toDp() + 10.dp)).roundToPx() }
-                val collapse = remember(scroll, barHeight) { ProfileCollapse(scroll, barHeight) }
+                val backdrop = rememberChatBackdrop()
+                val frost = remember(backdrop, collapse, scheme.background) {
+                    backdrop?.run {
+                        Modifier.behindPinnedBar(barHeight, scheme.background) { collapse.rowsBehindBar }
+                    } ?: Modifier
+                }
                 SideEffect {
                     with(density) {
                         expansion.distancePx = (side - top - CompactProfileHeight).toPx()
@@ -170,6 +187,7 @@ internal fun ThreadProfile(
                     }
                 }
                 val pinned by remember { derivedStateOf { scroll.value > 0 } }
+                val viewportHeight = constraints.maxHeight
                 val columnWidth = minOf(maxWidth, ChatHeaderLayout.MaxWidth)
                 val gutter = ((columnWidth - 640.dp) / 2).coerceAtLeast(0.dp)
                 val contentWidth = Modifier.align(Alignment.TopCenter).width(columnWidth)
@@ -179,11 +197,18 @@ internal fun ThreadProfile(
                     Column(contentWidth
                         .behindToolsPage(!interactive).testTag("profile-scroll")
                         .nestedScroll(expansion)
-                        .verticalScroll(scroll, enabled = interactive, overscrollEffect = null)
+                        .verticalScroll(scroll, enabled = interactive, flingBehavior = collapse.flingBehavior(),
+                            overscrollEffect = null)
+                        .layout { measurable, limits ->
+                            val content = measurable.measure(limits)
+                            layout(content.width, collapse.scrollHeight(content.height, viewportHeight)) {
+                                content.placeRelative(0, 0)
+                            }
+                        }
                         .padding(horizontal = gutter)
                         .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))) {
                         ProfileHero(profile, { reveal.value }, assistant, title, top, side, glass, collapse,
-                            expansion, photo, navigationOnCover = gutter == 0.dp, onExpand = {
+                            expansion, photo, navigationOnCover = gutter == 0.dp, frostedBar = backdrop != null, onExpand = {
                                 scope.launch {
                                     if (scroll.value > 0) scroll.animateScrollTo(0)
                                     expansion.expand()
@@ -193,7 +218,7 @@ internal fun ThreadProfile(
                             val p = reveal.value
                             alpha = p.interval(.36f, 1f)
                             translationY = 20.dp.toPx() * (1f - p)
-                        }.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 24.dp),
+                        }.then(frost).padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             ProfileThreadId(chat.id)
                             if (chat.mode == Mode.Chat) {
