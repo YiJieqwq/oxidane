@@ -128,7 +128,7 @@ private fun Modifier.holdForQuickPanel(label: String, peek: () -> Unit): Modifie
 /** Tap for the full profile. Long press or pull for a quick look above the live editor. */
 @Composable
 internal fun HeaderStatus(name: String?, ready: Boolean?, connection: ConnectionInfo,
-    panel: WorkspacePanelState, room: Dp, onProfile: ((Int) -> Unit)? = null, onEnter: () -> Unit) {
+    panel: WorkspacePanelState, room: Dp, onProfile: (() -> Unit)? = null, onEnter: () -> Unit) {
     val label = name ?: stringResource(R.string.panel_unbound)
     val work = stringResource(R.string.panel_work)
     val status = ready?.let { stringResource(if (it) R.string.workspace_ready else R.string.workspace_error) }
@@ -144,7 +144,7 @@ internal fun HeaderStatus(name: String?, ready: Boolean?, connection: Connection
             .clickable(role = Role.Button) {
                 if (onProfile == null || panel.active) peek() else {
                     onEnter()
-                    onProfile(page)
+                    onProfile()
                 }
             }
     }

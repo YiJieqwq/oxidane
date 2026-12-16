@@ -494,7 +494,7 @@ private fun Workspace(vm: HubViewModel) {
                                         }) else null,
                                         status = { room ->
                                             HeaderStatus(environmentName, ready, connection, workspacePanel, room,
-                                                onProfile = { profile.show(if (it == 0) ProfileEntry.Environment else ProfileEntry.Connection) }) {
+                                                onProfile = { profile.show(ProfileEntry.Title) }) {
                                                 contextWindow.open = false
                                             }
                                         },

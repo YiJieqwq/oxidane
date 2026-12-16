@@ -82,6 +82,7 @@ import io.hydrion.hub.ui.messages.LocalMessageStyle
 import io.hydrion.hub.ui.messages.MessageStyle
 import io.hydrion.hub.ui.messages.MessageStyleStore
 import io.hydrion.hub.ui.messages.MessageTone
+import io.hydrion.hub.ui.settings.StyleEditorState
 import io.hydrion.hub.ui.settings.assistantFeatureDirectory
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -3086,6 +3087,8 @@ class ComposerPanelJourneyTest {
         for ((from, to) in listOf("status-environment" to "profile-environment", "status-network" to "profile-connection")) {
             tag(from).performTouchInput { click() }
             ui.mainClock.advanceTimeBy(800)
+            assertEquals(0f, drawn("profile-scroll").top, 1f)
+            tag(to).performScrollTo()
             assertTrue(drawn(to).bottom <= bounds("thread-profile").bottom + 1f)
             assertTrue(drawn("profile-hero").top < 0f)
             back()
@@ -3111,6 +3114,139 @@ class ComposerPanelJourneyTest {
         ui.mainClock.advanceTimeBy(800)
         assertEquals(0f, drawn("profile-hero").top, 1f)
         assertEquals(96f, drawn("profile-portrait").width / ui.density.density, .5f)
+    }
+
+    private fun chooseHeaderFinish(glass: Boolean) {
+        // The fixture owns an isolated store. Use the activity's saved-state
+        // factory when creating the settings screen's editor in that store.
+        ui.runOnIdle {
+            ViewModelProvider(fixtureOwner.viewModelStore, ui.activity.defaultViewModelProviderFactory,
+                ui.activity.defaultViewModelCreationExtras)[StyleEditorState::class.java]
+        }
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.header_sidebar)).performClick()
+        tag("drawer-settings").performClick()
+        ui.onNodeWithText(ui.activity.getString(R.string.settings_style)).performScrollTo().performClick()
+        val finish = if (glass) R.string.header_glass else R.string.header_gray
+        // The separate bubble palette also has a Chinese “Solid” option.
+        ui.onNode(hasText(ui.activity.getString(finish)) and SemanticsMatcher.expectValue(SemanticsProperties.Role, UiRole.Tab))
+            .performScrollTo().performClick().assertIsSelected()
+        repeat(2) { ui.onNodeWithContentDescription(ui.activity.getString(R.string.settings_back)).performClick() }
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
+    fun profileUsesTheSameFinishAcrossThreadsWithoutLocalOverrides() {
+        val first = vm.state.value.current.id
+        fun face(): Int {
+            tag("conversation-chip").performTouchInput { click() }
+            val pixel = backingPixel(bounds("profile-back"))
+            tag("profile-back").performTouchInput { click() }
+            tag("thread-profile").assertDoesNotExist()
+            return pixel
+        }
+        chooseHeaderFinish(false)
+        val solid = face()
+        ui.runOnIdle { vm.newConversation(); vm.setDraft("Another draft") }
+        assertNotEquals(first, vm.state.value.current.id)
+        assertEquals(solid, face())
+        chooseHeaderFinish(true)
+        val glass = face()
+        assertNotEquals(solid, glass)
+        ui.runOnIdle { vm.openConversation(first) }
+        assertEquals(first, vm.state.value.current.id)
+        assertEquals(glass, face())
+        editor.assertTextEquals(draft)
+        tag("conversation-chip").performTouchInput { click() }
+        tag("profile-more").performTouchInput { click() }
+        fun option(id: Int) = ui.onNode(hasText(ui.activity.getString(id)) and hasAnyAncestor(isPopup()))
+        option(R.string.header_rename_chat).assertIsDisplayed()
+        option(R.string.assistant_detail).assertIsDisplayed()
+        option(R.string.header_gray).assertDoesNotExist()
+        option(R.string.header_glass).assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
+    fun profileNavigationTintsOnlyTheBlurredRowsBehindBothButtons() {
+        ui.runOnIdle { profileInsets(false) }
+        val dp = ui.density.density
+        val page = tag("thread-profile")
+        val buttons = listOf("profile-back", "profile-more")
+        for (glass in listOf(false, true)) ui.withChatFinish(glass) {
+            tag("conversation-chip").performTouchInput { click() }
+            val places = buttons.map { bounds(it) }
+            fun sample(top: Int): List<IntArray> {
+                page.performTouchInput { down(Offset(177 * dp, 590 * dp)); moveBy(Offset(0f, -36 * dp), 120) }
+                val delta = top * dp - drawn("thread-copy").top
+                page.performTouchInput { moveBy(Offset(0f, delta), 180); advanceEventTime(220); up() }
+                assertEquals(top * dp, drawn("thread-copy").top, 1f)
+                assertEquals(places, buttons.map { bounds(it) })
+                val image = windowFrame()
+                capture("nav-$glass-$top", image, "OXIDANE_STATUS_PREVIEW_DIR")
+                return places.map { box ->
+                    val side = (30 * dp).roundToInt()
+                    IntArray(side * side).also { pixels ->
+                        image.getPixels(pixels, 0, side, (box.center.x - side / 2).roundToInt(),
+                            (box.center.y - side / 2).roundToInt(), side, side)
+                    }
+                }
+            }
+            val clear = sample(119)
+            val rows = sample(64)
+            buttons.forEachIndexed { i, button ->
+                val changed = clear[i].indices.count { clear[i][it] != rows[i][it] }
+                if (glass) assertTrue("$button changed only $changed pixels", changed > rows[i].size / 4)
+                else assertEquals(button, 0, changed)
+                val ink = clear[i].indices.filter { Color.red(clear[i][it]) > 235 }
+                assertTrue("$button lost its glyph", ink.isNotEmpty())
+                assertTrue("$button glyph blurred", ink.all { Color.red(rows[i][it]) > 230 })
+            }
+            tag("profile-back").performTouchInput { click() }
+            page.assertDoesNotExist()
+        }
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
+    fun profileHeaderReopensAtRoundAvatarAfterManualCoverAndPin() {
+        ui.runOnIdle {
+            vm.rename(vm.state.value.current.id, "Hi")
+            profileInsets(false)
+        }
+        val dp = ui.density.density
+        val page = tag("thread-profile")
+        fun drag(by: Int) = page.performTouchInput {
+            down(Offset(196 * dp, 416 * dp))
+            moveBy(Offset(0f, by * dp), 240)
+            advanceEventTime(230)
+            up()
+        }
+        fun blankTitle() = tag("conversation-chip").performTouchInput { click(Offset(width - 8 * dp, centerY)) }
+        for (avatar in listOf(false, true)) {
+            if (avatar) {
+                tag("header-assistant-avatar").performTouchInput { click() }
+                drag(-141)
+            } else blankTitle()
+            assertEquals(96f, drawn("profile-portrait").width / dp, 1f)
+            if (avatar) drag(147) else tag("profile-portrait").performTouchInput { click() }
+            assertEquals(400f, drawn("profile-portrait").width / dp, 1f)
+            drag(-281)
+            tag("profile-pinned-title").assertIsDisplayed()
+            if (avatar) back() else tag("profile-back").performTouchInput { click() }
+            page.assertDoesNotExist()
+            blankTitle()
+            ui.mainClock.advanceTimeBy(900)
+            assertEquals(0f, drawn("profile-scroll").top, 1f)
+            assertEquals(96f, drawn("profile-portrait").width / dp, 1f)
+            back()
+            page.assertDoesNotExist()
+            for (link in listOf("status-network", "status-environment")) {
+                tag(link).performTouchInput { click() }
+                ui.mainClock.advanceTimeBy(900)
+                assertEquals(link, 0f, drawn("profile-scroll").top, 1f)
+                assertEquals(link, 96f, drawn("profile-portrait").width / dp, 1f)
+                back()
+                page.assertDoesNotExist()
+            }
+        }
+        editor.assertTextEquals(draft)
     }
 
     @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
@@ -3288,7 +3424,7 @@ class ComposerPanelJourneyTest {
     }
 
     @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
-    fun profileStatusLinksRevealTheirCardsWithoutParkingAPartialPortrait() {
+    fun profileStatusTapsShareTheTitleEntranceAndLeaveBothCardsReachable() {
         ui.runOnIdle { profileInsets(false) }
         val dp = ui.density.density
         for ((entry, target) in listOf("header-identity" to null, "status-environment" to "profile-environment",
@@ -3297,12 +3433,11 @@ class ComposerPanelJourneyTest {
             tag("thread-profile").assertIsDisplayed()
             ui.mainClock.advanceTimeBy(600)
             val y = drawn("profile-hero").top / dp
-            if (target == null) {
-                assertEquals(entry, 0f, y, .6f)
-            } else {
-                val group = drawn(target)
-                assertTrue("$entry must show its card", group.bottom <= bounds("thread-profile").bottom + 1f)
-                assertTrue("$entry should finish at an endpoint, top=$y", y == 0f || y <= -151.5f)
+            assertEquals(entry, 0f, y, .6f)
+            assertEquals(entry, 96f, drawn("profile-portrait").width / dp, 1f)
+            if (target != null) {
+                tag(target).performScrollTo().assertIsDisplayed()
+                assertTrue(drawn(target).bottom <= bounds("thread-profile").bottom + 1f)
             }
             back()
             tag("thread-profile").assertDoesNotExist()
@@ -3368,7 +3503,8 @@ class ComposerPanelJourneyTest {
         back()
         tag("status-network").performTouchInput { click() }
         ui.mainClock.advanceTimeBy(600)
-        assertEquals(expected, drawn("profile-hero").top / dp, .6f)
+        assertEquals(0f, drawn("profile-hero").top, 1f)
+        tag("profile-connection").performScrollTo()
         assertTrue(drawn("profile-connection").bottom <= bounds("thread-profile").bottom + 1f)
         back()
     }
@@ -3453,14 +3589,20 @@ class ComposerPanelJourneyTest {
     }
 
     @Test @Config(qualifiers = "en-rUS-w400dp-h755dp-night-xxhdpi")
-    fun profileConnectionEntryCompletesTheShortcutFold() {
+    fun profileConnectionEntryWaitsForADragBeforeFoldingShortcuts() {
         ui.runOnIdle { profileInsets(false) }
         tag("status-network").performTouchInput { click() }
         ui.mainClock.advanceTimeBy(800)
         val dp = ui.density.density
-        assertTrue(drawn("profile-connection").bottom <= bounds("thread-profile").bottom + 1f)
-        // Showing just the last pixel of the connection card would leave a half-height row.
+        assertEquals(0f, drawn("profile-scroll").top, 1f)
+        tag("thread-profile").performTouchInput {
+            down(Offset(202 * dp, 440 * dp))
+            moveBy(Offset(0f, -204 * dp), 240)
+            advanceEventTime(230)
+            up()
+        }
         assertEquals(-226 * dp, drawn("profile-scroll").top, 1f)
+        tag("profile-connection").performScrollTo().assertIsDisplayed()
         back()
     }
 
@@ -3949,9 +4091,8 @@ class ComposerPanelJourneyTest {
                 tag("thread-profile").assertDoesNotExist()
                 assertEquals(original, vm.state.value)
             }
+            chooseHeaderFinish(glass = false)
             tag("status-environment").performTouchInput { click() }
-            tag("profile-more").performTouchInput { click() }
-            tag("profile-solid").performClick()
             ui.waitForIdle()
             assertFalse(MessageStyleStore(ui.activity).style.value.blueGlassHeader)
             profileCapture("solid")
@@ -3972,13 +4113,13 @@ class ComposerPanelJourneyTest {
             tag("profile-thread").assertIsDisplayed()
             profileCapture("solid-cover")
             back()
+            chooseHeaderFinish(glass = true)
             tag("status-network").performTouchInput { click() }
-            tag("profile-connection").assertIsDisplayed()
+            assertEquals(0f, drawn("profile-scroll").top, 1f)
+            tag("profile-connection").performScrollTo().assertIsDisplayed()
             assertTrue(drawn("profile-connection").top > drawn("profile-environment").bottom)
             assertTrue(drawn("profile-connection").bottom <= bounds("thread-profile").bottom + 1f)
             ui.onNode(hasText("WebSocket") and hasAnyAncestor(hasTestTag("profile-connection")), true).assertIsDisplayed()
-            tag("profile-more").performTouchInput { click() }
-            tag("profile-glass").performClick()
             assertTrue(ui.runOnIdle { MessageStyleStore(ui.activity).style.value.blueGlassHeader })
             profileCapture("connection")
             tag("chat-tools-group:agent-tools").performScrollTo().assertIsDisplayed()
@@ -3989,7 +4130,8 @@ class ComposerPanelJourneyTest {
             tag("status-environment").performTouchInput { click() }
             assertTrue(drawn("profile-environment").top > drawn("profile-thread").bottom)
             assertTrue(drawn("profile-connection").top > drawn("profile-environment").bottom)
-            tag("profile-bind").assertIsDisplayed()
+            assertEquals(0f, drawn("profile-scroll").top, 1f)
+            tag("profile-bind").performScrollTo().assertIsDisplayed()
             tag("profile-bind").performTouchInput { click() }
             ui.onNode(hasText("Oxidane") and hasAnyAncestor(isDialog())).assertIsDisplayed()
             ui.onNodeWithText(ui.activity.getString(R.string.panel_clear_binding)).performClick()
@@ -4056,7 +4198,8 @@ class ComposerPanelJourneyTest {
         assertEquals(parkedSelection, editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
         for ((link, card) in listOf("status-environment" to "profile-environment", "status-network" to "profile-connection")) {
             tag(link).performTouchInput { click() }
-            tag(card).assertIsDisplayed()
+            assertEquals(0f, drawn("profile-scroll").top, 1f)
+            tag(card).performScrollTo().assertIsDisplayed()
             assertTrue(drawn(card).bottom <= bounds("thread-profile").bottom + 1f)
             assertTrue(drawn(card).top > drawn("profile-thread").bottom)
             back()
@@ -4093,13 +4236,20 @@ class ComposerPanelJourneyTest {
             assertTrue(bounds("profile-back").center.x > bounds("profile-more").center.x)
             assertTrue(bounds("profile-action:Prompt").left > bounds("profile-action:Subagents").right)
             assertTrue(bounds("profile-action:Settings").left > bounds("profile-action:Terminal").right)
-            tag("profile-more").performTouchInput { click() }
-            tag("profile-solid").performClick()
+            back()
+            tag("thread-profile").assertDoesNotExist()
+            chooseHeaderFinish(glass = false)
+            tag("conversation-chip").performTouchInput { click() }
+            assertEquals(96f, drawn("profile-portrait").width / ui.density.density, .5f)
             assertEquals(MessageTone.Light, store.style.value.tone)
             assertFalse(store.style.value.blueGlassHeader)
             clock.autoAdvance = false
             back()
-            clock.advanceTimeBy(80)
+            // Flush Android layout after each Compose frame during the mirrored return.
+            repeat(5) {
+                clock.advanceTimeByFrame()
+                ui.waitForIdle()
+            }
             val flying = drawn("profile-portrait")
             assertTrue("Return flies back into the mirrored chip",
                 flying.center.x > 196.5f * ui.density.density && flying.center.x < start.center.x)

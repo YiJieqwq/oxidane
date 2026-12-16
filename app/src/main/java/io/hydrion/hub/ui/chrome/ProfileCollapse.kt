@@ -2,7 +2,6 @@ package io.hydrion.hub.ui.chrome
 
 import android.animation.ValueAnimator
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.ScrollableDefaults
@@ -51,16 +50,6 @@ internal class ProfileCollapse(private val scroll: ScrollState, val barHeight: I
         content <= viewport -> content
         content <= viewport + travel -> viewport + travel
         else -> maxOf(content, viewport + fullTravel)
-    }
-
-    // Reveal the card and finish the current transition in the same scroll.
-    fun statusEntry(default: BringIntoViewSpec) = object : BringIntoViewSpec by default {
-        override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-            val required = default.calculateScrollDistance(offset, size, containerSize)
-            if (required < 0f || (required == 0f && !betweenAnchors)) return required
-            val landing = if (scroll.value + required > pinnedOffset) foldedOffset else pinnedOffset
-            return maxOf(required, landing - scroll.value.toFloat())
-        }
     }
 
     // Keep the existing portrait threshold. After the title pins, judge the

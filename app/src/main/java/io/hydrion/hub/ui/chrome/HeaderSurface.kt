@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -192,43 +193,54 @@ private val titleGlassFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
 
 @Composable
 internal fun BoxScope.ChatFinish(backdrop: ChatBackdrop?, shape: Shape, editor: Boolean = false, textGlass: Boolean = false) {
-    val style = LocalMessageStyle.current
-    val dark = style.tone == MessageTone.Dark
-    val blue = style.blueGlassHeader
-    val fill = when {
-        !blue -> if (dark) Color(0xFF2B2B2B) else Color(0xFFF1F1F3)
-        // A solid tint prevents ghost type on software canvases and pre-Android 12.
-        backdrop == null -> if (dark) Color(0xFF252D35) else Color(0xFFE3F1FE)
-        dark -> Color(0x99333A3D)
-        else -> Color(0xC2E3F1FE)
-    }
     // The header already clips its contents. The editor has an independent foreground surface.
     val backing = Modifier.matchParentSize()
     Box(if (editor) backing.clip(shape) else backing) {
-        if (blue && backdrop != null) {
+        if (LocalMessageStyle.current.blueGlassHeader && backdrop != null) {
             val sample = Modifier.matchParentSize()
             backdrop.Sample(if (textGlass) sample.graphicsLayer { colorFilter = titleGlassFilter } else sample, editor)
         }
-        Spacer(Modifier.matchParentSize().background(fill).drawWithCache {
-            val rim = when {
-                // Keep the glints near opposite corners as the editor stretches.
-                dark && blue && backdrop != null -> Brush.linearGradient(
-                    0f to Color(0x5BE8F1F8), .35f to Color(0x1FCCDDEB),
-                    .62f to Color(0x0FC3D2DE), 1f to Color(0x42BDD5E7),
-                    end = Offset(size.height * .6f * size.height / size.width.coerceAtLeast(1f), size.height * 1.5f)
-                )
-                dark -> Brush.verticalGradient(listOf(Color(0x20FFFFFF), Color(0x14FFFFFF)))
-                else -> Brush.verticalGradient(listOf(Color.White, Color(0x3378899C)))
-            }
-            val sheen = Brush.verticalGradient(listOf(Color.White.copy(alpha = if (dark) .026f else .21f),
-                Color.Transparent), endY = size.height * .8f)
-            val stroke = .55.dp.toPx().coerceAtMost(size.minDimension)
-            val outline = shape.createOutline(Size(size.width - stroke, size.height - stroke), layoutDirection, this)
-            onDrawBehind {
-                if (blue) drawRect(sheen)
-                translate(stroke / 2, stroke / 2) { drawOutline(outline, rim, style = Stroke(stroke)) }
-            }
-        })
+        Spacer(Modifier.matchParentSize().chromeCoating(shape, frosted = backdrop != null))
+    }
+}
+
+// Profile buttons already sit over the frosted photo or pinned rows. Only
+// apply the shared tint and fine rim there, without sampling the page twice.
+@Composable
+internal fun Modifier.chromeCoating(shape: Shape, frosted: Boolean, cover: Float = 0f): Modifier {
+    val style = LocalMessageStyle.current
+    val dark = style.tone == MessageTone.Dark
+    val blue = style.blueGlassHeader
+    val tint = when {
+        !blue -> if (dark) Color(0xFF2B2B2B) else Color(0xFFF1F1F3)
+        // A solid tint prevents ghost type on software canvases and pre-Android 12.
+        !frosted -> if (dark) Color(0xFF252D35) else Color(0xFFE3F1FE)
+        dark -> Color(0x99333A3D)
+        else -> Color(0xC2E3F1FE)
+    }
+    val fill = if (cover > 0f) {
+        // Keep white icons readable over the full photo, even without live blur.
+        lerp(tint, if (frosted) Color(0x9406090D) else Color(0xFF303030), cover)
+    } else tint
+    return background(fill).drawWithCache {
+        val rim = when {
+            // Keep the glints near opposite corners as the editor stretches.
+            dark && blue && frosted -> Brush.linearGradient(
+                0f to Color(0x5BE8F1F8), .35f to Color(0x1FCCDDEB),
+                .62f to Color(0x0FC3D2DE), 1f to Color(0x42BDD5E7),
+                end = Offset(size.height * .6f * size.height / size.width.coerceAtLeast(1f), size.height * 1.5f)
+            )
+            dark -> Brush.verticalGradient(listOf(Color(0x20FFFFFF), Color(0x14FFFFFF)))
+            else -> Brush.verticalGradient(listOf(Color.White, Color(0x3378899C)))
+        }
+        val sheen = Brush.verticalGradient(listOf(Color.White.copy(alpha = if (dark) .026f else .21f),
+            Color.Transparent), endY = size.height * .8f)
+        val stroke = .55.dp.toPx().coerceAtMost(size.minDimension)
+        val outline = shape.createOutline(Size(size.width - stroke, size.height - stroke), layoutDirection, this)
+        onDrawBehind {
+            if (blue) drawRect(sheen)
+            translate(stroke / 2, stroke / 2) { drawOutline(outline, rim, style = Stroke(stroke)) }
+        }
     }
 }
 
