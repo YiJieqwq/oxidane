@@ -175,6 +175,11 @@ class NormalSocketContinuationTest : PlainChatFixture() {
                 frames.size == 1
             }
             screen.onNodeWithTag("status-network", true).performTouchInput { if (quick) longClick() else click() }
+            if (!quick) {
+                // A tap now opens the round portrait. Only the quick panel goes straight to the connection.
+                screen.onNodeWithTag("profile-portrait", true).assertIsDisplayed()
+                screen.onNodeWithTag("profile-connection", true).performScrollTo().assertIsDisplayed()
+            }
             awaitReading(R.string.status_in_flight)
             val peer = sockets.single()
             peer.begin(1)

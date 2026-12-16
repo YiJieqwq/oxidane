@@ -111,13 +111,16 @@ class ChatTurnActionsTest {
         awaitReply(prompt)
 
         val thought = hasText(screen.activity.getString(R.string.turn_thinking)) and hasClickAction()
-        val details = hasText("已读取当前消息与附件", substring = true)
-        turnControl(1, thought)
-        screen.onNode(details).assertDoesNotExist()
+        val count = screen.activity.resources.getQuantityString(R.plurals.turn_show_steps, 1, 1)
+        screen.onNode(thought).assertDoesNotExist()
+        turnControl(1, hasTestTag("steps-fold-control") and hasText(count)).performClick()
+        val details = screen.onNode(hasAnyAncestor(hasTestTag("step-thought-full:0")) and
+            hasText("已读取当前消息与附件", substring = true), useUnmergedTree = true)
+        details.assertDoesNotExist()
         turnControl(1, thought).performClick()
-        turnControl(1, details)
+        details.performScrollTo().assertIsDisplayed()
         turnControl(1, thought).performClick()
-        screen.onNode(details).assertDoesNotExist()
+        details.assertDoesNotExist()
 
         fun messageAction(label: Int) {
             turnControl(0, hasTestTag("message-user-bubble")).performTouchInput { longClick() }
