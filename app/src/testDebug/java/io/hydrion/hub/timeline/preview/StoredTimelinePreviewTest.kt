@@ -53,17 +53,34 @@ class StoredTimelinePreviewTest {
         val colors = (card.top until card.bottom).map { bitmap.getPixel(x, it) }
         // One 20-second turn. The 0.5s before reasoning is unassigned; the 1s shared by tool and
         // reconnect is neutral. Network owns only [0,1] and [15,16] on the aggregate rail.
+        // Adjacent text from two recorded versions splits at 17 seconds even though both are blue.
         val endpoints = listOf(1.0 to 0xFF74D6C5, 1.5 to 0xFF89909C, 3.0 to 0xFFBCA2EB,
-            14.0 to 0xFFE7B66F, 15.0 to 0xFF89909C, 16.0 to 0xFF74D6C5, 20.0 to 0xFF88C4E8)
-        val expected = buildList {
-            for ((seconds, ink) in endpoints) {
-                val bottom = (card.height * (seconds / 20)).roundToInt()
-                repeat(bottom - size) { add(ink.toInt()) }
+            14.0 to 0xFFE7B66F, 15.0 to 0xFF89909C, 16.0 to 0xFF74D6C5, 17.0 to 0xFF88C4E8,
+            20.0 to 0xFF88C4E8)
+        var cursor = 0
+        for ((seconds, ink) in endpoints) {
+            val end = (card.height * (seconds / 20)).roundToInt()
+            // The middle and all interior pixels retain their original time attribution.
+            // Only the 2 px rounded caps and their 1 px insets can soften the edge pixels.
+            if (end > cursor) {
+                val peak = colors.subList(cursor, end).maxBy { Color.red(it) }
+                val strength = Color.red(peak).toFloat() / Color.red(ink.toInt())
+                assertTrue("A non-empty phase was erased at $seconds s", strength > .45f)
+                assertEquals(Color.green(ink.toInt()) * strength, Color.green(peak).toFloat(), 2f)
+                assertEquals(Color.blue(ink.toInt()) * strength, Color.blue(peak).toFloat(), 2f)
+                if (end - cursor >= 5) {
+                    for (i in cursor + 3 until end - 3) assertEquals("At row $i", ink.toInt(), colors[i])
+                    if (cursor > 0) assertEquals(Color.BLACK, colors[cursor])
+                    if (end < card.height) assertEquals(Color.BLACK, colors[end - 1])
+                    val cap = card.top + cursor + if (cursor > 0) 1 else 0
+                    assertTrue(Color.red(bitmap.getPixel(x - 2, cap)) < Color.red(bitmap.getPixel(x, cap)))
+                }
             }
+            cursor = end
         }
-        assertEquals(expected, colors)
-        assertNotEquals(0xFF74D6C5.toInt(), bitmap.getPixel(x, card.top - 1))
-        assertEquals(0xFF89909C.toInt(), bitmap.getPixel(x, card.bottom))
+        assertEquals(card.height, cursor)
+        assertEquals(Color.BLACK, bitmap.getPixel(x, card.top - 1))
+        assertEquals(Color.BLACK, bitmap.getPixel(x, card.bottom))
         return card.height
     }
 
@@ -109,14 +126,19 @@ class StoredTimelinePreviewTest {
             bitmap.recycle()
         }
     }
-    private fun assertTick(id: String, dashed: Boolean, bitmap: Bitmap) {
-        val tick = bounds(id)
-        val x = tick.left + 1
-        val y = tick.top + tick.height / 2
-        val line = (0 until 14).map { bitmap.getPixel(x + it, y) == Color.WHITE }
-        assertEquals(if (dashed) List(14) { it != 4 && it != 9 } else List(14) { true }, line)
-        assertNotEquals(Color.WHITE, bitmap.getPixel(x - 1, y))
-        assertNotEquals(Color.WHITE, bitmap.getPixel(x + 14, y))
+    private fun assertNode(id: String, hollow: Boolean, bitmap: Bitmap) {
+        val marker = bounds(id)
+        val x = marker.left + 8
+        val y = marker.top + marker.height / 2
+        val ink = 0xFFF5F5F5.toInt()
+        assertEquals(if (hollow) Color.BLACK else ink, bitmap.getPixel(x, y))
+        for (side in listOf(-1, 1)) {
+            // A hollow stop must still have ink on both sides. The old 14 dp dash is gone.
+            assertTrue((1..4).any { Color.red(bitmap.getPixel(x + side * it, y)) > 170 })
+            assertEquals(Color.BLACK, bitmap.getPixel(x + side * 5, y))
+            val diagonal = if (side < 0) -4 else 3
+            assertEquals(Color.BLACK, bitmap.getPixel(x + diagonal, y + diagonal))
+        }
     }
 
     private fun assertJoin(bitmap: Bitmap, before: String, after: String) {
@@ -127,11 +149,13 @@ class StoredTimelinePreviewTest {
         assertEquals(x, bounds("preview-rail:$after").left + 8)
         assertEquals(above.bottom, tick.top)
         assertEquals(below.top, tick.bottom)
-        val whiteY = tick.top + tick.height / 2 - 1
-        for (y in above.bottom until below.top) for (railX in x - 2 until x + 2) {
-            val expected = if (y == whiteY || y == whiteY + 1) Color.WHITE else 0xFF89909C.toInt()
-            assertEquals("Disconnected rail at ($railX,$y)", expected, bitmap.getPixel(railX, y))
+        assertEquals(12, tick.height)
+        for (railX in x - 2 until x + 2) {
+            assertEquals(Color.BLACK, bitmap.getPixel(railX, tick.top))
+            assertEquals(Color.BLACK, bitmap.getPixel(railX, tick.bottom - 1))
         }
+        assertNotEquals(Color.BLACK, bitmap.getPixel(x, above.bottom - 2))
+        assertNotEquals(Color.BLACK, bitmap.getPixel(x, below.top + 2))
     }
 
     private fun fieldHeader(): List<Int> {
@@ -226,12 +250,12 @@ class StoredTimelinePreviewTest {
         }
         val folded = capture()
         val foldedHeight = assertFieldRail(folded)
-        assertTick("preview-end:field", false, folded)
-        assertTick("preview-end:sketch", true, folded)
+        assertNode("preview-end:field", false, folded)
+        assertNode("preview-end:sketch", true, folded)
         assertJoin(folded, "field", "sketch")
         val unknown = bounds("preview-card:sketch")
         val unknownX = bounds("preview-rail:sketch").left + 8
-        assertTrue((unknown.top until unknown.bottom).all { folded.getPixel(unknownX, it) == 0xFF89909C.toInt() })
+        assertTrue((unknown.top + 2 until unknown.bottom - 2).all { folded.getPixel(unknownX, it) == 0xFF89909C.toInt() })
         val closing = bounds("preview-end:sketch")
         assertEquals(Color.BLACK, folded.getPixel(unknownX, closing.bottom - 1))
 
@@ -252,7 +276,7 @@ class StoredTimelinePreviewTest {
         val opened = capture()
         val openedHeight = assertFieldRail(opened)
         assertTrue("A native intermediate frame uses the moving card bounds", halfwayHeight in (foldedHeight + 1) until openedHeight)
-        assertTick("preview-end:field", false, opened)
+        assertNode("preview-end:field", false, opened)
         assertJoin(opened, "field", "sketch")
         assertEquals(foldedHeader, fieldHeader())
         val steps = listOf("field-attempt1", "field-thought", "field-call", "field-attempt2", "field-reply")
@@ -344,12 +368,13 @@ class StoredTimelinePreviewTest {
         awaitTag("page-match:atlas")
         tag("page-match:atlas").assertIsDisplayed()
         val first = capture()
-        assertTick("preview-opening:atlas", false, first)
-        assertTick("preview-end:atlas", true, first)
+        assertNode("preview-opening:atlas", false, first)
+        assertNode("preview-end:atlas", true, first)
         assertJoin(first, "atlas", "field")
         val opening = bounds("preview-opening:atlas")
         assertEquals(Color.BLACK, first.getPixel(opening.left + 8, opening.top))
-        assertEquals(0xFF89909C.toInt(), first.getPixel(opening.left + 8, opening.bottom - 1))
+        assertEquals(Color.BLACK, first.getPixel(opening.left + 8, opening.bottom - 1))
+        assertEquals(0xFF88C4E8.toInt(), first.getPixel(opening.left + 8, opening.bottom + 2))
         first.recycle()
         editor.performTextReplacement("is:attempt turn:1")
         awaitTag("page-match:atlas-attempt")

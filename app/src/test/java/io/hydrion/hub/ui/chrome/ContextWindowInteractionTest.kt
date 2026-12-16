@@ -1498,6 +1498,8 @@ class ContextWindowInteractionTest {
         publishSampleTurns()
         val header = tag("floating-header").fetchSemanticsNode().boundsInWindow
         tag("message-timeline").performScrollToKey("axis-a1")
+        screen.onNode(hasAnyAncestor(hasTestTag("message-turn-axis-a1")) and hasText("Show 2 more steps"))
+            .performScrollTo().performClick()
         screen.onNode(hasText("read_file") and hasClickAction()).performScrollTo().performClick()
         tag("turn-action-sheet").assertIsDisplayed()
         screen.onNode(hasAnyAncestor(hasTestTag("turn-action-sheet")) and hasText("fixture petals", substring = true),
@@ -1532,13 +1534,22 @@ class ContextWindowInteractionTest {
             val x = (before.left + 8 * screen.density.density).roundToInt()
             val pixels = screen.runOnIdle { screen.activity.window.decorView.drawToBitmap() }
             try {
-                val ink = (divider.top.toInt() - 1..divider.bottom.roundToInt()).map { pixels.getPixel(x, it) }
-                // These calls have no measured phase intervals. The joint crosses one neutral rail.
-                assertEquals(setOf(0xFF89909C.toInt(), android.graphics.Color.WHITE), ink.toSet())
-                assertEquals(android.graphics.Color.WHITE, pixels.getPixel(x, divider.center.y.toInt()))
+                // The neutral tracks and completed node share one axis, separated by breathing room.
+                val y = divider.center.y.roundToInt()
+                val density = screen.density.density
+                val neutral = 0xFF89909C.toInt()
+                assertEquals(neutral, pixels.getPixel(x, (before.bottom - 4 * density).toInt()))
+                assertEquals(neutral, pixels.getPixel(x, (after.top + 4 * density).toInt()))
+                assertEquals(0xFFF5F5F5.toInt(), pixels.getPixel(x, y))
+                for (side in listOf(-1, 1)) {
+                    val outside = (side * 5 * density).roundToInt()
+                    assertEquals(android.graphics.Color.BLACK, pixels.getPixel(x, y + outside))
+                    assertEquals(android.graphics.Color.BLACK, pixels.getPixel(x + outside, y))
+                }
             } finally { pixels.recycle() }
         }
         checkJoint()
+        navigationFrame("timeline-stops")
         tag("preview-toggle:$firstId").performClick()
         val previous = screen.onNode(hasContentDescription("Previous version") and hasAnyAncestor(first), useUnmergedTree = true)
         previous.performClick()

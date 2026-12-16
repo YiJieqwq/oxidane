@@ -15,13 +15,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -47,15 +47,6 @@ private val railWidth = 4.dp
 
 private fun DrawScope.railCenter() = if (layoutDirection == LayoutDirection.Ltr) 8.dp.toPx() else size.width - 8.dp.toPx()
 
-// Lazy items share one visual spine. Only the two outer markers cap it.
-private fun Modifier.railSpine(first: Boolean, last: Boolean) = drawBehind {
-    val halfMarker = markerBand.roundToPx() / 2f
-    val top = if (first) halfMarker else 0f
-    val bottom = if (last) size.height - halfMarker else size.height
-    val width = railWidth.toPx()
-    drawRect(neutralInk, Offset(railCenter() - width / 2, top), Size(width, bottom - top))
-}
-
 internal fun PhaseInk?.color(): Color = when (this) {
     PhaseInk.CONNECTION -> Color(0xFF74D6C5)
     PhaseInk.REASONING -> Color(0xFFBCA2EB)
@@ -64,30 +55,43 @@ internal fun PhaseInk?.color(): Color = when (this) {
     PhaseInk.OTHER, null -> neutralInk
 }
 
-private fun Modifier.cardRail(card: StoredTurnCard) = drawWithCache {
+// Each segment stays within its recorded interval. Reserve up to 1 dp on each
+// side of a split and shrink the gap before sacrificing a short observation.
+internal fun DrawScope.railSegment(x: Float, start: Float, end: Float, color: Color,
+    insetStart: Boolean = false, insetEnd: Boolean = false) {
+    if (end <= start) return
+    val gap = minOf(1.dp.toPx(), ((end - start - 1f) / 2).coerceAtLeast(0f))
+    val top = if (insetStart) start + gap else start
+    val bottom = if (insetEnd) end - gap else end
     val width = railWidth.toPx()
-    val x = if (layoutDirection == LayoutDirection.Ltr) 8.dp.toPx() - width / 2 else size.width - 8.dp.toPx() - width / 2
-    onDrawBehind {
-        if (card.railBands.isNotEmpty()) {
-            for (band in card.railBands) {
-                val top = (band.from * size.height).roundToInt().toFloat()
-                val bottom = (band.to * size.height).roundToInt().toFloat()
-                drawRect(band.ink.color(), Offset(x, top), Size(width, bottom - top))
-            }
-        } else drawRect(neutralInk, Offset(x, 0f), Size(width, size.height))
+    val radius = minOf(width, bottom - top) / 2
+    drawRoundRect(color, Offset(x - width / 2, top), Size(width, bottom - top), CornerRadius(radius))
+}
+
+internal fun DrawScope.railNode(point: Offset, radius: Float, ink: Color, complete: Boolean) {
+    if (complete) drawCircle(ink, radius, point)
+    else {
+        val stroke = radius * .5f
+        drawCircle(ink, radius - stroke / 2, point, style = Stroke(stroke))
+    }
+}
+
+private fun Modifier.cardRail(card: StoredTurnCard) = drawBehind {
+    val x = railCenter()
+    if (card.railBands.isEmpty()) railSegment(x, 0f, size.height, neutralInk)
+    else for (band in card.railBands) {
+        railSegment(x, (band.from * size.height).roundToInt().toFloat(),
+            (band.to * size.height).roundToInt().toFloat(), band.ink.color(),
+            insetStart = band.from > 0, insetEnd = band.to < 1)
     }
 }
 
 @Composable
-private fun DividerTick(stroke: DividerStroke, tag: String) {
+private fun RailStop(stroke: DividerStroke, tag: String, endpoint: Boolean) {
+    val ink = MaterialTheme.colorScheme.onBackground
     Canvas(Modifier.fillMaxWidth().height(markerBand).testTag(tag)) {
-        val center = railCenter()
-        val left = center - 7.dp.toPx()
-        val top = (size.height - 2.dp.toPx()) / 2
-        if (stroke == DividerStroke.SOLID) drawRect(Color.White, Offset(left, top), Size(14.dp.toPx(), 2.dp.toPx()))
-        else for (start in listOf(0, 5, 10)) {
-            drawRect(Color.White, Offset(left + start.dp.toPx(), top), Size(4.dp.toPx(), 2.dp.toPx()))
-        }
+        railNode(Offset(railCenter(), center.y), (if (endpoint) 4.dp else 3.dp).toPx(), ink,
+            complete = stroke == DividerStroke.SOLID)
     }
 }
 
@@ -96,10 +100,10 @@ internal fun RecordedTurnRow(card: StoredTurnCard, expanded: Boolean, version: S
     showRecordedStatus: Boolean = false, onSelect: (Int) -> Unit, toggle: () -> Unit) {
     val id = card.turn.id
     val dividers = turnDividers(first, card.outcome)
-    Column(Modifier.fillMaxWidth().railSpine(first, last)) {
-        dividers.opening?.let { DividerTick(it, "preview-opening:$id") }
+    Column(Modifier.fillMaxWidth()) {
+        dividers.opening?.let { RailStop(it, "preview-opening:$id", endpoint = true) }
         PreviewTurnCard(card, expanded, version, showRecordedStatus, onSelect, toggle)
-        DividerTick(dividers.closing, "preview-end:$id")
+        RailStop(dividers.closing, "preview-end:$id", endpoint = last)
     }
 }
 

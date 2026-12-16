@@ -8,7 +8,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -130,37 +129,42 @@ internal fun RecordedRailNavigator(thread: String, page: RecordedPage, zone: Zon
 private fun FullRecordedRail(range: LongRange, cards: List<StoredTurnCard>, landmarks: List<RailLandmark>,
     dense: Boolean, modifier: Modifier) {
     val background = MaterialTheme.colorScheme.background
+    val ink = MaterialTheme.colorScheme.onBackground
     val loadedNumbers = remember(cards) { cards.mapNotNull { it.turn.number }.toSet() }
     Canvas(modifier.testTag("timeline-full-rail")) {
         // Cover the local spine, leaving card contents and hit regions in place.
         drawRect(background)
-        val width = 4.dp.toPx()
-        val x = center.x - width / 2
         val slot = (size.height / (range.last - range.first + 1.0)).toFloat()
-        drawRect(PhaseInk.OTHER.color(), Offset(x, 0f), Size(width, size.height))
-        fun tick(y: Float, complete: Boolean) {
-            val left = center.x - 7.dp.toPx()
-            if (complete) drawRect(Color.White, Offset(left, y), Size(14.dp.toPx(), 1.dp.toPx()))
-            else for (start in listOf(0, 5, 10)) drawRect(Color.White, Offset(left + start.dp.toPx(), y), Size(4.dp.toPx(), 1.dp.toPx()))
+        val radius = minOf(4.dp.toPx(), size.height / 4, if (dense) size.height else slot / 3)
+        val inner = minOf(3.dp.toPx(), slot * .3f)
+        fun stop(y: Float, r: Float, complete: Boolean) {
+            val point = Offset(center.x, y.coerceIn(r, size.height - r))
+            // Leave air around the node without changing the lookup positions.
+            drawCircle(background, r * 1.5f, point)
+            railNode(point, r, ink, complete)
         }
         fun boundary(number: Long, complete: Boolean) {
             if (!dense || number == range.last) {
-                val y = size.height * range.position(number).toFloat() + slot - 1.dp.toPx()
-                tick(y.coerceIn(0f, (size.height - 1.dp.toPx()).coerceAtLeast(0f)), complete)
+                val y = size.height * range.position(number).toFloat() + slot
+                stop(y, if (number == range.last) radius else inner, complete)
             }
         }
+
+        railSegment(center.x, 0f, size.height, PhaseInk.OTHER.color())
         for (card in cards) {
             val number = card.turn.number ?: continue
+            if (card.railBands.isEmpty()) continue
             val top = size.height * range.position(number).toFloat()
+            drawRect(background, Offset(0f, top), Size(size.width, slot))
             for (band in card.railBands) {
-                drawRect(band.ink.color(), Offset(x, top + slot * band.from.toFloat()),
-                    Size(width, slot * (band.to - band.from).toFloat()))
+                railSegment(center.x, top + slot * band.from.toFloat(), top + slot * band.to.toFloat(),
+                    band.ink.color(), insetStart = band.from > 0, insetEnd = band.to < 1)
             }
         }
         for (mark in landmarks) {
             if (mark.point.number !in loadedNumbers) boundary(mark.point.number, mark.complete)
         }
         for (card in cards) card.turn.number?.let { boundary(it, card.outcome == Outcome.COMPLETED) }
-        tick(0f, true)
+        stop(0f, radius, complete = true)
     }
 }
