@@ -361,6 +361,10 @@ class ReplyBubbleInteractionTest {
         val msg = question.copy(text = "", attachments = listOf(file))
         val vm = open(initial = usageChat(answer).copy(messages = listOf(msg, answer)))
         screen.onNodeWithTag("message-user-bubble").assertDoesNotExist()
+        screen.onNodeWithContentDescription(label(R.string.turn_copy)).assertIsNotEnabled()
+        for (res in listOf(R.string.turn_edit, R.string.turn_resend, R.string.turn_more)) {
+            screen.onNodeWithContentDescription(label(res)).assertIsEnabled()
+        }
         screen.onNodeWithText(file.name).performScrollTo().performTouchInput { longClick() }
         screen.onNodeWithTag("turn-action-sheet").assertIsDisplayed()
         screen.onNodeWithText(label(R.string.turn_copy)).assertDoesNotExist()
@@ -371,6 +375,49 @@ class ReplyBubbleInteractionTest {
             assertNull(shadowOf(screen.activity).peekNextStartedActivity())
             assertEquals(msg.attachments, vm.state.value.current.messages.first().attachments)
         }
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
+    fun messageToolbarCopiesEditsAndConfirmsBeforeAnyResend() {
+        val vm = open(initial = usageChat(answer))
+        val old = vm.state.value.current.messages
+        val user = hasAnyAncestor(hasTestTag("turn-actions-" + question.id))
+        fun press(id: Int) = screen.onNode(user and hasContentDescription(label(id)))
+            .assertIsEnabled().performTouchInput { click() }
+        press(R.string.turn_copy)
+        val clipboard = screen.activity.getSystemService(ClipboardManager::class.java)
+        screen.runOnIdle { assertEquals(question.text, clipboard.primaryClip!!.getItemAt(0).text.toString()) }
+        fun cancelEditor() {
+            screen.onNode(hasSetTextAction() and hasText(question.text)).assertIsDisplayed()
+            confirm(R.string.settings_cancel)
+        }
+        press(R.string.turn_edit)
+        cancelEditor()
+        val bubble = screen.onNodeWithTag("message-user-bubble")
+        bubble.performTouchInput { click() }
+        cancelEditor()
+        bubble.performTouchInput { longClick() }
+        tap(R.string.turn_edit)
+        cancelEditor()
+        press(R.string.turn_resend)
+        screen.onNode(isDialog()).assertExists()
+        confirm(R.string.settings_cancel)
+        press(R.string.turn_more)
+        screen.onNodeWithTag("turn-action-sheet").assertIsDisplayed()
+        tap(R.string.turn_copy)
+        assertEquals(old, screen.runOnIdle { vm.state.value.current.messages })
+    }
+
+    @Test fun aLongBylineLeavesRoomForTheClockAndVersionControlsAtLargeScale() {
+        val reply = answer.copy(model = "Lighthouse Observatory · " + "long model name ".repeat(8))
+        open(width = 224.dp, fontScale = 1.6f, initial = usageChat(reply, reply.copy(text = "Other")))
+        val clock = screen.onNodeWithTag("turn-time-" + reply.id, true).assertIsDisplayed()
+        val long = screen.onNodeWithText(reply.model, useUnmergedTree = true)
+        assertTrue(layoutOf(long).isLineEllipsized(0))
+        assertTrue(long.getUnclippedBoundsInRoot().right <= clock.getUnclippedBoundsInRoot().left)
+        assertTrue(clock.getUnclippedBoundsInRoot().right <= 224.dp - 20.dp)
+        screen.onNodeWithContentDescription(label(R.string.turn_next)).performClick()
+        screen.onNodeWithText("Other").assertIsDisplayed()
     }
 
     @Test fun userLongPressCopiesTheOriginalTextAndClosesTheMenu() {
@@ -554,10 +601,23 @@ class ReplyBubbleInteractionTest {
                 val user = msg.role == Role.User
                 val avatarTag = if (user) "turn-user-avatar" else "turn-assistant-avatar"
                 val bylineText = if (user) name else msg.model
-                node(hasTestTag(avatarTag)).assertDoesNotExist()
-                node(hasText(bylineText)).assertDoesNotExist()
-                node(hasTestTag("turn-time-${msg.id}")).assertDoesNotExist()
-                if (user) node(hasTestTag("turn-actions-${msg.id}")).assertDoesNotExist()
+                val face = node(hasTestTag(avatarTag)).assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+                val title = node(hasText(bylineText)).assertIsDisplayed()
+                val headingBounds = title.fetchSemanticsNode().boundsInWindow
+                val stamp = node(hasTestTag("turn-time-" + msg.id)).assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+                near(24f, face.width)
+                near(24f, face.height)
+                near(0f, face.center.y - stamp.center.y)
+                near(8f, if (user) face.left - headingBounds.right else headingBounds.left - face.right)
+                if (user) {
+                    assertTrue(stamp.right < headingBounds.left)
+                    val keys = listOf(R.string.turn_copy, R.string.turn_edit, R.string.turn_resend, R.string.turn_more)
+                    val row = node(hasTestTag("turn-actions-" + msg.id)).assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+                    val positions = keys.map { node(hasContentDescription(label(it))).fetchSemanticsNode().boundsInWindow }
+                    positions.zipWithNext().forEach { (a, b) -> near(34f, b.left - a.left) }
+                    assertTrue(row.top >= node(hasTestTag("message-user-bubble")).fetchSemanticsNode().boundsInWindow.bottom)
+                    assertTrue(positions.last().right <= row.right)
+                } else assertTrue(stamp.left > headingBounds.right)
                 val text = if (user) msg.text else response
                 val layout = textLayout(text)
                 assertChatTextStyle(layout.layoutInput.style, weight = 380)
@@ -582,10 +642,11 @@ class ReplyBubbleInteractionTest {
                 }
                 if (user) node(hasTestTag("message-user-bubble")).performTouchInput { longClick() }
                 else node(hasContentDescription(label(R.string.turn_more_reply))).performTouchInput { click() }
-                val avatar = screen.onNodeWithTag(avatarTag, true).assertIsDisplayed().fetchSemanticsNode().boundsInWindow
-                val byline = screen.onNodeWithText(bylineText, useUnmergedTree = true).assertIsDisplayed()
+                val sheet = hasAnyAncestor(hasTestTag("turn-action-sheet"))
+                val avatar = screen.onNode(sheet and hasTestTag(avatarTag), true).assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+                val byline = screen.onNode(sheet and hasText(bylineText), true).assertIsDisplayed()
                 val bylineBox = byline.fetchSemanticsNode().boundsInWindow
-                val time = screen.onNodeWithTag("turn-time-${msg.id}", true).assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+                val time = screen.onNode(sheet and hasTestTag("turn-time-" + msg.id), true).assertIsDisplayed().fetchSemanticsNode().boundsInWindow
                 assertEquals(500, layoutOf(byline).layoutInput.style.fontWeight?.weight)
                 near(24f, avatar.width)
                 near(24f, avatar.height)
@@ -784,8 +845,10 @@ class ReplyBubbleInteractionTest {
         screen.runOnIdle { vm.openConversation(recorded.id) }
         fun action(id: Int) = screen.onNodeWithContentDescription(label(id)).getUnclippedBoundsInRoot()
         val timeline = screen.onNodeWithTag("message-timeline").getUnclippedBoundsInRoot()
-        screen.onNodeWithTag("turn-assistant-avatar", true).assertDoesNotExist()
-        screen.onNodeWithText(recorded.messages.last().model, useUnmergedTree = true).assertDoesNotExist()
+        val face = screen.onNodeWithTag("turn-assistant-avatar", true).getUnclippedBoundsInRoot()
+        val name = screen.onNodeWithText(recorded.messages.last().model, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertEquals(24.dp, face.right - face.left)
+        assertEquals(face.right + 8.dp, name.left)
         val body = screen.onNodeWithTag("message-assistant-body").getUnclippedBoundsInRoot()
         val copy = action(R.string.turn_copy_reply)
         val retry = action(R.string.turn_retry)
@@ -799,8 +862,9 @@ class ReplyBubbleInteractionTest {
         assertEquals(copy.left, usage.left)
         assertTrue(token.right <= timeline.right - 20.dp)
         more()
-        val avatar = screen.onNodeWithTag("turn-assistant-avatar", true).getUnclippedBoundsInRoot()
-        val byline = screen.onNodeWithText(recorded.messages.last().model, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val sheet = hasAnyAncestor(hasTestTag("turn-action-sheet"))
+        val avatar = screen.onNode(sheet and hasTestTag("turn-assistant-avatar"), true).getUnclippedBoundsInRoot()
+        val byline = screen.onNode(sheet and hasText(recorded.messages.last().model), true).getUnclippedBoundsInRoot()
         assertEquals(24.dp, avatar.right - avatar.left)
         assertEquals(avatar.right + 8.dp, byline.left)
         val first = screen.onNode(hasText(label(R.string.turn_select_copy)) and hasClickAction()).getUnclippedBoundsInRoot()

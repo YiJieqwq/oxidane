@@ -203,7 +203,8 @@ fun MessageList(
                     }
                     if (msg.role == Role.User) {
                         UserTurn(msg, state.current, needle, vm, state.isGenerating, open)
-                    } else AssistantTurn(msg, state.current, needle, vm, state.isGenerating, open)
+                    } else AssistantTurn(msg, state.current, needle, vm, state.isGenerating,
+                        state.assistants.find { it.id == state.current.assistantId }, open)
                 }
             }
             item(key = "timeline-bottom") { Spacer(Modifier.height(1.dp)) }
@@ -278,6 +279,7 @@ internal fun UserTurn(msg: Message, chat: Conversation, query: String, vm: HubVi
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(if (mode == Mode.Chat) 8.dp else 0.dp)) {
         if (mode == Mode.Chat) {
+            MessageHeader(msg, null)
             val more = { open(msg, TurnSheet.More) }
             if (msg.attachments.isNotEmpty()) {
                 Column(Modifier.padding(start = 24.dp), horizontalAlignment = Alignment.End,
@@ -292,11 +294,7 @@ internal fun UserTurn(msg: Message, chat: Conversation, query: String, vm: HubVi
                     onLongClickLabel = stringResource(R.string.turn_more), onLongClick = more
                 ))
             }
-            chat.versions[msg.id]?.let { group ->
-                ReplyVersionSwitcher(group.selected, group.others.size + 1, enabled = !busy) { index ->
-                    vm.chooseMessageVersion(msg.id, index)
-                }
-            }
+            ChatTurnActions(msg, chat, vm, busy, open)
         } else {
             UserBubble(msg, query, mode)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -380,24 +378,40 @@ internal fun ReplyAvatar(msg: Message, assistant: LocalAssistant?, size: Dp, mod
 }
 
 @Composable
-internal fun RowScope.TurnAuthor(msg: Message, assistant: LocalAssistant?) {
+private fun MessageHeader(msg: Message, assistant: LocalAssistant?) {
+    val align = if (msg.role == Role.User) Alignment.End else Alignment.Start
+    Row(Modifier.fillMaxWidth().testTag("turn-header-" + msg.id), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp, align)) {
+        TurnAuthor(msg, assistant, inChat = true)
+    }
+}
+
+@Composable
+internal fun RowScope.TurnAuthor(msg: Message, assistant: LocalAssistant?, inChat: Boolean = false) {
+    // In the transcript the names hug their avatars. Keep time readable when a name is long.
+    val byline = Modifier.weight(1f, fill = !inChat)
     if (msg.role == Role.User) {
         val context = LocalContext.current
         val profile by remember(context) { LocalProfileStore.shared(context).profile }.collectAsState()
         val primary = MaterialTheme.colorScheme.primary
-        ProfileAvatar(profile, Modifier.size(24.dp).testTag("turn-user-avatar"), primary.copy(alpha = .1f)) {
-            Icon(painterResource(R.drawable.lucide_user), null, Modifier.size(14.dp), tint = primary)
+        @Composable fun avatar() {
+            ProfileAvatar(profile, Modifier.size(24.dp).testTag("turn-user-avatar"), primary.copy(alpha = .1f)) {
+                Icon(painterResource(R.drawable.lucide_user), null, Modifier.size(14.dp), tint = primary)
+            }
         }
-        TurnByline(profile.name.ifBlank { stringResource(R.string.drawer_you) }, Modifier.weight(1f))
+        if (inChat) TurnTimestamp(msg) else avatar()
+        TurnByline(profile.name.ifBlank { stringResource(R.string.drawer_you) }, byline)
+        if (inChat) avatar() else TurnTimestamp(msg)
     } else {
         ReplyAvatar(msg, assistant, 24.dp, Modifier.testTag("turn-assistant-avatar"))
-        TurnByline(assistant.personalized()?.name ?: msg.model.ifBlank { "HydrionHub" }, Modifier.weight(1f))
+        TurnByline(assistant.personalized()?.name ?: msg.model.ifBlank { "HydrionHub" }, byline)
+        TurnTimestamp(msg)
     }
 }
 
 @Composable
 internal fun AssistantTurn(msg: Message, chat: Conversation, query: String, vm: HubViewModel, busy: Boolean,
-    open: (Message, TurnSheet) -> Unit) {
+    assistant: LocalAssistant? = null, open: (Message, TurnSheet) -> Unit) {
     val mode = chat.mode
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(horizontal = if (mode == Mode.Chat) assistantTextInset else 0.dp),
@@ -409,7 +423,7 @@ internal fun AssistantTurn(msg: Message, chat: Conversation, query: String, vm: 
                 style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             Text(messageTime(msg.createdAt), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             ImageMessageActions(msg, vm, busy)
-        }
+        } else MessageHeader(msg, assistant)
         if (mode == Mode.Image && msg.thought.isNotBlank()) {
             val thinking = msg.remoteModel != null && msg.status.isActive && msg.text.isEmpty()
             var chosenExpansion by rememberSaveable(msg.id, query) { mutableStateOf<Boolean?>(null) }
@@ -455,7 +469,7 @@ internal fun AssistantTurn(msg: Message, chat: Conversation, query: String, vm: 
             }
             Generation.Completed -> Unit
         }
-        if (mode == Mode.Chat && !msg.status.isActive) ReplyActions(msg, chat, vm, busy, open)
+        if (mode == Mode.Chat && !msg.status.isActive) ChatTurnActions(msg, chat, vm, busy, open)
     }
 }
 

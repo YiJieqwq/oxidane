@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -110,30 +111,35 @@ private fun SheetAction(id: Int, @DrawableRes icon: Int, enabled: Boolean = true
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ReplyActions(msg: Message, chat: Conversation, vm: HubViewModel, busy: Boolean,
+internal fun ChatTurnActions(msg: Message, chat: Conversation, vm: HubViewModel, busy: Boolean,
     open: (Message, TurnSheet) -> Unit) {
+    val user = msg.role == Role.User
     val copyText = rememberPlainTextCopier(R.string.turn_text_copied)
     val group = chat.versions[msg.id]
     Column(Modifier.fillMaxWidth()) {
         FlowRow(Modifier.fillMaxWidth().testTag("turn-actions-${msg.id}").alpha(.72f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, if (user) Alignment.End else Alignment.Start),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (msg.text.isNotBlank()) {
-                TurnIcon(R.drawable.lucide_copy, R.string.turn_copy_reply) { copyText(msg.text) }
+            if (user || msg.text.isNotBlank()) {
+                TurnIcon(R.drawable.lucide_copy, if (user) R.string.turn_copy else R.string.turn_copy_reply,
+                    enabled = msg.text.isNotBlank()) { copyText(msg.text) }
             }
-            TurnIcon(R.drawable.lucide_refresh_cw, R.string.turn_retry,
+            if (user) TurnIcon(R.drawable.lucide_pencil, R.string.turn_edit, !busy) { open(msg, TurnSheet.Edit) }
+            TurnIcon(R.drawable.lucide_refresh_cw, if (user) R.string.turn_resend else R.string.turn_retry,
                 !busy && chat.canRetryChatMessage(msg)) { open(msg, TurnSheet.Retry) }
-            TurnIcon(R.drawable.lucide_ellipsis, R.string.turn_more_reply) { open(msg, TurnSheet.More) }
+            TurnIcon(R.drawable.lucide_ellipsis, if (user) R.string.turn_more else R.string.turn_more_reply) {
+                open(msg, TurnSheet.More)
+            }
             if (group != null) ReplyVersionSwitcher(group.selected, group.others.size + 1, enabled = !busy) { index ->
                 vm.chooseMessageVersion(msg.id, index)
             }
         }
-        ReplyUsageButton(msg, Modifier.testTag("turn-usage-row-${msg.id}"))
+        if (!user) ReplyUsageButton(msg, Modifier.testTag("turn-usage-row-${msg.id}"))
     }
 }
 
 @Composable
-private fun TurnTimestamp(msg: Message) {
+internal fun TurnTimestamp(msg: Message) {
     val fullDate = messageTime(msg.createdAt, includeDate = true)
     Text(messageTime(msg.createdAt), Modifier.testTag("turn-time-${msg.id}").semantics { contentDescription = fullDate },
         style = MaterialTheme.typography.labelSmall, fontSize = 11.sp, letterSpacing = 0.sp,
@@ -246,7 +252,6 @@ internal fun ChatTurnOverlay(msg: Message, chat: Conversation, vm: HubViewModel,
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TurnAuthor(msg, assistant)
-                    TurnTimestamp(msg)
                 }
                 if (user) SheetGroup {
                     if (msg.text.isNotBlank()) {
@@ -347,7 +352,10 @@ internal fun ChatTurnOverlay(msg: Message, chat: Conversation, vm: HubViewModel,
             var issue by remember(chat.id, msg.id, sheet, input) { mutableStateOf<String?>(null) }
             val dismiss = { scope.coroutineContext.cancelChildren(); close() }
             val valid = !busy && !preparing && (input.isNotBlank() || msg.attachments.isNotEmpty())
-            AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.turn_edit)) },
+            // Let Material size the editor once. Platform wrap-content sizing can keep
+            // remeasuring the dialog when the actions and the editor disagree on width.
+            AlertDialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false),
+                modifier = Modifier.padding(horizontal = 16.dp), title = { Text(stringResource(R.string.turn_edit)) },
                 text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = input, onValueChange = { input = it }, enabled = !preparing, minLines = 2, maxLines = 8,
                         textStyle = if (chat.mode == Mode.Chat) LocalTextStyle.current.forChatText()
