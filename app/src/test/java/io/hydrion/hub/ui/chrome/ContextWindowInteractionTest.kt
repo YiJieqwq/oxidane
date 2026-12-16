@@ -959,6 +959,8 @@ class ContextWindowInteractionTest {
         tag("context-part-Unattributed").assertDoesNotExist()
         for (key in listOf("Free", "Messages", "Tools", "Skills", "System", "Memory", "Search", "Attachments")) {
             tag("context-part-" + key).assert(hasStateDescription(screen.activity.getString(R.string.context_unmeasured)))
+            screen.onAllNodes(hasAnyAncestor(hasTestTag("context-part-" + key)) and hasText("—"),
+                useUnmergedTree = true).assertCountEquals(1)
         }
         tag("profile-history-estimate").assertExists()
         navigationFrame("profile-unmeasured")
@@ -999,7 +1001,13 @@ class ContextWindowInteractionTest {
         }
         navigationFrame("profile-estimate")
         tag("profile-manage-context").performScrollTo().performTouchInput { click() }
-        tag("profile-context-clear").performScrollTo()
+        tag("thread-profile").performTouchInput {
+            down(percentOffset(.65f, .72f))
+            moveTo(percentOffset(.65f, .43f), 280)
+            advanceEventTime(240)
+            up()
+        }
+        tag("profile-context-clear").assertIsDisplayed()
         navigationFrame("profile-manage-estimate")
         screen.runOnIdle { reading.value = reading.value.copy(reported = TokenUsage(inputTokens = 230)) }
         for (part in listOf("Messages", "Tools", "System")) tag("context-part-" + part).assertDoesNotExist()
@@ -1455,6 +1463,34 @@ class ContextWindowInteractionTest {
         tag("timeline-rail").assertDoesNotExist()
         tag("timeline-rail-mode").assertDoesNotExist()
         tag("page-search-count").assertTextEquals("0")
+    }
+
+    @Test fun findInConversationRevealsAFoldedToolWithoutForgettingTheOpenedThoughtGroup() {
+        openFixture("axis-thread-long-0123456789-1234567890")
+        val list = tag("message-timeline")
+        list.performScrollToKey("axis-a1")
+        val turn = hasAnyAncestor(hasTestTag("message-turn-axis-a1"))
+        fun firstStep() = screen.onNode(turn and hasTestTag("step-thought-header:0"))
+        fun tools() = screen.onNode(turn and hasText("Show 2 more steps"))
+        fun readFile() = screen.onNode(turn and hasText("read_file") and hasClickAction())
+        screen.onNode(turn and hasText("Show 1 more step")).performScrollTo().performClick()
+        firstStep().assertExists()
+        tools().assertExists()
+        readFile().assertDoesNotExist()
+        tag("header-more").performTouchInput { click() }
+        screen.onNode(hasText(screen.activity.getString(R.string.header_find)) and hasAnyAncestor(isPopup()))
+            .performTouchInput { click() }
+        tag("chat-find-editor").performTextReplacement("read_file")
+        screen.onNodeWithText("1/1").assertIsDisplayed()
+        readFile().assertIsDisplayed()
+        firstStep().assertExists()
+        screen.onNodeWithContentDescription("关闭查找").performTouchInput { click() }
+        list.performScrollToKey("axis-a1")
+        readFile().assertDoesNotExist()
+        tools().assertExists()
+        firstStep().assertExists()
+        screen.onNode(turn and hasText("Collapse")).performClick()
+        firstStep().assertDoesNotExist()
     }
 
     @Test fun recordedTurnCardsKeepTheToolBetweenCompactBodyStepsAndOneContinuousAxis() {

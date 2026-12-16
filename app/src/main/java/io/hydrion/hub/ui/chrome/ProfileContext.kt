@@ -54,7 +54,7 @@ internal fun ProfileContext(
             val bands = parts.mapNotNull { part ->
                 val amount = usage.count(part) ?: return@mapNotNull null
                 if (amount == 0L) return@mapNotNull null
-                val fraction = usage.share(amount)!! / maxOf(1.0, share)
+                val fraction = (usage.share(amount) ?: return@mapNotNull null) / maxOf(1.0, share)
                 UsageBand(part.name, if (part == ContextPart.Free) null else part.label,
                     amount, fraction, part.color(dark))
             }

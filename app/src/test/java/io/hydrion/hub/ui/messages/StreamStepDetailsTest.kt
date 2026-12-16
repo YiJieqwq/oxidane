@@ -258,6 +258,13 @@ class StreamStepDetailsTest : PlainChatFixture() {
         tool(0, "north")
         tool(0, "north", "North sample", complete = true)
         awaitReply { it.toolCalls.singleOrNull()?.state == ToolCallState.Completed }
+        val question = vm.state.value.current.messages.first { it.role == Role.User }
+        fun action(label: Int) = screen.onNode(hasAnyAncestor(hasTestTag("turn-actions-" + question.id)) and
+            hasContentDescription(screen.activity.getString(label))).assertIsDisplayed()
+        action(R.string.turn_copy).assertIsEnabled()
+        action(R.string.turn_edit).assertIsNotEnabled()
+        action(R.string.turn_resend).assertIsNotEnabled()
+        action(R.string.turn_more).assertIsEnabled()
         fun body(value: String, slot: Int) = sendFrame("response.output_text.delta", slot, "delta", value)
         fun single() = screen.onNodeWithText("Show 1 more step")
         fun second() = screen.onNodeWithText("Show 2 more steps")
@@ -307,6 +314,8 @@ class StreamStepDetailsTest : PlainChatFixture() {
         second().assertIsDisplayed()
         visibleTools(0)
         savePreview("both-folded")
+        action(R.string.turn_edit).assertIsEnabled()
+        action(R.string.turn_resend).assertIsEnabled()
         assertEquals(3, vm.state.value.current.messages.last().toolCalls.size)
     }
 

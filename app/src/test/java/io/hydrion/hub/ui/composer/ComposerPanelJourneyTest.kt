@@ -3105,6 +3105,9 @@ class ComposerPanelJourneyTest {
         tag("conversation-chip").performTouchInput { click() }
         fun choose(res: Int) {
             tag("profile-more").performTouchInput { click() }
+            if (res == R.string.drawer_pin && System.getenv("OXIDANE_STATUS_PREVIEW_DIR") != null) {
+                capture("profile-commands", ui.onNode(isPopup()).captureToImage().asAndroidBitmap(), "OXIDANE_STATUS_PREVIEW_DIR")
+            }
             ui.onNode(hasText(ui.activity.getString(res)) and hasAnyAncestor(isPopup()))
                 .assertIsEnabled().performTouchInput { click() }
         }

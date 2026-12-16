@@ -266,10 +266,14 @@ internal fun ContextPartRows(usage: ContextUsage, parts: List<ContextPart>, numb
             Spacer(Modifier.width(6.dp))
             Text(stringResource(part.label), Modifier.weight(1.65f), fontSize = 14.sp, lineHeight = 18.sp,
                 fontWeight = FontWeight.Medium, color = colors.onSurface)
-            Text(amount?.let(numbers::count) ?: if (compact) "—" else unknown, Modifier.weight(1f), fontSize = 13.sp, lineHeight = 17.sp,
+            // A missing measurement gets one placeholder across both numeric columns.
+            Text(amount?.let(numbers::count) ?: if (compact) "—" else unknown,
+                Modifier.weight(if (unmeasured) 1.65f else 1f), fontSize = 13.sp, lineHeight = 17.sp,
                 color = colors.onSurfaceVariant, textAlign = TextAlign.End)
-            if (portion != null || compact) Text(portion?.let(numbers::share) ?: "—", Modifier.weight(.65f).padding(start = 4.dp),
-                fontSize = 13.sp, lineHeight = 17.sp, color = colors.onSurfaceVariant, textAlign = TextAlign.End)
+            if (!unmeasured && (portion != null || compact)) {
+                Text(portion?.let(numbers::share) ?: "—", Modifier.weight(.65f).padding(start = 4.dp),
+                    fontSize = 13.sp, lineHeight = 17.sp, color = colors.onSurfaceVariant, textAlign = TextAlign.End)
+            }
         }
     }
 }

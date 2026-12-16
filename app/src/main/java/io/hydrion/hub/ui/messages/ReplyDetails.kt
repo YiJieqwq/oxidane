@@ -390,16 +390,16 @@ private fun ReplyToolChain(replyId: String, block: ReplyBlock.Chain, readings: L
     var expanded by rememberSaveable { mutableStateOf(false) }
     val hidden = remember(block.steps, followedByBody, generating, pendingSlots, calls, query, thought) {
         val limit = if (followedByBody) block.steps.size else (block.steps.size - 2).coerceAtLeast(0)
+        val watchTools = followedByBody && generating
+        if (!watchTools && pendingSlots.isEmpty() && query.isBlank()) return@remember limit
         // Never tuck an answer form, live tool or highlighted search hit behind the summary.
         (0 until limit).firstOrNull { i ->
             when (val step = block.steps[i]) {
                 is ReplyStep.Tool -> {
                     val call = calls.getValue(step.slot)
-                    step.slot in pendingSlots || (followedByBody && generating &&
+                    step.slot in pendingSlots || (watchTools &&
                         (call.state == ToolCallState.Running || call.state == ToolCallState.Requested)) ||
-                        (query.isNotBlank() && (call.name.contains(query, ignoreCase = true) ||
-                            call.arguments?.contains(query, ignoreCase = true) == true ||
-                            call.result?.contains(query, ignoreCase = true) == true))
+                        (query.isNotBlank() && call.name.contains(query, ignoreCase = true))
                 }
                 is ReplyStep.Thought -> query.isNotBlank() &&
                     thought.substring(step.start, step.end).contains(query, ignoreCase = true)
