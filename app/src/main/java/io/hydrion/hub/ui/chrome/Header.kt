@@ -40,6 +40,8 @@ import io.hydrion.hub.ui.theme.HubShapes
 import io.hydrion.hub.ui.theme.HubStyle
 import io.hydrion.hub.model.Mode
 import io.hydrion.hub.model.LocalAssistant
+import io.hydrion.hub.ui.messages.LocalMessageStyle
+import io.hydrion.hub.ui.messages.MessageTone
 import io.hydrion.hub.ui.sidebar.AssistantAvatar
 
 internal object ChatHeaderLayout {
@@ -161,8 +163,16 @@ private fun ConversationIdentity(assistant: LocalAssistant, title: String, chat:
     val gap = 6.dp
     val end = 16.dp
     val room = (available - start - avatarTarget - gap - end).coerceAtLeast(0.dp)
+    val style = LocalMessageStyle.current
+    val liveGlass = backdrop != null && style.tone == MessageTone.Dark && style.blueGlassHeader
+    val statusInk = when {
+        style.tone != MessageTone.Dark -> if (style.blueGlassHeader) Color(0xFF405F7B) else Color(0xFF555B63)
+        liveGlass -> Color(0xFFD2DFEC)
+        style.blueGlassHeader -> Color(0xFFA6B6C7)
+        else -> Color(0xFFB1B2B6)
+    }
     HeaderSurface(Modifier.widthIn(max = available).testTag("header-identity")
-        .onGloballyPositioned { window.anchor = it.boundsInRoot() }, backdrop) {
+        .onGloballyPositioned { window.anchor = it.boundsInRoot() }, backdrop, textGlass = liveGlass) {
         // Inset, avatar gutter and trailing padding belong to the same capsule.
         if (profile != null) Spacer(Modifier.matchParentSize().clearAndSetSemantics {}.enter(false))
         Row(Modifier.heightIn(min = ChatHeaderLayout.ActionSize).padding(start = start, end = end)
@@ -190,7 +200,7 @@ private fun ConversationIdentity(assistant: LocalAssistant, title: String, chat:
                         .onGloballyPositioned { profile?.title = it.boundsInRoot() }, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         fontSize = 15.sp, lineHeight = 18.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium)
                 }
-                status(room)
+                CompositionLocalProvider(LocalContentColor provides statusInk) { status(room) }
             }
         }
     }

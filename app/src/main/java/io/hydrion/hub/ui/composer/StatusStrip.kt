@@ -16,7 +16,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -39,8 +38,6 @@ import io.hydrion.hub.R
 import io.hydrion.hub.ui.PageIndicator
 import io.hydrion.hub.ui.behindToolsPage
 import io.hydrion.hub.ui.chrome.ChatHeaderLayout
-import io.hydrion.hub.ui.messages.LocalMessageStyle
-import io.hydrion.hub.ui.messages.MessageTone
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -137,12 +134,6 @@ internal fun HeaderStatus(name: String?, ready: Boolean?, connection: Connection
     val status = ready?.let { stringResource(if (it) R.string.workspace_ready else R.string.workspace_error) }
     val network = stringResource(R.string.status_connection)
     val link = stringResource(connection.state.label)
-    val style = LocalMessageStyle.current
-    val ink = when {
-        style.tone != MessageTone.Dark -> if (style.blueGlassHeader) Color(0xFF405F7B) else Color(0xFF555B63)
-        style.blueGlassHeader -> Color(0xFFA6B6C7)
-        else -> Color(0xFFB1B2B6)
-    }
     @Composable fun Modifier.target(page: Int): Modifier {
         val peek = {
             onEnter()
@@ -186,7 +177,7 @@ internal fun HeaderStatus(name: String?, ready: Boolean?, connection: Connection
     // Hand unused space back to long environment names after reserving the current state.
     val linkWidth = maxOf(minTarget, iconSpace + halfGap + textWidth(caption))
     val maxName = (budget - linkWidth).coerceAtLeast(minTarget)
-    CompositionLocalProvider(LocalContentColor provides ink, LocalTextStyle provides detail) {
+    CompositionLocalProvider(LocalTextStyle provides detail) {
         Row(panel.statusSurface(Modifier.fillMaxWidth().testTag("header-status")),
             verticalAlignment = Alignment.CenterVertically) {
             WorkspaceLabel(visibleName, ready,

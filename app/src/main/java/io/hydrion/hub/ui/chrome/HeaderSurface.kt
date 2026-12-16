@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -122,8 +123,21 @@ internal fun rememberChatBackdrop(): ChatBackdrop? {
 internal fun Modifier.glassHalo(shape: Shape, strength: Float = 1f): Modifier =
     dropShadow(shape, Shadow(radius = 9.dp, color = Color(0x1765809A), alpha = strength))
 
+// Reduce the green/magenta signal behind the two lines of type. Keep the
+// sampled luma and red-blue difference so light and warm/cool edges still pass.
+private val titleGlassFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
+    val strength = .38f
+    for (row in 0..2) {
+        // Move G towards (R + B) / 2, sharing the correction by Rec. 709 weight.
+        val shift = strength * (if (row == 1) .7152f - 1f else .7152f)
+        this[row, 0] -= shift / 2
+        this[row, 1] += shift
+        this[row, 2] -= shift / 2
+    }
+})
+
 @Composable
-internal fun BoxScope.ChatFinish(backdrop: ChatBackdrop?, shape: Shape, editor: Boolean = false) {
+internal fun BoxScope.ChatFinish(backdrop: ChatBackdrop?, shape: Shape, editor: Boolean = false, textGlass: Boolean = false) {
     val style = LocalMessageStyle.current
     val dark = style.tone == MessageTone.Dark
     val blue = style.blueGlassHeader
@@ -137,7 +151,10 @@ internal fun BoxScope.ChatFinish(backdrop: ChatBackdrop?, shape: Shape, editor: 
     // The header already clips its contents. The editor has an independent foreground surface.
     val backing = Modifier.matchParentSize()
     Box(if (editor) backing.clip(shape) else backing) {
-        if (blue) backdrop?.Sample(Modifier.matchParentSize(), editor)
+        if (blue && backdrop != null) {
+            val sample = Modifier.matchParentSize()
+            backdrop.Sample(if (textGlass) sample.graphicsLayer { colorFilter = titleGlassFilter } else sample, editor)
+        }
         Spacer(Modifier.matchParentSize().background(fill).drawWithCache {
             val rim = when {
                 // Keep the glints near opposite corners as the editor stretches.
@@ -162,7 +179,9 @@ internal fun BoxScope.ChatFinish(backdrop: ChatBackdrop?, shape: Shape, editor: 
 }
 
 @Composable
-internal fun HeaderSurface(modifier: Modifier, backdrop: ChatBackdrop?, content: @Composable BoxScope.() -> Unit) {
+internal fun HeaderSurface(
+    modifier: Modifier, backdrop: ChatBackdrop?, textGlass: Boolean = false, content: @Composable BoxScope.() -> Unit,
+) {
     val style = LocalMessageStyle.current
     val dark = style.tone == MessageTone.Dark
     val blue = style.blueGlassHeader
@@ -170,7 +189,7 @@ internal fun HeaderSurface(modifier: Modifier, backdrop: ChatBackdrop?, content:
     val halo = if (blue && dark) Modifier.glassHalo(CircleShape) else Modifier
     CompositionLocalProvider(LocalContentColor provides ink) {
         Box(modifier.then(halo).clip(CircleShape), contentAlignment = Alignment.Center) {
-            ChatFinish(backdrop, CircleShape)
+            ChatFinish(backdrop, CircleShape, textGlass = textGlass)
             content()
         }
     }
