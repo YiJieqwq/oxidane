@@ -2,6 +2,7 @@ package io.hydrion.hub.ui.chrome
 
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -16,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.exp
 
 internal val CompactProfileHeight = 208.dp
 internal val ProfileMorph = tween<Float>(250, easing = CubicBezierEasing(.42f, 0f, .58f, 1f))
@@ -28,11 +30,16 @@ internal val ProfileMorph = tween<Float>(250, easing = CubicBezierEasing(.42f, 0
 @Stable
 internal class ProfileExpansion(initiallyOpen: Boolean, private val scope: CoroutineScope) : NestedScrollConnection {
     var distancePx = 0f
+    var stretchLimitPx = 0f
+    private var overpull by mutableFloatStateOf(0f)
+    val stretchPx: Float get() = if (stretchLimitPx > 0f)
+        stretchLimitPx * (1f - exp(-overpull / (2 * stretchLimitPx))) else 0f
     var expanded by mutableStateOf(initiallyOpen)
         private set
     var fraction by mutableFloatStateOf(if (initiallyOpen) 1f else 0f)
         private set
     private var moving: Job? = null
+    private var springBack: Job? = null
     private var dragging = false
 
     private fun settle(open: Boolean) {
@@ -49,18 +56,37 @@ internal class ProfileExpansion(initiallyOpen: Boolean, private val scope: Corou
     fun expand() = settle(true)
 
     private fun drag(y: Float): Offset {
-        if (distancePx <= 0f) return Offset.Zero
+        if (distancePx <= 0f && !expanded) return Offset.Zero
         dragging = true
         // Once the portrait has sprung open, further downward motion should not
         // arrest the transition. The opposite direction can immediately take over.
         if (y > 0f && expanded && moving?.isActive == true) return Offset(0f, y)
         moving?.cancel()
         moving = null
+        springBack?.cancel()
+        // Reverse the elastic part of the drag before folding the cover. Only
+        // motion left after both have returned to zero belongs to the list.
+        var remaining = y
+        if (overpull > 0f) {
+            val used = remaining.coerceAtLeast(-overpull)
+            overpull += used
+            remaining -= used
+        }
+        if (remaining == 0f) return Offset(0f, y)
+        if (expanded && fraction == 1f && remaining > 0f) {
+            overpull += remaining
+            return Offset(0f, y)
+        }
+        if (distancePx <= 0f) {
+            settle(false)
+            return Offset(0f, y - remaining)
+        }
         val span = distancePx * if (expanded) 1f else 2f
-        val used = y.coerceAtLeast(-fraction * span)
+        val used = remaining.coerceIn(-fraction * span, (1f - fraction) * span)
         fraction = (fraction + used / span).coerceIn(0f, 1f)
+        if (expanded && remaining > used) overpull += remaining - used
         if (fraction < .33f) expanded = false else if (!expanded) expand()
-        return Offset(0f, used)
+        return Offset(0f, if (y > 0f) y else y - remaining + used)
     }
 
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
@@ -74,6 +100,13 @@ internal class ProfileExpansion(initiallyOpen: Boolean, private val scope: Corou
     fun release() {
         if (!dragging) return
         dragging = false
+        if (overpull > 0f) {
+            springBack = scope.launch {
+                animate(overpull, 0f, animationSpec = spring(dampingRatio = 1f, stiffness = 460f)) { value, _ ->
+                    overpull = value.coerceAtLeast(0f)
+                }
+            }
+        }
         settle(expanded)
     }
 

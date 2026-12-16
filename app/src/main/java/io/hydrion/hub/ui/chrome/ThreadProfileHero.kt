@@ -1,7 +1,7 @@
 package io.hydrion.hub.ui.chrome
 
+import android.os.Build
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -23,13 +24,17 @@ import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.lerp as blend
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -37,9 +42,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp as mix
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import io.hydrion.hub.R
 import io.hydrion.hub.model.LocalAssistant
 import io.hydrion.hub.ui.messages.LocalMessageStyle
@@ -54,29 +62,44 @@ import io.hydrion.hub.ui.sidebar.hasAppMark
 @Composable
 internal fun ProfileHero(
     profile: ThreadProfileState, progress: () -> Float, assistant: LocalAssistant, title: String,
-    top: Dp, side: Dp, glass: Boolean, pinned: Boolean, expansion: ProfileExpansion,
-    photo: State<Float>, onExpand: () -> Unit, configureAgent: ((AssistantTab) -> Unit)?, onSubagents: () -> Unit,
+    top: Dp, side: Dp, glass: Boolean, collapse: ProfileCollapse, expansion: ProfileExpansion,
+    photo: State<Float>, navigationOnCover: Boolean, onExpand: () -> Unit,
+    configureAgent: ((AssistantTab) -> Unit)?, onSubagents: () -> Unit,
 ) {
     val wide = photo.value
     val cover = wide > 0f
     val colors = MaterialTheme.colorScheme
     val ink = blend(colors.onSurface, Color.White, wide)
-    val sub = blend(colors.onSurfaceVariant, Color(0xD9FFFFFF), wide)
     val density = LocalDensity.current
     var origin by remember { mutableStateOf(Offset.Zero) }
-    BoxWithConstraints(Modifier.fillMaxWidth().onGloballyPositioned { origin = it.positionInRoot() }
-        .testTag("profile-hero")) {
+    var centerX by remember { mutableFloatStateOf(0f) }
+    val cutout = WindowInsets.cutoutPath?.getBounds()
+    BoxWithConstraints(Modifier.fillMaxWidth().zIndex(1f).testTag("profile-hero")
+        .offset { IntOffset(0, collapse.squeeze) }
+        .onGloballyPositioned {
+            origin = it.positionInRoot() + Offset(0f, collapse.consumed.toFloat())
+            centerX = it.positionInWindow().x + it.size.width / 2f
+        }) {
         val pull = expansion.fraction
-        val minimum = mix(top + CompactProfileHeight, side, pull)
+        val extra = with(density) { expansion.stretchPx.toDp() }
+        val minimum = mix(top + CompactProfileHeight, side, pull) + extra
         val circle = mix(minOf(96.dp, maxWidth * .3f), 138.dp, (pull * 3f).coerceAtMost(1f))
         val inset = top + 35.dp
         val round = with(density) {
             Rect(Offset((maxWidth - circle).toPx() / 2, inset.toPx()), Size(circle.toPx(), circle.toPx()))
         }
-        val diameter = mix(circle, minOf(side, minimum), wide)
-        val target = with(density) { Offset((maxWidth - diameter).toPx() / 2, inset.toPx() * (1f - wide)) }
+        // Keep the photo edge-to-edge while the visible window folds up.
+        val diameter = mix(circle, side, wide)
+        val camera = with(density) { profileCamera(cutout, centerX, top.toPx()) }
+        val widthPx = with(density) { maxWidth.toPx() }
+        val targetY = with(density) { inset.toPx() * (1f - wide) +
+            wide * ((minimum - extra - side).toPx() * .4f) }
+        val endY = camera?.center?.y ?: with(density) { top.toPx() }
+        fun centerY(t: Float, width: Float): Float {
+            val start = targetY + width / 2f
+            return start + (endY - start) * t * (.78f + .22f * t) + collapse.consumed
+        }
         val from = profile.portrait.translate(-origin)
-        val source = profile.title.translate(-origin)
         val backdrop = if (assistant.hasAppMark) Color.White else colors.surfaceContainerHigh
         val shape = remember { Path() }
         val dark = LocalMessageStyle.current.tone == MessageTone.Dark
@@ -111,7 +134,7 @@ internal fun ProfileHero(
             onDrawWithContent {
                 val p = progress()
                 val frame = lerp(from, bounds, p)
-                val radius = (from.width * (1f - p) + frame.width * (1f - wide) * p) / 2f
+                val radius = frame.width * (1f - wide * p.interval(.12f, .96f)) / 2f
                 shape.rewind()
                 shape.addRoundRect(RoundRect(frame, CornerRadius(radius)))
                 clipPath(shape) {
@@ -120,23 +143,45 @@ internal fun ProfileHero(
                     if (edge != null) drawRect(edge, alpha = p * crossing)
                 }
             }
-        }.profileFrost(glass, top, !pinned) { progress() * wide }.drawBehind {
+        }.profileFrost(glass, top, navigationOnCover && collapse.consumed == 0) { progress() * wide }.drawBehind {
             drawRect(backdrop)
-            drawRect(wash, alpha = progress() * colorIn)
-        } else Modifier
+            drawRect(wash, alpha = progress().interval(0f, .55f) * colorIn)
+        } else Modifier.drawBehind {
+            // Hold the bar over the scrolling cards only once the name has landed.
+            if (collapse.squeeze > 0) drawRect(colors.background, size = Size(size.width, collapse.nameBottom.toFloat()))
+            if (camera != null) {
+                val t = collapse.portrait
+                val hole = camera.translate(Offset(0f, collapse.consumed.toFloat()))
+                portraitBridge(shape, hole, centerY(t, circle.toPx()), circle.toPx() * (1f - .84f * t) / 2f, t)
+            }
+        }
         Box(Modifier.matchParentSize().then(artwork)) {
             val expandLabel = stringResource(R.string.profile_expand_avatar)
+            val canExpand by remember(collapse) { derivedStateOf { collapse.portrait < .58f } }
             val tap = if (cover) Modifier else Modifier.clip(RoundedCornerShape(50))
-                .semantics { contentDescription = expandLabel }
-                .clickable(role = Role.Button, onClick = onExpand)
+                .then(if (canExpand) Modifier.semantics { contentDescription = expandLabel }
+                    .clickable(role = Role.Button, onClick = onExpand) else Modifier.clearAndSetSemantics {})
+                .drawWithContent {
+                    drawContent()
+                    if (camera != null) drawRect(Color.Black, alpha = collapse.portrait.interval(.38f, .89f))
+                }
             Box(Modifier.align(AbsoluteAlignment.TopLeft).size(diameter).testTag("profile-portrait")
                 .graphicsLayer {
                     val p = progress()
                     transformOrigin = TransformOrigin(0f, 0f)
-                    translationX = from.left + (target.x - from.left) * p
-                    translationY = from.top + (target.y - from.top) * p
-                    scaleX = (from.width / size.width) * (1f - p) + p
+                    val t = if (cover) 0f else collapse.portrait
+                    val zoom = 1f + extra.toPx() / size.width - .84f * t
+                    scaleX = (from.width / size.width) * (1f - p) + zoom * p
                     scaleY = scaleX
+                    val left = (widthPx - size.width * zoom) / 2f
+                    val y = if (cover) targetY else centerY(t, size.width) - size.height * zoom / 2f
+                    translationX = from.left + (left - from.left) * p
+                    translationY = from.top + (y - from.top) * p
+                    alpha = 1f - t.interval(if (camera == null) .64f else .9f, 1f)
+                    if (t > .35f && t < 1f && Build.VERSION.SDK_INT >= 31) {
+                        val blur = 6.dp.toPx() * t.interval(.35f, .8f)
+                        renderEffect = BlurEffect(blur, blur, TileMode.Decal)
+                    } else renderEffect = null
                 }.then(tap), contentAlignment = Alignment.Center) {
                 when {
                     !cover -> AssistantAvatar(assistant, diameter)
@@ -156,69 +201,148 @@ internal fun ProfileHero(
             translationY = (from.bottom - size.height) * remaining
         }
         Column(Modifier.fillMaxWidth().then(caption)) {
-            val align = BiasAlignment.Horizontal(-wide)
             val clear = mix(inset + circle + 10.dp, top + 56.dp, wide)
-            Column(Modifier.fillMaxWidth().heightIn(min = minimum).padding(top = clear, bottom = mix(14.dp, 12.dp, wide)),
-                verticalArrangement = Arrangement.Bottom, horizontalAlignment = align) {
-                var titleOrigin by remember { mutableStateOf(Offset.Zero) }
-                Text(title, Modifier.padding(horizontal = 18.dp).testTag("profile-title")
-                    .onGloballyPositioned { titleOrigin = it.positionInRoot() - origin }
-                    .graphicsLayer {
-                        val p = progress()
-                        // The cover name fades on at the lower edge. The compact title follows
-                        // the avatar, falling just ahead of it to avoid crossing the glyph.
-                        val left = 1f - p
-                        val startScale = (source.width / size.width.coerceAtLeast(1f)).coerceIn(.35f, .75f)
-                        val s = if (cover) 1f else startScale + (1f - startScale) * p
-                        transformOrigin = TransformOrigin(0f, 0f)
-                        scaleX = s
-                        scaleY = s
-                        if (!cover) {
-                            translationX = (source.center.x - startScale * size.width / 2 - titleOrigin.x) * left
-                            translationY = (source.center.y - startScale * size.height / 2 - titleOrigin.y) * left * left
-                            if (size.height > source.height * 2) alpha = (p * 3f).coerceAtMost(1f)
-                        } else {
-                            alpha = ((p - .4f) / .6f).coerceIn(0f, 1f)
-                            translationY = 8.dp.toPx() * left
-                        }
-                    }.semantics { heading() },
-                    fontSize = (19.6f + 4.4f * wide).sp,
-                    lineHeight = (24f + 6f * wide).sp, fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.sp, textAlign = if (cover) TextAlign.Start else TextAlign.Center,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis, color = ink)
-                Text(assistant.name, Modifier.padding(start = 20.dp, end = 20.dp, top = mix(3.dp, 5.dp, wide))
-                    .graphicsLayer { alpha = progress() }, fontSize = 13.5.sp, lineHeight = 18.sp, color = sub,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 12.dp)
+            ProfileHeading(title, assistant.name, profile.title, progress, collapse, top, minimum, clear, wide, ink, widthPx)
+            ProfileActions(progress, collapse, wide, glass, ink, configureAgent, onSubagents)
+        }
+    }
+}
+
+@Composable
+private fun ProfileHeading(
+    title: String, assistant: String, source: Rect, progress: () -> Float, collapse: ProfileCollapse,
+    top: Dp, minimum: Dp, clear: Dp, wide: Float, ink: Color, widthPx: Float,
+) {
+    val colors = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val cover = wide > 0f
+    val sub = blend(colors.onSurfaceVariant, Color(0xD9FFFFFF), wide)
+    val align = BiasAlignment.Horizontal(-wide)
+    val bar = with(density) { collapse.barHeight.toDp() } - top
+    val compact by remember(collapse) { derivedStateOf { collapse.pin > .68f } }
+    val gutter = ChatHeaderLayout.SidePadding + ChatHeaderLayout.ActionSize + ChatHeaderLayout.Gap
+    var headingSize by remember { mutableStateOf(IntSize.Zero) }
+    val needsEllipsis = !cover && with(density) {
+        headingSize.width * .855f > widthPx - 2 * gutter.toPx() || headingSize.height * .855f > bar.toPx()
+    }
+    Box(Modifier.fillMaxWidth().onSizeChanged { collapse.nameBottom = it.height }
+        .heightIn(min = minimum).then(if (compact) Modifier.pointerInput(Unit) {} else Modifier),
+        contentAlignment = Alignment.BottomCenter) {
+        Column(Modifier.then(if (cover) Modifier.fillMaxWidth() else Modifier)
+            .padding(top = clear, bottom = mix(14.dp, 12.dp, wide))
+            .onSizeChanged { headingSize = it }
+            .graphicsLayer {
+                val pin = collapse.pin
+                val scale = 1f - .145f * pin
+                scaleX = scale
+                scaleY = scale
+                translationY = (14.dp.toPx() + (size.height - bar.toPx()) / 2f) * pin
+                alpha = if (needsEllipsis) 1f - pin.interval(.55f, .69f) else 1f
+            }.then(when {
+                !compact -> Modifier
+                needsEllipsis -> Modifier.clearAndSetSemantics {}
+                else -> Modifier.testTag("profile-pinned-title")
+            }),
+            horizontalAlignment = align) {
+            var titleOrigin by remember { mutableStateOf(Offset.Zero) }
+            Text(title, Modifier.padding(horizontal = 18.dp).testTag("profile-title")
+                .onGloballyPositioned { if (!cover && collapse.consumed == 0) titleOrigin = it.positionInRoot() }
                 .graphicsLayer {
                     val p = progress()
-                    alpha = ((p - .18f) / .82f).coerceIn(0f, 1f)
-                    if (!cover) translationY = -size.height * .7f * (1f - p)
-                }, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                val enabled = configureAgent != null
-                @Composable fun shortcut(id: String, label: Int, icon: Int, click: () -> Unit) {
-                    val tile = RoundedCornerShape(16.dp)
-                    val fill = profileButtonSurface(wide, glass)
-                    val text = ink.copy(alpha = if (enabled) 1f else .44f)
-                    Column(Modifier.weight(1f).clip(tile).background(fill)
-                        .testTag("profile-action:$id").clickable(enabled = enabled, role = Role.Button, onClick = click)
-                        .heightIn(min = 54.dp).padding(vertical = 5.dp, horizontal = 2.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
-                        Icon(painterResource(icon), null, Modifier.size(24.dp), tint = text)
-                        Text(stringResource(label), color = text, fontSize = 11.sp, fontWeight = FontWeight.Medium, lineHeight = 14.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, letterSpacing = 0.sp)
+                    // The cover name fades on at the lower edge. The compact title follows
+                    // the avatar, falling just ahead of it to avoid crossing the glyph.
+                    val left = 1f - p
+                    val startScale = (source.width / size.width.coerceAtLeast(1f)).coerceIn(.35f, .75f)
+                    val s = if (cover) 1f else startScale + (1f - startScale) * p
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    scaleX = s
+                    scaleY = s
+                    if (!cover) {
+                        translationX = (source.center.x - startScale * size.width / 2 - titleOrigin.x) * left
+                        translationY = (source.center.y - startScale * size.height / 2 - titleOrigin.y) * left * left
+                        if (size.height > source.height * 2) alpha = (p * 3f).coerceAtMost(1f)
+                    } else {
+                        alpha = ((p - .4f) / .6f).coerceIn(0f, 1f)
+                        translationY = 8.dp.toPx() * left
                     }
-                }
-                shortcut("Prompt", AssistantTab.Prompt.label, R.drawable.lucide_file_pen) {
-                    configureAgent?.invoke(AssistantTab.Prompt)
-                }
-                shortcut("Memory", AssistantTab.Memory.label, R.drawable.lucide_brain) {
-                    configureAgent?.invoke(AssistantTab.Memory)
-                }
-                shortcut("Subagents", R.string.profile_subagents, R.drawable.lucide_bot, onSubagents)
+                }.semantics { heading() },
+                fontSize = (19.6f + 4.4f * wide).sp,
+                lineHeight = (24f + 6f * wide).sp, fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.sp, textAlign = if (wide >= .5f) TextAlign.Start else TextAlign.Center,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, color = ink)
+            Text(assistant, Modifier.padding(start = 20.dp, end = 20.dp, top = mix(3.dp, 5.dp, wide))
+                .graphicsLayer { alpha = progress() }, fontSize = 13.5.sp, lineHeight = 18.sp, color = sub,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        // Most titles travel as a single layer. Only crossfade to an ellipsized
+        // line when the natural label would reach a button. Keep the scroll extent.
+        if (needsEllipsis) Box(Modifier.matchParentSize(), contentAlignment = Alignment.BottomCenter) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = gutter).height(bar)
+                .graphicsLayer {
+                    val pin = collapse.pin
+                    alpha = pin.interval(.64f, .78f)
+                    translationY = -8.dp.toPx() * (1f - pin)
+                }.then(if (compact) Modifier.testTag("profile-pinned-title") else Modifier.clearAndSetSemantics {}),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Text(title, Modifier.semantics { heading() }, fontSize = 17.sp, lineHeight = 20.sp,
+                    letterSpacing = 0.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurface)
+                Text(assistant, fontSize = 12.sp, lineHeight = 16.sp, color = colors.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+    }
+}
+
+@Composable
+private fun ProfileActions(
+    progress: () -> Float, collapse: ProfileCollapse, wide: Float, glass: Boolean, ink: Color,
+    configureAgent: ((AssistantTab) -> Unit)?, onSubagents: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 12.dp)
+        .graphicsLayer {
+            val p = progress()
+            alpha = p.interval(.15f, .88f)
+            if (wide == 0f) translationY = -size.height * .7f * (1f - p)
+        }, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        val enabled = configureAgent != null
+        val cutoff = with(LocalDensity.current) { 14.dp.toPx() }
+        val folded by remember(collapse, cutoff) { derivedStateOf { collapse.squeeze >= cutoff } }
+        @Composable fun shortcut(id: String, label: Int, icon: Int, click: () -> Unit) {
+            val tile = RoundedCornerShape(16.dp)
+            val fill = profileButtonSurface(wide, glass)
+            val text = ink.copy(alpha = if (enabled) 1f else .44f)
+            val action = if (folded) Modifier.clearAndSetSemantics {} else Modifier
+                .testTag("profile-action:$id").clickable(enabled = enabled, role = Role.Button, onClick = click)
+            Column(Modifier.weight(1f).clip(tile).drawBehind {
+                val h = (size.height - collapse.squeeze).coerceAtLeast(0f)
+                val r = minOf(16.dp.toPx(), h / 2f)
+                drawRoundRect(fill, size = Size(size.width, h), cornerRadius = CornerRadius(r),
+                    alpha = (h / size.height).interval(0f, .65f))
+            }.then(action)
+                .heightIn(min = 54.dp).padding(vertical = 5.dp, horizontal = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
+                Icon(painterResource(icon), null, Modifier.size(24.dp).graphicsLayer {
+                    val fold = (collapse.squeeze / 54.dp.toPx()).coerceAtMost(1f)
+                    alpha = 1f - fold.interval(.24f, .72f)
+                    scaleX = 1f - .66f * fold
+                    scaleY = scaleX
+                    translationY = -19.dp.toPx() * fold
+                }, tint = text)
+                Text(stringResource(label), Modifier.graphicsLayer {
+                    alpha = 1f - (collapse.squeeze / 14.dp.toPx()).coerceAtMost(1f)
+                    translationY = -collapse.squeeze.toFloat() * .5f
+                }, color = text, fontSize = 11.sp, fontWeight = FontWeight.Medium, lineHeight = 14.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, letterSpacing = 0.sp)
+            }
+        }
+        shortcut("Prompt", AssistantTab.Prompt.label, R.drawable.lucide_file_pen) {
+            configureAgent?.invoke(AssistantTab.Prompt)
+        }
+        shortcut("Memory", AssistantTab.Memory.label, R.drawable.lucide_brain) {
+            configureAgent?.invoke(AssistantTab.Memory)
+        }
+        shortcut("Subagents", R.string.profile_subagents, R.drawable.lucide_bot, onSubagents)
     }
 }

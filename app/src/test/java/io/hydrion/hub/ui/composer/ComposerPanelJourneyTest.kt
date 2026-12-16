@@ -3017,17 +3017,20 @@ class ComposerPanelJourneyTest {
 
     private fun profileCapture(name: String) = capture("profile-" + name, directory = "OXIDANE_STATUS_PREVIEW_DIR")
 
-    private fun captureProfilePull() {
+    private fun captureProfilePull(stopMidway: Boolean = false) {
         val clock = ui.mainClock
         val dp = ui.density.density
         val page = tag("thread-profile")
-        fun travel(label: String, y: Int, step: Int, count: Int) {
+        fun travel(label: String, y: Int, step: Int, count: Int, rest: Int = 20, hold: Int = 0) {
             clock.autoAdvance = false
             page.performTouchInput { down(Offset(200 * dp, y * dp)) }
-            for (i in 1..count + 20) {
+            for (i in 1..count + hold + rest) {
                 val before = clock.currentTime
-                if (i <= count) page.performTouchInput { moveBy(Offset(0f, step * dp), 16) }
-                if (i == count + 1) page.performTouchInput { up() }
+                when {
+                    i <= count -> page.performTouchInput { moveBy(Offset(0f, step * dp), 16) }
+                    i <= count + hold -> page.performTouchInput { moveBy(Offset.Zero, 16) }
+                    i == count + hold + 1 -> page.performTouchInput { up() }
+                }
                 if (clock.currentTime == before) clock.advanceTimeByFrame()
                 check(clock.currentTime - before == 16L) { "Expected a 16 ms step, got ${clock.currentTime - before}" }
                 ui.waitForIdle()
@@ -3035,10 +3038,194 @@ class ComposerPanelJourneyTest {
             }
             clock.autoAdvance = true
         }
+        if (stopMidway) {
+            travel("scroll", 420, -4, 23, rest = 3, hold = 10)
+            return
+        }
         travel("pull", 140, 6, 20)
+        assertEquals(474f, drawn("profile-hero").height / dp, 1f)
+        travel("stretch", 200, 8, 32, 40)
         assertEquals(474f, drawn("profile-hero").height / dp, 1f)
         travel("fold", 320, -6, 24)
         assertEquals(96f, drawn("profile-portrait").width / dp, 1f)
+        travel("pin", 545, -4, 70, rest = 3, hold = 10)
+        travel("unpin", 265, 4, 70, rest = 3, hold = 10)
+        assertEquals(96f, drawn("profile-portrait").width / dp, 1f)
+    }
+
+    private fun profileInsets(camera: Boolean, x: Int = 600) {
+        val top = 144 // 48 dp at 3x
+        val insets = android.view.WindowInsets.Builder(checkNotNull(keyboardInsets(0, 24).toWindowInsets()))
+            .setInsets(android.view.WindowInsets.Type.statusBars(), android.graphics.Insets.of(0, top, 0, 0))
+            .setVisible(android.view.WindowInsets.Type.statusBars(), true)
+        if (camera) {
+            val cutout = android.view.DisplayCutout.Builder()
+                .setBoundingRectTop(android.graphics.Rect(x - 24, 48, x + 24, 96))
+                .setSafeInsets(android.graphics.Insets.of(0, 96, 0, 0))
+                .setCutoutPath(android.graphics.Path().apply {
+                    addCircle(x.toFloat(), 72f, 24f, android.graphics.Path.Direction.CW)
+                }).build()
+            insets.setDisplayCutout(cutout)
+        }
+        ViewCompat.dispatchApplyWindowInsets(host, WindowInsetsCompat.toWindowInsetsCompat(insets.build()))
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
+    fun profilePinsBeforeFoldingShortcutsAndReversesWithoutMovingTheButtons() {
+        ui.runOnIdle { profileInsets(false) }
+        val dp = ui.density.density
+        val page = tag("thread-profile")
+        tag("conversation-chip").performTouchInput { click() }
+        val nav = bounds("profile-back")
+        val first = bounds("thread-copy")
+        val action = bounds("profile-action:Prompt")
+        assertEquals(60 * dp, first.height, 1f)
+        assertEquals(54 * dp, action.height, 1f)
+        // The hero stops moving at the pin. The first card keeps the list's full displacement.
+        fun scroll() = (first.top - bounds("thread-copy").top) / dp
+        fun moveTo(distance: Int) {
+            val shift = scroll() - distance
+            page.performTouchInput { moveBy(Offset(0f, shift * dp), 90) }
+            assertEquals(distance.toFloat(), scroll(), .6f)
+            assertEquals(nav, bounds("profile-back"))
+            assertEquals(first.height, bounds("thread-copy").height, 1f)
+        }
+        page.performTouchInput { down(Offset(195 * dp, 550 * dp)); moveBy(Offset(0f, -72 * dp), 90) }
+        val middle = drawn("profile-portrait")
+        assertEquals(200 * dp, middle.center.x, 1f)
+        assertTrue(middle.width / dp in 43f..65f && middle.center.y / dp < 112f)
+        moveTo(152)
+        val pinned = bounds("profile-pinned-title")
+        assertEquals(nav.center.y, pinned.center.y, 1f)
+        assertTrue(nav.right < pinned.left && pinned.right < bounds("profile-more").left)
+        assertEquals(action.height, bounds("profile-action:Prompt").height, 1f)
+        moveTo(160)
+        tag("profile-action:Prompt").assertIsEnabled()
+        moveTo(174)
+        tag("profile-action:Prompt").assertDoesNotExist()
+        assertEquals(pinned, bounds("profile-pinned-title"))
+        moveTo(226)
+        // The bar ends 5 dp after the 46 dp button. The card keeps its 6 dp inset.
+        assertEquals(nav.bottom + 11 * dp, bounds("thread-copy").top, 1f)
+        moveTo(260)
+        assertEquals(pinned, bounds("profile-pinned-title"))
+        moveTo(152)
+        tag("profile-action:Prompt").assertIsEnabled()
+        assertEquals(pinned, bounds("profile-pinned-title"))
+        moveTo(0)
+        page.performTouchInput { advanceEventTime(240); up() }
+        tag("profile-pinned-title").assertDoesNotExist()
+        assertEquals(first, bounds("thread-copy"))
+        assertEquals(action, bounds("profile-action:Prompt"))
+        tag("profile-action:Subagents").performTouchInput { click() }
+        tag("profile-subagents").assertIsDisplayed()
+        back()
+        back()
+        editor.assertTextEquals(draft)
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
+    fun profileDrawsTheBridgeOnlyBelowACentredCutout() {
+        ui.runOnIdle { profileInsets(false) }
+        tag("conversation-chip").performTouchInput { click() }
+        val dp = ui.density.density
+        val page = tag("thread-profile")
+        val before = bounds("thread-copy").top
+        page.performTouchInput { down(Offset(195 * dp, 550 * dp)); moveBy(Offset(0f, -62 * dp), 90) }
+        val distance = before - bounds("thread-copy").top
+        page.performTouchInput {
+            moveBy(Offset(0f, distance - 86 * dp), 90)
+            advanceEventTime(250)
+            up()
+        }
+        val pose = bounds("thread-copy")
+        fun sample(): List<Int> {
+            ui.waitForIdle()
+            val frame = windowFrame()
+            return listOf(15, 109, 185).map { Color.red(frame.getPixel(600, it)) }
+        }
+        val plain = sample()
+        ui.runOnIdle { profileInsets(true, 117) }
+        assertEquals(plain, sample())
+        ui.runOnIdle { profileInsets(true) }
+        val linked = sample()
+        assertEquals("Keep the strip above the real opening clean", plain.first(), linked.first())
+        assertTrue("Bridge below the cutout and darker portrait: $plain -> $linked",
+            linked[1] + 8 < plain[1] && linked[2] + 8 < plain[2])
+        assertEquals(pose, bounds("thread-copy"))
+        ui.runOnIdle { profileInsets(false) }
+        assertEquals(plain, sample())
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
+    fun profileScrolledReturnKeepsTheListStillAndOnlyVisibleCardsCanBeTapped() {
+        val name = "A headline long enough to need the second line and to clear both controls"
+        ui.runOnIdle {
+            profileInsets(false)
+            vm.rename(vm.state.value.current.id, name)
+        }
+        val dp = ui.density.density
+        val clipboard = ui.activity.getSystemService(android.content.ClipboardManager::class.java)
+        val page = tag("thread-profile")
+        val original = vm.state.value
+        val origin = bounds("header-assistant-avatar")
+        tag("conversation-chip").performTouchInput { click() }
+        page.performTouchInput { down(Offset(210 * dp, 605 * dp)); moveBy(Offset(0f, -180 * dp), 160) }
+        val shift = 76 * dp - bounds("thread-copy").top
+        page.performTouchInput { moveBy(Offset(0f, shift), 160); advanceEventTime(250); up() }
+        val card = bounds("thread-copy")
+        assertEquals(76 * dp, card.top, 1f)
+        val pinned = bounds("profile-pinned-title")
+        assertTrue(pinned.left > bounds("profile-back").right && pinned.right < bounds("profile-more").left)
+        tag("profile-pinned-title").assert(hasAnyDescendant(hasText(name)))
+        tag("profile-action:Prompt").assertDoesNotExist()
+        ui.runOnIdle { clipboard.clearPrimaryClip() }
+        page.performTouchInput { click(Offset(110 * dp, 90 * dp)) }
+        ui.runOnIdle { assertFalse(clipboard.hasPrimaryClip()) }
+        page.performTouchInput { click(Offset(110 * dp, 120 * dp)) }
+        ui.runOnIdle { assertEquals(original.current.id, clipboard.primaryClip!!.getItemAt(0).text.toString()) }
+        val clock = ui.mainClock
+        try {
+            clock.autoAdvance = false
+            back()
+            clock.advanceTimeBy(80)
+            assertEquals(card, bounds("thread-copy"))
+            assertEquals(pinned, drawn("profile-pinned-title"))
+            assertEquals(origin, bounds("header-assistant-avatar"))
+        } finally {
+            clock.autoAdvance = true
+        }
+        page.assertDoesNotExist()
+        assertEquals(original, vm.state.value)
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
+    fun profileCoverStretchesSpringsBackAndKeepsTheFullWidthUntilItFolds() {
+        ui.runOnIdle { profileInsets(false) }
+        val dp = ui.density.density
+        val page = tag("thread-profile")
+        tag("header-assistant-avatar").performTouchInput { click() }
+        val id = bounds("thread-copy")
+        val back = bounds("profile-back")
+        fun stretch() = page.performTouchInput {
+            down(Offset(200 * dp, 220 * dp))
+            moveBy(Offset(0f, 248 * dp), 200)
+        }
+        stretch()
+        val travel = (bounds("thread-copy").top - id.top) / dp
+        assertTrue("Resisted overpull $travel", travel in 48f..64f)
+        assertTrue(drawn("profile-portrait").width > 448 * dp)
+        assertEquals(back, bounds("profile-back"))
+        page.performTouchInput { cancel() }
+        assertEquals(id, bounds("thread-copy"))
+        stretch()
+        page.performTouchInput { moveBy(Offset(0f, -300 * dp), 210) }
+        assertTrue(bounds("thread-copy").top < id.top - 40 * dp)
+        assertEquals(400f * dp, drawn("profile-portrait").width, 1f)
+        page.performTouchInput { advanceEventTime(250); up() }
+        assertEquals(id, bounds("thread-copy"))
+        back()
+        editor.assertTextEquals(draft)
     }
 
     @Test @Config(qualifiers = "en-rUS-w360dp-h584dp-night-xhdpi")
@@ -3063,7 +3250,7 @@ class ComposerPanelJourneyTest {
             moveBy(Offset(0f, 60 * dp), 120)
         }
         assertTrue(y() > scrolled && y() < 0)
-        assertEquals(96f, photo(), .5f)
+        assertTrue("The portrait is still on its way back", photo() in 25f..93f)
         val remaining = -y()
         page.performTouchInput { moveBy(Offset(0f, (remaining + 55) * dp), 120) }
         assertEquals(0f, y(), 1f)
@@ -3080,8 +3267,8 @@ class ComposerPanelJourneyTest {
             advanceEventTime(250)
             up()
         }
-        assertEquals(96f, photo(), .5f)
         assertTrue("The list takes the rest of the upward drag, top=${y()}", y() < -25f)
+        assertTrue("The same drag has started to pin the profile", photo() < 85f)
         tag("profile-back").performTouchInput { click() }
         page.assertDoesNotExist()
         editor.assertTextEquals(draft)
@@ -3217,9 +3404,7 @@ class ComposerPanelJourneyTest {
             vm.providers.save(Provider("preview", Mode.Chat, "OpenAI", ChatProtocol.ResponsesWebSocket.label,
                 "https://example.invalid/v1", listOf(model)), "", null)
             vm.providers.configure(Mode.Chat, RemoteModel("preview", "profile"), emptyMap())
-            val bars = WindowInsetsCompat.Type.statusBars()
-            ViewCompat.dispatchApplyWindowInsets(host, WindowInsetsCompat.Builder(keyboardInsets(0, 24))
-                .setInsets(bars, Insets.of(0, 144, 0, 0)).setVisible(bars, true).build())
+            profileInsets(true)
             store.update { it.copy(blueGlassHeader = true) }
             vm.setDraft("再给我讲讲极夜吧。")
         }
@@ -3303,6 +3488,14 @@ class ComposerPanelJourneyTest {
                 for (i in 1..17) {
                     clock.advanceTimeByFrame()
                     ui.waitForIdle()
+                    if (i == 5) {
+                        val returning = drawn("profile-portrait")
+                        if (cover) assertEquals("The cover fades in place", end, returning)
+                        else {
+                            assertTrue(returning.center.x in anchor.center.x..end.center.x)
+                            assertTrue(returning.width > 36 * dp && returning.width < end.width)
+                        }
+                    }
                     if (System.getenv("OXIDANE_PROFILE_FRAMES") != null) {
                         profileCapture("$mode-return-" + i.toString().padStart(2, '0'))
                     }
@@ -3310,6 +3503,22 @@ class ComposerPanelJourneyTest {
                 clock.autoAdvance = true
                 tag("thread-profile").assertDoesNotExist()
                 assertEquals(anchor, bounds("header-assistant-avatar"))
+                assertEquals(original, vm.state.value)
+            }
+            if (System.getenv("OXIDANE_PROFILE_FRAMES") != null) {
+                tag("conversation-chip").performTouchInput { click() }
+                ui.waitForIdle()
+                tag("profile-portrait").assertIsDisplayed()
+                captureProfilePull(stopMidway = true)
+                clock.autoAdvance = false
+                back()
+                repeat(17) { index ->
+                    clock.advanceTimeByFrame()
+                    ui.waitForIdle()
+                    profileCapture("scroll-return-" + (index + 1).toString().padStart(2, '0'))
+                }
+                clock.autoAdvance = true
+                tag("thread-profile").assertDoesNotExist()
                 assertEquals(original, vm.state.value)
             }
             tag("status-environment").performTouchInput { click() }
@@ -3463,7 +3672,10 @@ class ComposerPanelJourneyTest {
             clock.autoAdvance = false
             back()
             clock.advanceTimeBy(80)
-            assertTrue("Return slides toward the leading-side drawer's opposite edge", drawn("profile-portrait").center.x < 196.5f * ui.density.density)
+            val flying = drawn("profile-portrait")
+            assertTrue("Return flies back into the mirrored chip",
+                flying.center.x > 196.5f * ui.density.density && flying.center.x < start.center.x)
+            assertTrue(flying.width < 96f * ui.density.density)
             clock.autoAdvance = true
             tag("thread-profile").assertDoesNotExist()
             assertEquals(start, bounds("header-assistant-avatar"))
@@ -3608,7 +3820,7 @@ class ComposerPanelJourneyTest {
             waitForEnvironment(name)
             val strip = checkHeaderStatus()
             assertEquals("Mode and title changes must not move the status line", bound, strip)
-            assertEquals(138 * ui.density.density, strip.width, 1f)
+            assertEquals(126 * ui.density.density, strip.width, 1f)
             assertTrue(bounds("header-drawer-capsule").right < bounds("header-identity").left)
             assertTrue(bounds("header-identity").right < bounds("header-actions-capsule").left)
             val layouts = mutableListOf<TextLayoutResult>()
@@ -4623,7 +4835,7 @@ class ComposerPanelJourneyTest {
         val title = mutableStateOf("QA")
         ui.runOnIdle {
             ui.activity.setContent {
-                // Keep the original 134dp stress case inside the two real action buttons.
+                // The 12dp outer margins leave just 122dp for both status targets.
                 Box(Modifier.width(316.dp)) {
                     Header(mode = Mode.Chat, locked = true, title = title.value, pinned = false,
                         contextUsage = ContextUsage(null, null), contextWindow = remember { ContextWindowState() },
@@ -4638,7 +4850,7 @@ class ComposerPanelJourneyTest {
         }
         val fixed = listOf("header-identity", "header-assistant-avatar", "conversation-chip", "header-status")
         val before = fixed.associateWith(::bounds)
-        assertEquals(134f * ui.density.density, bounds("header-status").width, 1f)
+        assertEquals(122f * ui.density.density, bounds("header-status").width, 1f)
         for (value in LinkState.entries) {
             ui.runOnIdle { link.value = value }
             assertEquals(before, fixed.associateWith(::bounds))
@@ -4765,13 +4977,17 @@ class ComposerPanelJourneyTest {
             val root = ui.onRoot().fetchSemanticsNode().boundsInRoot
             assertEquals("Composer start", root.left + margin * dp, shell.left, 1f)
             assertEquals("Composer end", root.right - margin * dp, shell.right, 1f)
+            if (margin == 12f) {
+                assertEquals(shell.left, bounds("header-drawer-capsule").left, 1f)
+                assertEquals(shell.right, bounds("header-actions-capsule").right, 1f)
+            }
             checkHeaderStatus()
         }
         checkInset(34f)
         val avatar = bounds("header-assistant-avatar")
         val title = bounds("conversation-chip")
         val identity = bounds("header-identity")
-        assertEquals(shell.center.x, identity.center.x, 1f)
+        assertEquals(64 * dp, identity.left, 1f)
         assertEquals(identity.center.y, avatar.center.y, 1f)
         assertEquals(42f * dp, avatar.width, 1f)
         assertEquals(avatar.width, avatar.height, 1f)
@@ -4805,8 +5021,8 @@ class ComposerPanelJourneyTest {
         assertEquals(138f, bounds("header-actions-capsule").width, 1f)
         val leading = identity.left - bounds("header-drawer-capsule").right
         val trailing = bounds("header-actions-capsule").left - identity.right
-        assertTrue("Short titles release space on both sides", leading > 6f * dp)
-        assertEquals(leading, trailing, 1f)
+        assertEquals(6f * dp, leading, 1f)
+        assertTrue("Short titles release space at the end", trailing > leading)
         assertEquals("Status sets the minimum width", dock.width + 66f * dp, identity.width, 1f)
         assertEquals(46f * dp, identity.height, 1f)
         val styles = MessageStyleStore.shared(ui.activity)

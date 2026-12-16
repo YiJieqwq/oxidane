@@ -28,7 +28,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -78,7 +77,7 @@ internal class ThreadProfileState {
         private set
     var closing by mutableStateOf(false)
         private set
-    var slidingBack by mutableStateOf(false)
+    var fadingBack by mutableStateOf(false)
         private set
     val active get() = entry != null
 
@@ -86,11 +85,11 @@ internal class ThreadProfileState {
         if (active) return
         entry = from
         closing = false
-        slidingBack = false
+        fadingBack = false
     }
 
     fun close() { closing = true }
-    fun slideBack() { slidingBack = true }
+    fun fadeBack() { fadingBack = true }
     fun returned() { entry = null }
 }
 
@@ -118,15 +117,15 @@ internal fun ThreadProfile(
     var subagents by remember(assistant.id) { mutableStateOf(false) }
     val closing = profile.closing
     val interactive by remember { derivedStateOf { !profile.closing && reveal.value == 1f } }
-    // The source avatar is off-screen after a scroll. In that case return like the
-    // compact profile, sliding the whole page away instead of flying through the rows.
+    // Reverse the flight only for the resting circle. A cover or a scrolled
+    // profile dissolves in place, without first jumping to the top.
     LaunchedEffect(closing) {
         when {
             !ValueAnimator.areAnimatorsEnabled() -> reveal.snapTo(if (closing) 0f else 1f)
-            !closing -> reveal.animateTo(1f, tween(210, easing = ProfileEasing))
-            (photo.value < 1f && reveal.value == 1f) || scroll.value != 0 -> {
-                profile.slideBack()
-                exit.animateTo(1f, tween(195, easing = ProfileEasing))
+            !closing -> reveal.animateTo(1f, tween(240, easing = ProfileEasing))
+            photo.value > 0f || expansion.fraction > 0f || scroll.value != 0 -> {
+                profile.fadeBack()
+                exit.animateTo(1f, tween(170, easing = ProfileEasing))
             }
             else -> reveal.animateTo(0f, tween((180 * reveal.value).roundToInt(), easing = ProfileEasing))
         }
@@ -156,26 +155,35 @@ internal fun ThreadProfile(
     MaterialTheme(colorScheme = scheme) {
         CompositionLocalProvider(LocalContentColor provides scheme.onSurface) {
             val label = stringResource(R.string.thread_overview)
-            val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
             val top = WindowInsets.safeDrawing.only(WindowInsetsSides.Top).asPaddingValues().calculateTopPadding()
             BoxWithConstraints(Modifier.fillMaxSize().testTag("thread-profile").semantics { paneTitle = label }
                 .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
-                .graphicsLayer { translationX = size.width * direction * exit.value }) {
+                .graphicsLayer { alpha = 1f - exit.value }) {
                 val side = minOf(640.dp, maxWidth, (maxHeight - ProfileActionBand).coerceAtLeast(220.dp))
-                val distance = with(LocalDensity.current) { (side - top - CompactProfileHeight).toPx() }
-                SideEffect { expansion.distancePx = distance }
+                val density = LocalDensity.current
+                val barHeight = with(density) { (top + maxOf(56.dp, 36.sp.toDp() + 10.dp)).roundToPx() }
+                val collapse = remember(scroll, barHeight) { ProfileCollapse(scroll, barHeight) }
+                SideEffect {
+                    with(density) {
+                        expansion.distancePx = (side - top - CompactProfileHeight).toPx()
+                        expansion.stretchLimitPx = 64.dp.toPx()
+                    }
+                }
                 val pinned by remember { derivedStateOf { scroll.value > 0 } }
-                val contentWidth = Modifier.align(Alignment.TopCenter).widthIn(max = 640.dp).fillMaxWidth()
-                Spacer(Modifier.matchParentSize().graphicsLayer { alpha = (reveal.value * 1.6f).coerceAtMost(1f) }
+                val columnWidth = minOf(maxWidth, ChatHeaderLayout.MaxWidth)
+                val gutter = ((columnWidth - 640.dp) / 2).coerceAtLeast(0.dp)
+                val contentWidth = Modifier.align(Alignment.TopCenter).width(columnWidth)
+                Spacer(Modifier.matchParentSize().graphicsLayer { alpha = reveal.value.interval(0f, .39f) }
                     .background(scheme.background))
                 WorkspaceDestinations(vm, panel, interactive) { actions ->
                     Column(contentWidth
                         .behindToolsPage(!interactive).testTag("profile-scroll")
                         .nestedScroll(expansion)
                         .verticalScroll(scroll, enabled = interactive, overscrollEffect = null)
+                        .padding(horizontal = gutter)
                         .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))) {
-                        ProfileHero(profile, { reveal.value }, assistant, title, top, side, glass, pinned,
-                            expansion, photo, onExpand = {
+                        ProfileHero(profile, { reveal.value }, assistant, title, top, side, glass, collapse,
+                            expansion, photo, navigationOnCover = gutter == 0.dp, onExpand = {
                                 scope.launch {
                                     if (scroll.value > 0) scroll.animateScrollTo(0)
                                     expansion.expand()
@@ -183,8 +191,8 @@ internal fun ThreadProfile(
                             }, configureAgent = configureAgent, onSubagents = { subagents = true })
                         Column(Modifier.fillMaxWidth().graphicsLayer {
                             val p = reveal.value
-                            alpha = ((p - .18f) / .82f).coerceIn(0f, 1f)
-                            translationY = 14.dp.toPx() * (1f - p)
+                            alpha = p.interval(.36f, 1f)
+                            translationY = 20.dp.toPx() * (1f - p)
                         }.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             ProfileThreadId(chat.id)
@@ -208,12 +216,10 @@ internal fun ThreadProfile(
                         }
                     }
                 }
-                Box(contentWidth.graphicsLayer { alpha = reveal.value }
-                    .then(if (pinned) Modifier.background(Brush.verticalGradient(
-                        listOf(scheme.background, scheme.background.copy(alpha = .95f), Color.Transparent))) else Modifier)
+                Box(contentWidth.graphicsLayer { alpha = reveal.value.interval(0f, .5f) }
                     .padding(top = top + ChatHeaderLayout.TopPadding, bottom = ChatHeaderLayout.TopPadding)
                     .behindToolsPage(!interactive)) {
-                    ProfileNavigation(if (pinned) 0f else photo.value, profile::close, onRename,
+                    ProfileNavigation(if (pinned || gutter > 0.dp) 0f else photo.value, profile::close, onRename,
                         configureAgent?.let { configure -> { configure(AssistantTab.Basic) } })
                 }
                 if (subagents && configureAgent != null) {

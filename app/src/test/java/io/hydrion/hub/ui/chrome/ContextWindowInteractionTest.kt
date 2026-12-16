@@ -265,7 +265,7 @@ class ContextWindowInteractionTest {
         val width = screen.activity.window.decorView.width
         val left = tag("header-previous-page").fetchSemanticsNode().boundsInWindow
         val more = tag("header-actions-capsule").fetchSemanticsNode().boundsInWindow
-        assertEquals("Keep the title centred on $page", width / 2f, title.center.x, 1f)
+        assertEquals("Keep the title at the same leading edge on $page", left.left + 52f * screen.density.density, title.left, 1f)
         assertTrue("Title must clear both actions on $page", title.right < more.left && left.right < title.left)
         println("$page at ${width}px: title ${title.left}..${title.right}, center=${title.center.x}")
         navigationFrame(page)
@@ -1002,7 +1002,7 @@ class ContextWindowInteractionTest {
         assertTrue("anchor=$anchor panel=$panel", panel.top >= anchor.bottom && panel.left <= anchor.center.x && panel.right >= anchor.center.x)
         val density = screen.density.density
         assertEquals(12f * density, panel.left, 1f)
-        assertEquals("The summary is centred under the identity", anchor.center.x, panel.center.x, 1f)
+        assertEquals("The wide summary stays centred in the window", screen.activity.window.decorView.width / 2f, panel.center.x, 1f)
         tag("thread-copy").assertIsDisplayed()
         assertEquals(0f, summaryScroll().fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].maxValue(), 0f)
         tag("thread-copy").assertIsDisplayed()
@@ -1576,6 +1576,26 @@ class ContextWindowInteractionTest {
     @Test @Config(application = SqliteNavigationFixture::class, qualifiers = "en-rUS-w320dp-h640dp-mdpi")
     fun shortHeaderKeepsTheThreePhysicalTargetsSeparate() = checkHeaderTouches()
 
+    @Test @Config(application = SqliteNavigationFixture::class, qualifiers = "en-rUS-w840dp-h960dp-mdpi")
+    fun leadingTitleAndSummaryShareAnAnchorOnWideScreens() {
+        openFixture("Reading")
+        fun bounds(id: String) = tag(id).fetchSemanticsNode().boundsInRoot
+        val title = bounds("header-identity")
+        val drawer = bounds("header-drawer-capsule")
+        val menu = bounds("header-actions-capsule")
+        assertEquals(drawer.right + 6f, title.left, 1f)
+        holdChip()
+        val popup = bounds("context-window")
+        assertEquals(drawer.left, popup.left, 1f)
+        assertTrue(popup.left <= title.left && popup.right >= title.right)
+        back()
+        chip().performTouchInput { click() }
+        assertEquals(drawer.center, bounds("profile-back").center)
+        assertEquals(menu.center, bounds("profile-more").center)
+        back()
+        assertEquals(title, bounds("header-identity"))
+    }
+
     private fun checkHeaderTouches() {
         openFixture("Reading")
         val dp = screen.density.density
@@ -1584,8 +1604,9 @@ class ContextWindowInteractionTest {
         val right = bounds("header-actions-capsule")
         val compact = bounds("header-identity")
         val center = bounds("floating-header").center.x
-        assertEquals(center, compact.center.x, 1f)
-        assertTrue(compact.left >= left.right + 6 * dp - 1f)
+        assertEquals(12f * dp, left.left, 1f)
+        assertEquals(12f * dp, bounds("floating-header").right - right.right, 1f)
+        assertEquals(6f * dp, compact.left - left.right, 1f)
         assertTrue(compact.right <= right.left - 6 * dp + 1f)
         navigationFrame("short-title")
         screen.runOnIdle { model().rename("Reading", "A long conversation title reaching both sides of the header") }
@@ -1637,7 +1658,7 @@ class ContextWindowInteractionTest {
     }
 
     @Test @Config(application = SqliteNavigationFixture::class, qualifiers = "en-rUS-w320dp-h640dp-mdpi")
-    fun centredThreadTitleKeepsItsThemeAndOneMenuRoutesBothPages() {
+    fun leadingThreadTitleKeepsItsThemeAndOneMenuRoutesBothPages() {
         openFixture("Reading")
         fun child(label: String) = screen.onNode(hasText(label) and hasAnyAncestor(hasTestTag("conversation-chip")), useUnmergedTree = true)
         fun ink(label: String) = textInk(child(label))

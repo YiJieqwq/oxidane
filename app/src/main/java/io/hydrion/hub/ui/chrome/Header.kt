@@ -37,13 +37,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.hydrion.hub.R
 import io.hydrion.hub.ui.theme.HubShapes
+import io.hydrion.hub.ui.theme.HubStyle
 import io.hydrion.hub.model.Mode
 import io.hydrion.hub.model.LocalAssistant
 import io.hydrion.hub.ui.sidebar.AssistantAvatar
 
 internal object ChatHeaderLayout {
     val MaxWidth = 900.dp
-    val SidePadding = 6.dp
+    val SidePadding = HubStyle.ExpandedChatComposerInset
+    val Gap = 6.dp
     val TopPadding = 5.dp
     val ActionSize = 46.dp
     val CompactTextWidth = 154.dp
@@ -66,8 +68,8 @@ internal fun Header(
     ) {
         SwipeHeaderStart(lerp(ChatHeaderLayout.ActionSize, 50.dp, fraction), fraction, backdrop, page, onDrawer) { onPage(0) }
         // Symmetric gutters keep the title fixed while the left button morphs on a page change.
-        val sideSlot = ChatHeaderLayout.ActionSize + ChatHeaderLayout.SidePadding
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = sideSlot), contentAlignment = Alignment.Center) {
+        val sideSlot = ChatHeaderLayout.ActionSize + ChatHeaderLayout.Gap
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = sideSlot), contentAlignment = Alignment.CenterStart) {
             ConversationIdentity(assistant ?: LocalAssistant.Default,
                 if (locked) title else stringResource(if (chat) R.string.header_new_chat else R.string.header_image_mode),
                 chat, backdrop, contextUsage, contextWindow, onRename, locked, maxWidth, profile, status)
@@ -164,7 +166,7 @@ private fun ConversationIdentity(assistant: LocalAssistant, title: String, chat:
         // Inset, avatar gutter and trailing padding belong to the same capsule.
         if (profile != null) Spacer(Modifier.matchParentSize().clearAndSetSemantics {}.enter(false))
         Row(Modifier.heightIn(min = ChatHeaderLayout.ActionSize).padding(start = start, end = end)
-            .then(if (profile?.active == true && !profile.slidingBack) Modifier.alpha(0f) else Modifier),
+            .then(if (profile?.active == true && !profile.fadingBack) Modifier.alpha(0f) else Modifier),
             verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(avatarTarget).testTag("header-assistant-avatar").clip(CircleShape)
                 .enter(true)

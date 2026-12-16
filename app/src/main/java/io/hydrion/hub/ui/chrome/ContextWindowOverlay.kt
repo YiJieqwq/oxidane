@@ -112,7 +112,14 @@ internal fun ContextWindowOverlay(state: ContextWindowState, modifier: Modifier 
         val height = maxHeight - top - 12.dp
         val width = minOf(maxWidth - gutter * 2, 400.dp)
         if (width <= 0.dp || height <= 0.dp) return@BoxWithConstraints
-        val left = with(density) { ((maxWidth.roundToPx() - width.roundToPx()) / 2).toFloat() }
+        val left = with(density) {
+            // Follow a short, leading-aligned title on wide windows. On phones
+            // the complete panel still spans the two physical button edges.
+            val inset = gutter.roundToPx()
+            val room = maxWidth.roundToPx() - width.roundToPx()
+            (anchor.center.x - width.roundToPx() / 2f).roundToInt()
+                .coerceIn(inset, (room - inset).coerceAtLeast(inset)).toFloat()
+        }
         DisposableEffect(state) { onDispose { state.panel = Rect.Zero } }
         val source = anchor.translate(-left, 0f)
         val title = stringResource(R.string.thread_overview)
