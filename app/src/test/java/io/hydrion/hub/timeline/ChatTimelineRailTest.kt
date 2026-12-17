@@ -143,7 +143,15 @@ class ChatTimelineRailTest : PlainChatFixture(createAndroidComposeRule<MainActiv
     @Test @Config(qualifiers = IME_WINDOW) @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun profileDoesNotSkipTheStartOfALongLastTurn() = checkProfileAnchor(Landing.LongLast, systemBack = true)
 
-    private fun checkProfileAnchor(landing: Landing, systemBack: Boolean = false) {
+    @Test @Config(qualifiers = IME_WINDOW) @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun tallerKeyboardOnProfileReturnKeepsTheLastReplyVisible() =
+        checkProfileAnchor(Landing.Last, systemBack = true, tallerReturn = true)
+
+    @Test @Config(qualifiers = IME_WINDOW) @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun tallerKeyboardOnProfileReturnPreservesTheReadingPosition() =
+        checkProfileAnchor(Landing.ReadNearEnd, tallerReturn = true)
+
+    private fun checkProfileAnchor(landing: Landing, systemBack: Boolean = false, tallerReturn: Boolean = false) {
         val app = isolatedApp()
         val store = ThreadChatStore(AppRestoreStore.current(app).threads(app.filesDir))
         val (chat, _) = recordedThreads(store, 241, longLast = landing == Landing.LongLast)
@@ -265,6 +273,27 @@ class ChatTimelineRailTest : PlainChatFixture(createAndroidComposeRule<MainActiv
             else tag("profile-back").performTouchInput { click() }
             tag("thread-profile").assertDoesNotExist()
             assertTrue(dock() > raised)
+            if (tallerReturn) {
+                // Observe the handoff before the fallback for an absent IME can mask a stale edge.
+                val clock = screen.mainClock
+                clock.autoAdvance = false
+                try {
+                    keyboard(425)
+                    val start = clock.currentTime
+                    for (sampleMs in listOf(304L, 752L, 1312L)) {
+                        clock.advanceTimeBy(start + sampleMs - clock.currentTime)
+                        screen.waitForIdle()
+                        val delta = dock() - raised
+                        assertTrue(delta < 0f)
+                        if (!readBack) {
+                            val answer = screen.onNodeWithText(chat.messages.last().text, substring = true, useUnmergedTree = true)
+                                .fetchSemanticsNode().boundsInRoot
+                            assertTrue("Last reply $answer behind Composer at ${dock()}", answer.height > 0f && answer.bottom <= dock())
+                        }
+                        assertEquals(if (readBack) top else top + delta, targetY("returning at ${sampleMs}ms"), 1f)
+                    }
+                } finally { clock.autoAdvance = true }
+            }
             keyboard(332)
             checkDraft()
             assertEquals(raised, dock(), 1f)

@@ -38,13 +38,20 @@ import kotlinx.coroutines.withTimeoutOrNull
 private enum class WorkspaceLayer { Composer, Pages, AboveComposer, Picker, PanelDismiss }
 
 /** Hold the list's bottom in workspace coordinates, including when an IME resizes the window. */
-private class TimelineDockReturn(private val originalBottom: Int, private val originalIme: Int) {
+private class TimelineDockReturn(
+    private val originalBottom: Int,
+    private val originalIme: Int,
+    private val fromProfile: Boolean,
+) {
     private var liveBottom by mutableIntStateOf(-1)
     private val release = Animatable(0f)
 
-    fun measure(editorTop: Int): Int {
-        liveBottom = editorTop
-        return lerp(originalBottom, editorTop, release.value)
+    inline fun measure(editorTop: Int, imeHeight: () -> Int): Int {
+        // A taller IME can pass the saved edge without landing on it. Follow only
+        // the excess height and compare the editor in the original coordinates.
+        val growth = if (fromProfile) (imeHeight() - originalIme).coerceAtLeast(0) else 0
+        liveBottom = editorTop + growth
+        return lerp(originalBottom - growth, editorTop, release.value)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -117,12 +124,13 @@ internal fun ChatComposerLayers(
     val density = LocalDensity.current
     // Like the picker and panels, a profile temporarily hides the IME. Keep the
     // measured reading edge until it returns, even just above the last message.
-    val entryImePx = pickerEntryImePx ?: panelEntryImePx
-        ?: if (viewingProfile && sharePageIme) pageSlot.lastEditorImePx else null
-    LaunchedEffect(pageSlot, entryImePx) {
+    val panelImePx = pickerEntryImePx ?: panelEntryImePx
+    val fromProfile = panelImePx == null && viewingProfile && sharePageIme
+    val entryImePx = if (fromProfile) pageSlot.lastEditorImePx else panelImePx
+    LaunchedEffect(pageSlot, entryImePx, fromProfile) {
         if (entryImePx != null) {
             val bottom = pageSlot.lastTimelineBottomPx
-            dockReturn = if (entryImePx > 0 && bottom != null) TimelineDockReturn(bottom, entryImePx) else null
+            dockReturn = if (entryImePx > 0 && bottom != null) TimelineDockReturn(bottom, entryImePx, fromProfile) else null
         } else {
             dockReturn?.awaitEditor(ime, target, navigation, density)
             dockReturn = null
@@ -141,7 +149,9 @@ internal fun ChatComposerLayers(
         // Keep the reading viewport stationary while handing off to the floating picker
         // and then to the full model browser.
         val timelineBottom = if (entryImePx != null) pageSlot.lastTimelineBottomPx ?: editorTop
-            else dockReturn?.measure(editorTop) ?: editorTop
+            else dockReturn?.measure(editorTop) {
+                ime.exclude(consumed).getBottom(this) - navigation.getBottom(this)
+            } ?: editorTop
         val timelineDock = (limits.maxHeight - timelineBottom).coerceIn(0, limits.maxHeight)
         pageSlot.lastTimelineBottomPx = timelineBottom
         val keyboard = if (sharePageIme && entryImePx == null && dockReturn == null) {
