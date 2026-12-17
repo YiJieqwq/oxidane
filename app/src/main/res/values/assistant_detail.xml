@@ -1,0 +1,19 @@
+<resources>
+    <string name="assistant_detail">Agent Configuration</string>
+    <string name="assistant_basic">Basic</string>
+    <string name="assistant_prompts">Prompts</string>
+    <string name="assistant_custom">Custom</string>
+    <string name="assistant_persona">System prompt</string>
+    <string name="assistant_persona_help">Included when this assistant sends a chat request to the selected provider.</string>
+    <string name="assistant_avatar_text">Avatar emoji or initials</string>
+    <string name="assistant_follow_global">Use global default</string>
+    <string name="assistant_model_default">Default chat model</string>
+    <string name="assistant_model_unavailable">Configured model unavailable</string>
+    <string name="assistant_model_precedence">Used unless the conversation specifies its own model. With no assistant model set, the global default applies.</string>
+    <string name="assistant_discard">Discard changes to this assistant profile?</string>
+    <string name="assistant_save_failed">Could not save these changes. Check that the selected model is still available.</string>
+    <string name="assistant_limit">Limit chat context</string>
+    <string name="assistant_limit_range">Latest messages per request (1–4096)</string>
+    <string name="agent_thread_context">Current thread context usage</string>
+    <string name="agent_custom_request_scope">Configure custom requests in the provider or model settings. Agent-specific request overrides are unavailable.</string>
+</resources>

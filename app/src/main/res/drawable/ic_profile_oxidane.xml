@@ -1,0 +1,52 @@
+<!-- Full-width cover from tools/artwork/oxidane-launcher.svg. The adaptive launcher
+     bitmap contains only 288 px of artwork. Use the original 1024-unit geometry here,
+     with a radial falloff for the small clipped shadow between the three circles. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="400dp" android:height="400dp"
+    android:viewportWidth="1024" android:viewportHeight="1024">
+    <path android:pathData="M190.03,730.23a175,175 0,1 0,350 0a175,175 0,1 0,-350 0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="232.03" android:startY="583.23"
+                android:endX="498.03" android:endY="877.23">
+                <item android:offset="0" android:color="#C2C8FF" />
+                <item android:offset="0.52" android:color="#919CFF" />
+                <item android:offset="1" android:color="#6272FA" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M190.03,293.77a175,175 0,1 0,350 0a175,175 0,1 0,-350 0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="232.03" android:startY="146.77"
+                android:endX="498.03" android:endY="440.77">
+                <item android:offset="0" android:color="#C2C8FF" />
+                <item android:offset="0.52" android:color="#919CFF" />
+                <item android:offset="1" android:color="#6272FA" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M190.03,293.77a175,175 0,1 0,350 0a175,175 0,1 0,-350 0Z M190.03,730.23a175,175 0,1 0,350 0a175,175 0,1 0,-350 0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="529.5" android:centerY="514.7"
+                android:gradientRadius="358.8">
+                <item android:offset="0" android:color="#24313FD4" />
+                <item android:offset="0.91" android:color="#12313FD4" />
+                <item android:offset="0.94" android:color="#06313FD4" />
+                <item android:offset="1" android:color="#00313FD4" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M210,512a324,324 0,1 0,648 0a324,324 0,1 0,-648 0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="248.9" android:startY="188"
+                android:endX="819.1" android:endY="836">
+                <item android:offset="0" android:color="#A6AEFF" />
+                <item android:offset="0.48" android:color="#6677FF" />
+                <item android:offset="1" android:color="#3544EE" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M384.60,405.80 L466.83,512 L384.60,618.20 M535.80,614.60 H683.40"
+        android:strokeColor="#FFFFFF" android:strokeWidth="57.60"
+        android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

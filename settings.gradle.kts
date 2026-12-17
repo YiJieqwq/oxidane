@@ -21,4 +21,8 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "HydrionHub"
-include(":app")
+include(":app", ":oxidanium")
+include(":tools:history-reader")
+if (providers.gradleProperty("enableDesktopViewer").orNull == "true") {
+    include(":tools:history-desktop")
+}

@@ -1,0 +1,22 @@
+<resources>
+    <string name="backup_title">数据备份</string>
+    <string name="backup_scope">包含会话、历史草稿、未发送的新会话草稿、选取的文件与生成的图片。设置、账户凭据、环境、请求参数和供应商诊断均不导出。ZIP 中的聊天内容可直接读取。单个文件最多 32 MiB，媒体合计最多 256 MiB。</string>
+    <string name="backup_export">导出到本地文件</string>
+    <string name="backup_preview">预览备份文件</string>
+    <string name="backup_summary">%1$d 个会话 · %2$d 个草稿 · %3$d 个独立媒体文件。仅添加新会话，已有会话会保留。</string>
+    <string name="backup_apply">确认导入会话和文件</string>
+    <string name="backup_undo">撤销上次导入</string>
+    <string name="backup_undo_detail">恢复导入前的会话与草稿。仅在导入后数据未改变时可用。已导入的文件副本会保留在本机。</string>
+    <string name="backup_undone">已还原导入前的会话和草稿。</string>
+    <string name="backup_saved">已保存备份。</string>
+    <string name="backup_restored">导入完成。</string>
+    <string name="backup_failed">未能完成操作。请检查文件、可用空间和文件访问权限。</string>
+    <string name="backup_conflict">已有相同标识的会话、未发送草稿冲突，或仍有回复正在生成。未导入会话。</string>
+    <string name="backup_missing">以下原件无法读取，本次操作已停止：\n%1$s</string>
+    <string name="backup_chat_label">聊天 ZIP</string>
+    <string name="backup_chat_version">聊天 ZIP 格式版本 %1$d</string>
+    <string name="backup_untitled">未命名会话</string>
+    <string name="backup_more_chats">另有 %1$d 个会话</string>
+    <string name="backup_use_application">这是应用备份。请选择“应用备份”，然后重新预览该 ZIP。</string>
+    <string name="backup_use_chat">这是聊天备份。请选择“聊天 ZIP”，然后重新预览该 ZIP。</string>
+</resources>

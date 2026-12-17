@@ -1,0 +1,17 @@
+<resources>
+    <string name="browse_favorites">收藏</string>
+    <string name="browse_model_with_provider">%1$s | %2$s</string>
+    <string name="browse_add_favorite">收藏 %1$s</string>
+    <string name="browse_remove_favorite">取消收藏 %1$s</string>
+    <string name="browse_chat">对话</string>
+    <string name="browse_embedding">嵌入</string>
+    <string name="browse_outputs">输出</string>
+    <string name="browse_tools">工具</string>
+    <string name="browse_reasoning">推理</string>
+    <string name="browse_text">文本</string>
+    <string name="browse_image">图像</string>
+    <string name="browse_audio">音频</string>
+    <string name="browse_video">视频</string>
+    <string name="browse_pdf">PDF</string>
+    <string name="browse_context">上下文窗口：%1$d tokens</string>
+</resources>

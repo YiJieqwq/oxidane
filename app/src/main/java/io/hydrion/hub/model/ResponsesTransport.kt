@@ -1,6 +1,7 @@
 package io.hydrion.hub.model
 
 import io.hydrion.hub.provider.LocalModelRequest
+import io.hydrion.hub.timeline.PlainChatTurn
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -18,14 +19,28 @@ import org.json.JSONObject
 internal class ResponsesTransport(
     private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }
 ) {
-    fun stream(prepared: LocalModelRequest, request: Message): Flow<Message> = callbackFlow {
+    fun stream(prepared: LocalModelRequest, request: Message): Flow<Message> =
+        streamEvents(prepared, request, "Responses")
+
+    fun streamChatCompletions(prepared: LocalModelRequest, request: Message): Flow<Message> =
+        streamEvents(prepared, request, "Chat Completions")
+
+    private fun streamEvents(
+        prepared: LocalModelRequest,
+        request: Message,
+        protocol: String
+    ): Flow<Message> = callbackFlow {
+        val timeline = if (protocol == "Responses") coroutineContext[PlainChatTurn] else null
+        timeline?.connecting(prepared.questions != null, prepared.headers)
+        coroutineContext[ChatDispatch]?.verifyTransportContext()
         val connection = try {
             openConnection(URL(prepared.url))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            throw IOException(redact(failure.message ?: "无法打开 Responses 连接。", prepared.headers))
+            throw IOException(redactTransportError(failure.message ?: "无法打开 $protocol 连接。", prepared.headers))
         }
+        val wire = coroutineContext[RequestInputMeter]?.wire
         val reader = launch {
             try {
                 connection.requestMethod = "POST"
@@ -39,28 +54,52 @@ internal class ResponsesTransport(
                 val bytes = prepared.body.toString().toByteArray(Charsets.UTF_8)
                 connection.setFixedLengthStreamingMode(bytes.size)
                 ensureActive()
+                val dispatch = coroutineContext[ChatDispatch]
+                val requestId = dispatch?.beforeWrite()
+                wire?.start()
                 connection.outputStream.use {
+                    // Acquiring the stream may block on a connection or handshake after arming.
+                    dispatch?.verifyTransportContext(requestId)
                     ensureActive()
                     it.write(bytes)
                 }
+                if (requestId != null) {
+                    // Observe the bytes just written; provider acknowledgement comes later.
+                    val slots = prepared.questions?.takeIf { it.hasSubmittedAnswers }?.matchingResultSlots(
+                        JSONObject(bytes.toString(Charsets.UTF_8)), protocol == "Chat Completions"
+                    ).orEmpty()
+                    dispatch.written(requestId, slots)
+                }
+                timeline?.dispatched(prepared.body)
                 ensureActive()
                 val status = connection.responseCode
-                if (status !in 200..299) throw IOException(connection.httpError(status))
+                if (status !in 200..299) throw IOException(connection.httpError(status, protocol))
                 if (!connection.contentType.orEmpty().substringBefore(';').trim().equals("text/event-stream", true)) {
-                    throw IOException("服务端未返回 Responses 事件流（text/event-stream）。")
+                    throw IOException("服务端未返回 $protocol 事件流（text/event-stream）。")
                 }
                 connection.inputStream.bufferedReader(Charsets.UTF_8).use { input ->
-                    readResponsesEvents(input, request) { send(it) }
+                    val privacy = ToolRecordText(prepared.headers)
+                    val publish: suspend (Message) -> Unit = {
+                        wire?.observe(it)
+                        send(it)
+                    }
+                    if (protocol == "Responses") readResponsesEvents(input, request, privacy, prepared.questions, requestId, publish)
+                    else readChatCompletionsEvents(input, request, privacy, prepared.questions, publish)
                 }
                 close()
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (changed: ChangedChatContext) {
+                close(changed)
             } catch (failure: Exception) {
+                wire?.end()
                 // A platform read can return EOF or an IOException when cancellation closes the socket.
                 ensureActive()
                 this@callbackFlow.ensureActive()
-                val detail = failure.message?.takeIf(String::isNotBlank) ?: "Responses 连接中断。"
-                close(IOException(redact(detail, prepared.headers)))
+                close(if (failure is AskUserFailure || failure is ResponseEndSaveFailure) failure
+                    else failure.redactedForChat(prepared.headers, "$protocol 连接中断。"))
+            } finally {
+                wire?.end()
             }
         }
         // Cancellation has to close the socket from outside the coroutine blocked on read.
@@ -71,8 +110,8 @@ internal class ResponsesTransport(
     }.flowOn(Dispatchers.IO)
 }
 
-private fun HttpURLConnection.httpError(status: Int): String {
-    val prefix = "Responses HTTP $status"
+private fun HttpURLConnection.httpError(status: Int, protocol: String): String {
+    val prefix = "$protocol HTTP $status"
     if (status == 401) return "$prefix · API Key 无效或已过期。"
     if (status == 403) return "$prefix · 当前 API Key 没有访问权限。"
     val body = errorStream?.bufferedReader(Charsets.UTF_8)?.use { input ->
@@ -95,7 +134,15 @@ private fun HttpURLConnection.httpError(status: Int): String {
     return if (detail.isNullOrBlank()) prefix else "$prefix · $detail"
 }
 
-private fun redact(detail: String, headers: Map<String, String>): String {
+internal fun Exception.redactedForChat(headers: Map<String, String>, fallback: String): IOException {
+    val safe = redactTransportError(message?.takeIf(String::isNotBlank) ?: fallback, headers)
+    return if (this is ReportedResponseFailure) ReportedResponseFailure(safe) else IOException(safe)
+}
+
+internal fun redactTransportError(detail: String, headers: Map<String, String>): String =
+    redactTransportSecrets(detail, headers).take(800)
+
+internal fun redactTransportSecrets(detail: String, headers: Map<String, String>): String {
     var safe = detail
     for ((name, value) in headers) {
         if (value.isBlank() || name.equals("Content-Type", true) || name.equals("Accept", true)) continue
@@ -107,7 +154,7 @@ private fun redact(detail: String, headers: Map<String, String>): String {
     }
     safe = bearerToken.replace(safe, "Bearer [redacted]")
     safe = apiKey.replace(safe, "[redacted]")
-    return safe.take(800)
+    return safe
 }
 
 private val bearerToken = Regex("""(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+""")

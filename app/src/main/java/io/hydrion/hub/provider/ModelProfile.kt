@@ -54,10 +54,14 @@ internal fun ProviderModel.inputIssue(draft: Draft): String? {
 
 /** The old Effort capability remains the source of truth for catalogs without a type declaration. */
 internal fun ProviderModel.configureCapabilities(): List<Capability> {
-    if (profile.type == null) return capabilities
-    val rest = capabilities.filterNot { it.key == "effort" }
+    val available = capabilities.filter { it.key.isNotBlank() }.mapNotNull { capability ->
+        val choices = capability.choices.filter(String::isNotBlank).distinct()
+        if (choices.isEmpty()) null else capability.copy(choices = choices)
+    }.distinctBy { it.key }
+    if (profile.type == null) return available
+    val rest = available.filterNot { it.key == "effort" }
     if (profile.type != ModelType.Chat || "reasoning" !in profile.abilities) return rest
-    val levels = profile.levels.ifEmpty { capabilities.find { it.key == "effort" }?.choices.orEmpty() }
+    val levels = profile.levels.filter(String::isNotBlank).ifEmpty { available.find { it.key == "effort" }?.choices.orEmpty() }
     val choices = buildList {
         add("Auto")
         addAll(levels.filterNot { it == "Auto" || it == "Off" })
@@ -70,7 +74,10 @@ internal fun ProviderModel.configureCapabilities(): List<Capability> {
 /** Include only request options that are safe to snapshot in local conversation history. */
 internal fun ProviderModel.requestParameters(selected: Map<String, String>, mode: Mode? = profile.type?.mode): Map<String, String> = buildMap {
     putAll(selected)
-    if (mode == Mode.Chat) put(CONTEXT_WINDOW_PARAMETER, contextWindowTokens.toString())
+    if (mode == Mode.Chat) knownContextWindowTokens?.let {
+        put(CONTEXT_WINDOW_PARAMETER, it.toString())
+        if (profile.contextWindowTokens != null) put(CONFIGURED_WINDOW_PARAMETER, "true")
+    }
     if (profile.externalId.isNotBlank()) put("model", externalModelId)
     if (profile.type == ModelType.Chat) {
         put("reasoning_enabled", ("reasoning" in profile.abilities && selected["effort"] != "Off").toString())

@@ -1,0 +1,19 @@
+<resources>
+    <string name="assistant_detail">智能体配置</string>
+    <string name="assistant_basic">基础</string>
+    <string name="assistant_prompts">提示词</string>
+    <string name="assistant_custom">自定义</string>
+    <string name="assistant_persona">系统提示词</string>
+    <string name="assistant_persona_help">此助手发起聊天请求时，系统提示词会一同发送给所选供应商。</string>
+    <string name="assistant_avatar_text">头像表情或缩写</string>
+    <string name="assistant_follow_global">使用全局默认模型</string>
+    <string name="assistant_model_default">默认聊天模型</string>
+    <string name="assistant_model_unavailable">已配置的模型当前不可用</string>
+    <string name="assistant_model_precedence">未单独指定模型的会话使用助手模型。助手未指定模型时，使用全局默认模型。</string>
+    <string name="assistant_discard">放弃对该助手资料的更改？</string>
+    <string name="assistant_save_failed">无法保存。请确认所选模型仍然可用。</string>
+    <string name="assistant_limit">限制上下文消息数</string>
+    <string name="assistant_limit_range">每次请求携带的最近消息条数（1–4096）</string>
+    <string name="agent_thread_context">当前线程上下文用量</string>
+    <string name="agent_custom_request_scope">自定义请求可在供应商或模型设置中配置。当前不支持为单个智能体覆盖请求参数。</string>
+</resources>

@@ -1,0 +1,26 @@
+<resources>
+    <string name="settings_title">Settings</string>
+    <string name="settings_back">Back</string>
+    <string name="settings_info">About the app</string>
+    <string name="settings_models">Model configuration</string>
+    <string name="settings_app">App</string>
+    <string name="settings_chat">Chat models</string>
+    <string name="settings_image">Image generation models</string>
+    <string name="settings_style">Appearance</string>
+    <string name="settings_color_code_reasoning_effort">Color-code reasoning effort levels</string>
+    <string name="settings_data">Data management</string>
+    <string name="settings_about">About HydrionHub</string>
+    <string name="settings_search">Search settings</string>
+    <string name="settings_end_search">Close search</string>
+    <string name="settings_no_matches">No matching settings</string>
+    <string name="settings_general">General settings</string>
+    <string name="settings_signed_in_accounts">Manage signed-in accounts</string>
+    <string name="settings_tools">Tool configuration</string>
+    <string name="settings_assistants">Assistant management</string>
+    <string name="settings_defaults">Default models</string>
+    <string name="settings_web_search">Web search providers</string>
+    <string name="settings_memory">Memory</string>
+    <string name="settings_environments">Containers and environments</string>
+    <string name="settings_mcp">MCP</string>
+    <string name="settings_skill">Skill</string>
+</resources>

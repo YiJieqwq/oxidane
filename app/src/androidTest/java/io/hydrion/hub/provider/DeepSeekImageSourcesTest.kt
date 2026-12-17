@@ -26,7 +26,7 @@ class DeepSeekImageSourcesTest {
             val uri = FileProvider.getUriForFile(context, context.packageName + ".images", file)
             val picker = Attachment("photo", "photo.png", uri = uri.toString(), mimeType = "image/png")
             val generated = Attachment("mock", "scene.png", imageKey = "landscape", width = 32, height = 24)
-            val resolved = context.contentResolver.responsesImageSources(listOf(picker, generated, picker), deepSeekProvider)
+            val resolved = context.responsesImageSources(listOf(picker, generated, picker), deepSeekProvider)
             assertEquals("data:image/png;base64,AQID", resolved.getValue(picker))
             val png = Base64.decode(resolved.getValue(generated).substringAfter(','), Base64.DEFAULT)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -72,6 +72,25 @@ class DeepSeekImageSourcesTest {
         for (unsupported in listOf("""{"background":true}""", """{"tools":[{"type":"web_search"}]}""",
             """{"tool_choice":"required"}""", """{"previous_response_id":"resp-old"}""",
             """{"conversation":"conv-old"}""", """{"prompt":{"id":"pmpt-old"}}""")) {
+            assertTrue(unsupported, runCatching { body(unsupported) }.exceptionOrNull() is IllegalArgumentException)
+        }
+    }
+
+    @Test fun chatCompletionsProtectsMessagesAndUsageFromCustomFields() {
+        val provider = deepSeekProvider.copy(id = "configured-chat", baseUrl = "https://example.test/v1",
+            protocol = ChatProtocol.ChatCompletionsHttp.label)
+        val model = provider.models.first()
+        val catalog = ModelCatalog(listOf(provider))
+        val transcript = listOf(Message(role = Role.User, text = "current message"))
+        fun body(template: String) = catalog.chatCompletionsRequest(provider,
+            model.copy(profile = model.profile.copy(requestBody = template)), transcript, "fixture").body
+        val result = body("""{"messages":[],"stream":false,"store":true,"stream_options":{"include_usage":false}}""")
+        assertEquals("current message", result.getJSONArray("messages").getJSONObject(0).getString("content"))
+        assertTrue(result.getBoolean("stream"))
+        assertFalse(result.getBoolean("store"))
+        assertTrue(result.getJSONObject("stream_options").getBoolean("include_usage"))
+        for (unsupported in listOf("""{"tools":[{"type":"function"}]}""", """{"web_search_options":{}}""",
+            """{"functions":[{"name":"hidden"}]}""", """{"background":true}""", """{"modalities":["audio"]}""")) {
             assertTrue(unsupported, runCatching { body(unsupported) }.exceptionOrNull() is IllegalArgumentException)
         }
     }

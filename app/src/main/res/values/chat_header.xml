@@ -1,0 +1,23 @@
+<resources>
+    <string name="header_not_bound">Not bound</string>
+    <string name="header_environment_unavailable">Unavailable</string>
+    <string name="header_rename_chat">Rename conversation</string>
+    <string name="header_locked_mode">Conversation mode locked</string>
+    <string name="header_actions">More options</string>
+    <string name="header_new_chat">New chat</string>
+    <string name="header_image_mode">Create an image</string>
+    <string name="header_find">Find in conversation</string>
+    <string name="header_style">Header and composer</string>
+    <string name="message_bubble_material">Message bubbles</string>
+    <string name="header_gray">Solid</string>
+    <string name="header_glass">Glass</string>
+    <string name="header_sidebar">Open sidebar</string>
+    <string name="header_unbound_short">None</string>
+    <string name="header_local_short">Local</string>
+    <string name="header_pending_short">Waiting</string>
+    <string name="header_closed_short">Closed</string>
+    <string name="profile_subagents">Subagents</string>
+    <string name="profile_thread_id" translatable="false">Thread ID</string>
+    <string name="profile_checking">Checking…</string>
+    <string name="profile_expand_avatar">Expand avatar</string>
+</resources>

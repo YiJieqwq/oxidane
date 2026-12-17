@@ -5,14 +5,17 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
 internal interface GenerationRepository {
-    /** The immutable transcript ends at the specific question being answered. */
-    fun generate(mode: Mode, request: Message, retry: Boolean, history: List<Message>): Flow<Message>
+    /** Visible context through the question, or through the edited answer when continuing an assistant turn. */
+    fun generate(mode: Mode, request: Message, retry: Boolean, history: List<Message>, systemPrompt: String = ""): Flow<Message>
+
+    fun chatWithQuestions(request: Message, retry: Boolean, history: List<Message>, systemPrompt: String, turn: AskUserTurn): Flow<Message> =
+        generate(Mode.Chat, request, retry, history, systemPrompt)
 }
 
 internal class FakeGenerationRepository(
     private val wait: suspend (Long) -> Unit = { delay(it) }
 ) : GenerationRepository {
-    override fun generate(mode: Mode, request: Message, retry: Boolean, history: List<Message>): Flow<Message> = flow {
+    override fun generate(mode: Mode, request: Message, retry: Boolean, history: List<Message>, systemPrompt: String): Flow<Message> = flow {
         wait(350)
         var reply = request.copy(status = Generation.Generating, thought = if (mode == Mode.Chat && request.parameters["reasoning_enabled"] != "false")
             "已读取当前消息与附件，正在整理本地示例回复。" else "")
@@ -55,17 +58,5 @@ internal class FakeGenerationRepository(
             emit(reply)
         }
         emit(reply.copy(status = Generation.Completed))
-    }
-}
-
-internal fun selectedTool(mode: Mode, draft: Draft): String? {
-    if (mode != Mode.Chat) return null
-    val prompt = draft.text.lowercase()
-    return when {
-        draft.imageTool != "禁用" && listOf("生成图", "画一", "画幅", "draw ", "generate an image").any { it in prompt } ->
-            "图片生成 · ${draft.imageTool}"
-        draft.search != "禁用" && listOf("搜索", "查找", "search", "查询").any { it in prompt } ->
-            "网络搜索 · ${draft.search}"
-        else -> null
     }
 }

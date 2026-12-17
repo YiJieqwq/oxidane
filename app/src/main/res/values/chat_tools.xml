@@ -1,0 +1,32 @@
+<resources>
+    <string name="chat_stickers">Stickers</string>
+    <string name="chat_picked_file">Attachment</string>
+    <string name="chat_remove_draft_attachment">Remove %1$s</string>
+    <string name="chat_pick_unreadable">Some selected files could not be read. Check the original files and their read permissions.</string>
+    <string name="chat_attach_camera">Camera</string>
+    <string name="chat_attach_images">Images</string>
+    <string name="chat_camera_unavailable">Could not capture the photo.</string>
+    <string name="chat_upload_file">Upload file</string>
+    <string name="chat_find_in_page">Find in page</string>
+    <string name="chat_tools_title">Control Panel</string>
+    <string name="tools_search_hint">Search tools…</string>
+    <string name="chat_tools_back">Back to message</string>
+    <string name="chat_tools_clear">Clear search</string>
+    <string name="chat_panel_web_search">Web search</string>
+    <string name="chat_mode_off">Off</string>
+    <string name="chat_mode_local_search">Local search</string>
+    <string name="chat_mode_custom_image">Custom image generation</string>
+    <string name="chat_mode_model_search">Model search</string>
+    <string name="chat_tools_web">Web search</string>
+    <string name="chat_tools_image">Image generation</string>
+    <string name="chat_tools_builtin_search">Built-in model search</string>
+    <string name="chat_tools_custom_search">Custom search</string>
+    <string name="chat_tools_custom_image">Custom image generation</string>
+    <string name="chat_tools_disabled">Disabled</string>
+    <string name="chat_tools_enabled_count">%1$d of 2 search and image modes enabled</string>
+    <string name="chat_tools_expand">Expand</string>
+    <string name="chat_tools_collapse">Collapse</string>
+    <string name="chat_tools_expanded">Expanded</string>
+    <string name="chat_tools_collapsed">Collapsed</string>
+    <string name="chat_tools_empty">No matching tools</string>
+</resources>

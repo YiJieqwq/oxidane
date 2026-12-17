@@ -1,6 +1,7 @@
 package io.hydrion.hub.provider
 
 import io.hydrion.hub.model.Mode
+import io.hydrion.hub.model.RemoteModel
 import io.hydrion.hub.model.Attachment
 import io.hydrion.hub.model.Draft
 import org.junit.Assert.*
@@ -17,30 +18,37 @@ class ModelProfileTest {
     @Test fun onlyModelsFromAnImageProviderCanGenerateImages() {
         val misplaced = image.copy(id = "misplaced")
         val catalog = ModelCatalog(listOf(mixed.copy(models = listOf(legacy, misplaced, embed)), imageProvider),
-            defaults = mapOf(Mode.Image to misplaced.id), active = mapOf(Mode.Image to misplaced.id)).normalized()
+            defaults = mapOf(Mode.Image to RemoteModel(mixed.id, misplaced.id)), active = mapOf(Mode.Image to RemoteModel(mixed.id, misplaced.id))).normalized()
         assertEquals(listOf(legacy), catalog.models(Mode.Chat))
         assertEquals(listOf(image to imageProvider), catalog.entries(Mode.Image))
-        assertEquals(image.id, catalog.defaults[Mode.Image])
+        assertEquals(RemoteModel(imageProvider.id, image.id), catalog.defaults[Mode.Image])
         assertNull(catalog.active[Mode.Image])
         assertEquals("render-v1", catalog.selection(Mode.Image).parameters["model"])
         assertEquals("Paint", catalog.selection(Mode.Image).label)
     }
 
-    @Test fun changingTypePrunesStaleSelectionAndCannotReplaceAnotherModesDefault() {
+    @Test fun retypingAChatModelPreservesItsUnavailableRouteAndTheIndependentImageDefault() {
         val other = ProviderModel("other", "Other")
+        val chatRoute = RemoteModel(mixed.id, legacy.id)
+        val imageRoute = RemoteModel(imageProvider.id, image.id)
+        val defaults = mapOf(Mode.Chat to chatRoute, Mode.Image to imageRoute)
         val start = ModelCatalog(listOf(mixed.copy(models = listOf(legacy, other)), imageProvider),
-            defaults = mapOf(Mode.Chat to legacy.id, Mode.Image to image.id), active = mapOf(Mode.Chat to legacy.id))
+            defaults = defaults, active = mapOf(Mode.Chat to chatRoute))
         val switched = legacy.copy(profile = ModelProfile(type = ModelType.Image))
         val changed = mixed.copy(models = listOf(switched, embed, other))
         val next = start.withProvider(changed, mapOf(Mode.Chat to switched.id))
-        assertEquals(other, next.defaultModel(Mode.Chat))
-        assertEquals(image, next.defaultModel(Mode.Image))
-        assertNull(next.active[Mode.Chat])
+
+        assertEquals(listOf(other), next.models(Mode.Chat))
+        assertEquals(defaults, next.defaults)
+        assertEquals(chatRoute, next.active[Mode.Chat])
+        assertNull(next.defaultEntry(Mode.Chat))
+        assertNull(next.selectedEntry(Mode.Chat))
+
         val preferred = next.withProvider(changed, mapOf(Mode.Image to switched.id))
-        assertEquals(image.id, preferred.defaults[Mode.Image])
-        assertEquals(image, preferred.defaultModel(Mode.Image))
-        assertEquals(other, preferred.defaultModel(Mode.Chat))
-        assertEquals(preferred.defaults, preferred.withProvider(changed, mapOf(Mode.Chat to embed.id)).defaults)
+        assertEquals(defaults, preferred.defaults)
+        assertEquals(imageRoute, preferred.defaultEntry(Mode.Image)?.route)
+        assertEquals(image, preferred.selectedModel(Mode.Image))
+        assertEquals(defaults, preferred.withProvider(changed, mapOf(Mode.Chat to embed.id)).defaults)
     }
 
     @Test fun reasoningLevelsDefaultAndDisableFollowTheSavedProfile() {
@@ -74,7 +82,7 @@ class ModelProfileTest {
 
     @Test fun missingOrDisabledImageProviderReportsConfigurationError() {
         for (providers in listOf(listOf(mixed), listOf(mixed, imageProvider.copy(enabled = false)))) {
-            val catalog = ModelCatalog(providers, active = mapOf(Mode.Image to image.id))
+            val catalog = ModelCatalog(providers, active = mapOf(Mode.Image to RemoteModel(imageProvider.id, image.id)))
             assertFalse(catalog.selection(Mode.Image).available)
             assertEquals(IMAGE_MODEL_REQUIRED, runCatching { catalog.imageRequest("画一张图") }.exceptionOrNull()?.message)
         }

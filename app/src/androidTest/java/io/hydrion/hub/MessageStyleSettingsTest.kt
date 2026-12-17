@@ -22,9 +22,9 @@ class MessageStyleSettingsTest {
         val store = MessageStyleStore.shared(screen.activity.applicationContext)
         val previous = store.style.value
         try {
-            screen.onNodeWithContentDescription("打开侧栏").performClick()
-            screen.onNodeWithText("设置").performClick()
-            control("消息样式").performScrollTo().performClick()
+            screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
+            screen.onNodeWithTag("drawer-settings").performClick()
+            control(screen.activity.getString(io.hydrion.hub.R.string.settings_style)).performScrollTo().performClick()
             control("重置").performClick()
             control("纯色").assertIsSelected()
             control("默认").performScrollTo().performClick().assertIsSelected()
@@ -47,7 +47,7 @@ class MessageStyleSettingsTest {
             color.performImeAction()
             screen.onNodeWithContentDescription("返回").performClick()
 
-            control("消息样式").performScrollTo().performClick()
+            control(screen.activity.getString(io.hydrion.hub.R.string.settings_style)).performScrollTo().performClick()
             control("磨砂玻璃").assertIsSelected()
             control("显示助手正文气泡").assertIsOn()
             control("助手").performScrollTo().assertIsSelected()

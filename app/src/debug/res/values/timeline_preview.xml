@@ -1,0 +1,21 @@
+<resources>
+    <string name="timeline_preview_title">Timeline</string>
+    <string name="timeline_preview_newer">Later turns</string>
+    <string name="timeline_preview_generation">Version %1$d</string>
+    <string name="timeline_preview_selected">Selected version %1$d</string>
+    <string name="timeline_preview_steer">Additional input</string>
+    <string name="timeline_preview_shared_input">Shared input</string>
+    <string name="timeline_preview_other">Recorded item</string>
+    <string name="timeline_preview_failed">The synthetic timeline could not be opened.</string>
+    <string name="timeline_query_incomplete">Finish the search expression.</string>
+    <string name="timeline_query_syntax">Check the operators and parentheses.</string>
+    <string name="timeline_query_filter">Unknown search qualifier.</string>
+    <string name="timeline_query_value">Check the value of this qualifier.</string>
+    <string name="timeline_query_ordinal_range_hint">Both endpoints are included. Numbers are fixed within each parent.</string>
+    <string name="timeline_query_date_range_hint">Both endpoints are included. Dates use the display time zone. A timestamp uses its UTC offset.</string>
+    <string name="timeline_query_field">Use one in: per group, with a search word in each alternative.</string>
+    <string name="timeline_query_sort">Use one top-level sort:time-asc or sort:time-desc.</string>
+    <string name="timeline_query_limit">Shorten the search or use fewer nested groups.</string>
+    <string name="timeline_query_scope">This search is limited to the current thread.</string>
+    <string name="recorded_connection">Connection attempt %1$d</string>
+</resources>

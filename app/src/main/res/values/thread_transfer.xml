@@ -1,0 +1,19 @@
+<resources>
+    <string name="thread_data_manage">Thread data management</string>
+    <string name="thread_export_unavailable">Export is available for saved conversations in the main app.</string>
+    <string name="thread_export_current">Export current thread</string>
+    <string name="thread_import">Import thread</string>
+    <string name="thread_export_done">Thread exported.</string>
+    <string name="thread_import_done">Thread imported. You can open it from the sidebar.</string>
+    <string name="thread_import_conflict">A thread with this ID already exists. Your existing thread was kept.</string>
+    <string name="thread_import_missing_agent">This thread belongs to an assistant that is unavailable on this device. The thread was not imported.</string>
+    <string name="thread_transfer_missing_asset">A required attachment is unavailable or cannot be read. Check the file and its access permission.</string>
+    <string name="thread_transfer_asset_permission">Read access to a required attachment has been lost. The thread could not be exported.</string>
+    <string name="thread_transfer_asset_source">A required attachment is not a supported individual file. The thread could not be exported.</string>
+    <string name="thread_import_failed">Could not import the thread. Check that the file is a complete HydrionHub thread archive and that there is enough free space.</string>
+    <string name="thread_export_failed">Could not finish exporting the thread. Check available storage and access to the selected document.</string>
+    <string name="thread_transfer_no_picker">No document picker is available on this device.</string>
+    <string name="thread_transfer_scope">To save a conversation with its Timeline events and attachments, open its Timeline and choose Export current thread. Import thread adds one of these archives. Application and chat backups below save chat contents without the event history. All of these ZIP files are unencrypted.</string>
+    <string name="thread_export_active">Wait for the current response to finish, or stop it in chat, then export again.</string>
+    <string name="thread_commit_uncertain">Could not verify whether the thread was imported. Close and reopen the app to check the sidebar before trying again.</string>
+</resources>

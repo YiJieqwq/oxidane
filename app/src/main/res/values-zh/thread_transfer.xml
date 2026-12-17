@@ -1,0 +1,19 @@
+<resources>
+    <string name="thread_data_manage">会话数据管理</string>
+    <string name="thread_export_unavailable">主应用中已保存的会话支持导出。</string>
+    <string name="thread_export_current">导出当前会话</string>
+    <string name="thread_import">导入会话</string>
+    <string name="thread_export_done">已导出会话。</string>
+    <string name="thread_import_done">已导入会话，可从侧栏打开。</string>
+    <string name="thread_import_conflict">已有相同 ID 的会话，原会话已保留。</string>
+    <string name="thread_import_missing_agent">此会话所属的智能体在本机不可用，未导入会话。</string>
+    <string name="thread_transfer_missing_asset">有附件缺失或无法读取，请检查原文件和读取权限。</string>
+    <string name="thread_transfer_asset_permission">已失去一个必要附件的读取权限，无法导出该会话。</string>
+    <string name="thread_transfer_asset_source">一个必要附件不是受支持的单文件来源，无法导出该会话。</string>
+    <string name="thread_import_failed">无法导入会话，请检查文件是否为完整的 HydrionHub 单会话备份，并确认存储空间充足。</string>
+    <string name="thread_export_failed">未能完成导出，请检查可用空间及所选文档的写入权限。</string>
+    <string name="thread_transfer_no_picker">此设备没有可用的文件选择器。</string>
+    <string name="thread_transfer_scope">要完整保留一段会话的时间轴事件和附件，请在该会话的时间轴选择「导出当前会话」。下方「导入会话」用于添加这种备份。应用备份和聊天备份只保存聊天内容及相应配置，不含时间轴事件。所有这些 ZIP 文件均未加密。</string>
+    <string name="thread_export_active">请等待当前回复完成，或在聊天中停止生成后再导出。</string>
+    <string name="thread_commit_uncertain">无法确认会话是否已导入。请关闭后重新打开应用，检查侧栏中的会话，再决定是否重试。</string>
+</resources>

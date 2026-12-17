@@ -1,6 +1,6 @@
 # HydrionHub · 氢离子
 
-HydrionHub 是用 Kotlin 和 Jetpack Compose 编写的 Android 多模型客户端。0.1.6 恢复版保留了 0.1.5 的 DeepSeek 对话功能，并恢复了悬浮顶栏和输入框。默认模型是本机 Hydrion。恢复版使用独立包名 `io.hydrion.hub.reconstructed`，可以与原应用并排安装，两者分别保存聊天记录。
+HydrionHub 是用 Kotlin 和 Jetpack Compose 编写的 Android 多模型客户端。0.1.6 恢复版保留了 0.1.5 的 DeepSeek 对话功能，并恢复了悬浮顶栏和输入框。默认模型是本机 Hydrion。Timeline 开发版使用独立包名 `io.hydrion.hub.timeline.dev`，可与先前的 `io.hydrion.hub.reconstructed` 并排安装。两个安装分别保存聊天记录。
 
 ## 使用 DeepSeek
 
@@ -8,22 +8,68 @@ HydrionHub 是用 Kotlin 和 Jetpack Compose 编写的 Android 多模型客户�
 
 在线对话按当前会话、供应商和模型取最近一次已结束请求的用量。优先使用接口报告的总数；仅在输入和输出计数都存在时才可相加。用量缺失时显示未知。DeepSeek 的上下文窗口默认是 1,000,000 tokens，可在对应模型的「编辑模型 → 基础 → 上下文窗口」修改。DeepSeek 蓝鲸图标来自 Lobe Icons，MIT 许可随应用附带。[Lobe Icons](https://github.com/lobehub/lobe-icons)
 
-## 使用 OpenAI Responses
+## 聊天协议
 
-在「设置 → 聊天模型」添加供应商，将 API 协议填写为 `OpenAI Responses`，Base URL 填写 `https://api.openai.com/v1`。输入本次运行使用的 API Key，并在「模型」页添加你的 API 账号可调用的模型 ID。保存后，在聊天输入框选择该模型即可发送。选择支持视觉的模型时，应在模型配置中启用图片输入。
+在「设置 → 聊天模型」添加供应商，填写协议、Base URL 和本次运行使用的 API Key。在「模型」页添加账号可调用的模型 ID，然后从聊天输入框选择它。图片输入还需要模型本身支持视觉，并在模型配置中启用。
 
-客户端通过 `POST /v1/responses` 发送流式请求，每轮使用本机保存的对话历史，并发送 `store: false`。本机 Hydrion 仍是默认模型。
+| 供应商协议字段 | 传输 | 服务地址 |
+| --- | --- | --- |
+| `OpenAI Chat Completions` | HTTP POST，SSE | OpenAI、DeepSeek 或明确支持该协议的 HTTPS 服务 |
+| `OpenAI Responses` | HTTP POST，SSE | OpenAI、DeepSeek 或明确支持该协议的 HTTPS 服务 |
+| `OpenAI Responses WebSocket` | WebSocket，每轮一次 `response.create` | 仅 OpenAI 官方 `wss://api.openai.com/v1/responses` |
+
+OpenAI 的 Base URL 可填 `https://api.openai.com/v1`，DeepSeek 可填 `https://api.deepseek.com`。三种协议都使用本机保存的可见历史。OpenAI 官方 API Key 的 WebSocket 普通文本对话在同一窗口、线程、配置及有效历史前缀一致时，可沿用活连接和上一条已完成回复的 ID，仅发送新增输入（`store: false`）。切换线程、进入后台或连接失效后，下一次主动发送重新使用本机有效历史。断线保留已收到的内容，由用户决定是否重试。手动重试沿用原供应商、模型和协议。服务端报告的输入、输出、总用量以及可用的缓存和推理计数分别保存，缺失项保持未知。
+
+默认模型、当前选择和参数按供应商 ID 与模型 ID 一起保存。升级旧配置时，同名模型按旧选择器的顺序匹配一次。内置 DeepSeek 使用 Responses HTTP。若要用 DeepSeek 的 Chat Completions，可以另建聊天供应商，使用同一官方地址并在该供应商下填写 API Key。
+
+## 聊天正文图表
+
+需要数据图时，可以请助手返回标为 `chart` 的代码块。下面的例子会显示两个系列的散点图，点的位置取自各自的 X 和 Y。消息内可切换到数据表，也可将同一组数据导出为 CSV。
+
+~~~chart
+{"style":"scatter","title":"花园观测","x_axis":{"title":"小时"},"y_axis":{"title":"高度"},"series":[{"name":"薄荷","points":[{"x":1,"y":4},{"x":3,"y":7},{"x":10,"y":5}]},{"name":"紫苏","points":[{"x":2,"y":3},{"x":9,"y":6}]}]}
+~~~
+
+`line` 和 `bar` 支持数值坐标点，也支持 `x_axis.data` 中的共同类目或数值配合每个系列的等长 `values` 数组。每个系列可选 `#RRGGBB` 颜色。单图最多 8 个系列，每系列最多 256 个点。单条回复最多渲染 8 张图、合计 1,024 个点。回复结束后渲染，未闭合、无效或超限的图表保留源码供复制。
+
+## 使用 OpenAI 图像生成
+
+在「设置 → 图像生成模型」新建供应商，协议填 `OpenAI Images`，Base URL 填 `https://api.openai.com/v1`。输入本次运行的 API Key，添加账号可用的 GPT 图像模型 ID，例如 `gpt-image-1.5`，并在 Image 的 Configure 中选择它。保留默认请求模板即可。若自定义模板，在线生成要求原样使用提示词和所选模型 ID。[OpenAI 图像生成接口](https://developers.openai.com/api/reference/resources/images/methods/generate/)
+
+Image 模式和本机聊天中已启用的图片生成操作使用同一个图像供应商。在线入口接受文字提示，每次最多 4 张，受模型预算约束。返回的 PNG 保存在应用私有目录，历史预览、导出、复制和聊天视觉输入均读取这份文件。图像编辑与参考图生成尚未接入。官方请求失败会显示错误，手动重试沿用原模型。中止会关闭客户端连接，已送达的请求可能仍在服务端运行。
+
+内置本机图片模型继续生成示例图。其他纯本地图片供应商可以填写 `local` 协议并留空服务地址。
+
+## PRoot 环境后端
+
+每个环境引用一个容器和一个应用私有工作区。多个环境可以共用工作区，并分别指定 `/workspace` 下的工作目录。首版最多登记一个新容器。会话可以保存预配置环境的 ID，旧会话默认未绑定。
+
+每次规划命令都会检查预置的 PRoot、加载器、受信镜像的安装收据及目录结构，再核对镜像内可执行文件和工作目录。规划结果保存逐项参数，只绑定登记的工作区，宿主环境变量不随命令传入。每次规划分配独立实例，取消和收取退出码的接口只接受该实例拥有的直接子进程句柄。
+
+当前实现止于命令规划和生命周期接口。设备启动还需要经验证的 Android 加载器、rootfs 和实际进程实现。运行时的权限取自宿主应用，PRoot 本身不提供运行不受信任代码所需的隔离。
+
+## Development guidelines
+
+The [three-version Oxidanium separation plan](docs/oxidanium-separation.md) tracks the portable chat API, the Android adapters and the acceptance checks for each internal build.
+
+Oxidanium schedules concurrent threads, selects reply versions and checks historical retry routes. It owns Timeline event headers, snapshot paging rules, and reply lifecycle decisions for streaming, stopping, and recovering interrupted requests. It also owns tool call claims, interruption outcomes, and matching confirmed results to individual writes. See the [tool lifecycle checkpoint and Inspector checks](docs/oxidanium-tool-checkpoint.md). Its common Kotlin code can be tested with `./gradlew :oxidanium:jvmTest`. The Android app supplies the SQLite readers and renders the cards.
+
+Before implementing a new feature or component, check first-party online documentation and upstream source for an existing solution. Verify that its API works with the project's dependency versions and that its license permits use in HydrionHub's Apache-2.0 distribution.
+
+For UI, prefer official native Jetpack Compose Material 3 components and follow Material 3 Expressive design. If the official components leave a gap, consider a mature solution that fits the project's conventions and dependencies. Implement only the missing behavior. Use AGPL projects as references for behavior and appearance only.
+
+When working on an existing component, also check whether an official alternative improves rendering or simplifies the code while preserving its appearance, layout, gestures and accessibility. Verify the replacement in the affected UI.
 
 ## 运行
 
-需要 JDK 17、Android SDK Platform 35 和 Android SDK Build-Tools 34.0.0。安装目标为 Android 8.0（API 26）及以上。
+构建使用 JDK 17、Gradle Wrapper 9.8.1、Android Gradle Plugin 9.4.1 和 Kotlin / Compose Compiler 2.5.0。用 Android SDK Manager 安装 `platforms;android-37.2` 和 `build-tools;37.0.0`。应用支持 Android 8.0（API 26）及以上。
 
 ```sh
 ./gradlew assembleDebug testDebugUnitTest
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-接入设备后，可运行 `./gradlew :app:connectedDebugAndroidTest` 执行 Compose 界面冒烟测试和 PNG 导出测试。
+Windows PowerShell 使用同一 Wrapper，例如 `.\gradlew.bat :app:testDebugUnitTest`。接入设备后，可运行 `./gradlew :app:connectedDebugAndroidTest` 执行 Compose 界面冒烟测试和 PNG 导出测试。
 
 ## 试用
 
@@ -44,7 +90,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | 顶栏与侧栏 | `ui/chrome`、`ui/sidebar` | 空会话模式选择、会话信息、全文查找和历史管理 |
 | 输入框 | `ui/composer` | 折叠与编辑状态、附件、工具箱和发送/停止 |
 | 消息列表 | `ui/messages` | 按稳定 ID 延迟渲染，Chat 展示 Markdown 子集、思考和工具记录。Image 展示可交互的结果卡片 |
-| 会话与生成 | `model` | ConversationSession 更新状态，ChatGenerationRepository 按请求选择本机模拟或 DeepSeek、OpenAI 的 Responses 事件流。历史文件由后台线程原子写入 |
+| 会话与生成 | `model` | ConversationSession 更新状态，ChatGenerationRepository 按已保存的供应商、模型和协议选择本机模拟或流式传输。历史文件由后台线程原子写入 |
 | 模型与供应商 | `provider` | 供应商、模型和能力声明、Configure、配置编辑、JSON 模板与本地保存 |
 | 主题 | `ui/theme` | 纯黑背景、中性灰胶囊控件、字号层级、低对比描边与 H⁺ 标志 |
 
@@ -55,8 +101,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - 空会话与已有会话的左上角均为两道横杠，点击后打开侧栏。空会话顶部居中选择 Chat 或 Image。已有消息时，左上双行胶囊显示会话名称，下行依次为锁、模式、用量环与数值（例如 0.5k）。点击胶囊可改名。极窄窗口或大字体下，新建入口收进更多菜单。
 - 默认采用深色主题与中文界面，保留设计稿中的 Chat、Image、Configure、Done 等标签。设置首页采用居中标题、带分隔线的深灰分组列表和底部搜索框。聚焦搜索时可用右侧关闭按钮退出。
 - 顶栏和输入框悬浮在会话上方，滚动时可以从胶囊两侧看到消息。列表顶部和底部按控件的实际高度留出空间，停在首尾时可以读完整条消息。收起键盘后，图片缩略图仍显示在文字上方，可逐张移除。
-- 本机 Chat 显示估算用量。Image 独立处理每次请求，手动添加的参考图随该条请求保存。生成图片为程序绘制的示例风景。
-- 首次启动预设本机对话模型、本机图像模型和 DeepSeek 对话模型。停用供应商后，发送时会使用同类的其他可用模型。重新启用会恢复原来的模型偏好。模型选择面板支持按名称或能力筛选。
+- 本机 Chat 显示估算用量。Image 独立处理每次请求，手动添加的参考图随该条请求保存。本机模式的示例图由程序绘制。
+- 首次启动预设本机对话模型、本机图像模型和 DeepSeek 对话模型。停用聊天供应商后可使用其他可用聊天模型。选中的图像供应商停用时，发送前需要重新选择图像模型或启用原供应商。模型选择面板支持按名称或能力筛选。
 - Tools 面板按当前模式展示可用项。Chat 的已启用数量跟随搜索和生图的选择变化，Image 展示参考图张数与配置入口。
 
 ## 样式与模型配置

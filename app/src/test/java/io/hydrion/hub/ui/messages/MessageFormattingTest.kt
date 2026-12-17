@@ -10,7 +10,55 @@ class MessageFormattingTest {
         assertEquals(listOf(
             MarkdownBlock.Heading("示例", 1),
             MarkdownBlock.Paragraph("• 粗体\n• 行内代码"),
-            MarkdownBlock.Code("kotlin", "fun hello() =")
+            MarkdownBlock.Code("kotlin", "fun hello() =", closed = false)
+        ), markdownBlocks(text))
+    }
+
+    @Test fun fencedCodeUsesTheFirstInfoWordAsItsLanguage() {
+        val body = "  int main() {  \n\treturn 0;\n}  "
+        val text = "```  C++\tlinenums=1 file=main.cpp\n$body\n```\n``` \t \n  plain text\n```"
+        assertEquals(listOf(
+            MarkdownBlock.Code("C++", body),
+            MarkdownBlock.Code("", "  plain text")
+        ), markdownBlocks(text))
+    }
+
+    @Test fun streamingCodePreservesTheLanguageAndUnfinishedBody() {
+        val body = "\tval a = 1  \n  val b = "
+        val text = "```\tKotlIN title=Sample.kt\n$body"
+        assertEquals(listOf(MarkdownBlock.Code("KotlIN", body, closed = false)), markdownBlocks(text))
+    }
+
+    @Test fun fourBackticksCanEncloseAMarkdownCodeExample() {
+        val example = "```kotlin\nval value = 1\n```"
+        val text = "````markdown\n$example\n`````\nAfter"
+        assertEquals(listOf(
+            MarkdownBlock.Code("markdown", example), MarkdownBlock.Paragraph("After")
+        ), markdownBlocks(text))
+    }
+
+    @Test fun onlyAMatchingStandaloneFenceClosesTheCodeBlock() {
+        val body = listOf("~~~~", "```", "```` trailing text", "    ````", "last  ").joinToString("\n")
+        val text = "````text\n$body\n   ```` \t\nAfter"
+        assertEquals(listOf(
+            MarkdownBlock.Code("text", body), MarkdownBlock.Paragraph("After")
+        ), markdownBlocks(text))
+    }
+
+    @Test fun indentedTildeFencePreservesTheBodyAsStreamingCompletes() {
+        val partial = "  ~~~Js title=example\n\tconst value = 1;  \n  ```\n ~"
+        val block = MarkdownBlock.Code("Js", "  const value = 1;  \n```\n~")
+        assertEquals(listOf(block.copy(closed = false)), markdownBlocks(partial))
+        assertEquals(listOf(block, MarkdownBlock.Paragraph("After")),
+            markdownBlocks("$partial\n ~~~~\t\nAfter"))
+    }
+
+    @Test fun deeplyIndentedBacktickFenceKeepsLiteralIndentationAndEndsBeforeTheNextParagraph() {
+        val body = "        val answer = 42"
+        val text = "1. Example\n    ```kotlin\n$body\n    ```\nAfter"
+        assertEquals(listOf(
+            MarkdownBlock.Paragraph("1. Example"), MarkdownBlock.Code("kotlin", body),
+            MarkdownBlock.Paragraph("After")
         ), markdownBlocks(text))
     }
 

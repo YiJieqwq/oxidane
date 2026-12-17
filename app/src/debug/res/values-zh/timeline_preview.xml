@@ -1,0 +1,21 @@
+<resources>
+    <string name="timeline_preview_title">时间轴</string>
+    <string name="timeline_preview_newer">更晚轮次</string>
+    <string name="timeline_preview_generation">回复版本 %1$d</string>
+    <string name="timeline_preview_selected">已选回复版本 %1$d</string>
+    <string name="timeline_preview_steer">追加输入</string>
+    <string name="timeline_preview_shared_input">共享输入</string>
+    <string name="timeline_preview_other">已记录条目</string>
+    <string name="timeline_preview_failed">无法打开合成时间轴。</string>
+    <string name="timeline_query_incomplete">请补全搜索条件。</string>
+    <string name="timeline_query_syntax">请检查运算符和括号。</string>
+    <string name="timeline_query_filter">无法识别这个搜索限定词。</string>
+    <string name="timeline_query_value">请检查限定词的值。</string>
+    <string name="timeline_query_ordinal_range_hint">包含首尾编号。每个编号在所属的上一级对象内固定。</string>
+    <string name="timeline_query_date_range_hint">包含首尾。日期按显示时区取整天，时间戳按其 UTC 偏移量确定时刻。</string>
+    <string name="timeline_query_field">每组只用一个 in:，各个 OR 分支都要有搜索词。</string>
+    <string name="timeline_query_sort">整条查询仅可使用一次顶层 sort:time-asc 或 sort:time-desc。</string>
+    <string name="timeline_query_limit">请缩短查询或减少括号嵌套。</string>
+    <string name="timeline_query_scope">此处仅可搜索当前线程。</string>
+    <string name="recorded_connection">连接尝试 %1$d</string>
+</resources>

@@ -42,8 +42,12 @@ class RemoteHistoryTest {
                 image.messages.first().imageInvocation)
             assertEquals("图片生成 · 模型内置图片生成", image.messages.last().tool)
             assertEquals(listOf("old-result"), image.messages.last().imageKeys)
-            history.save(loaded)
-            assertEquals(loaded, HistoryFile(context).load())
+            val invocation = ImageInvocation("Illustrator", mapOf("model" to "gpt-image-2", "n" to "1"),
+                RemoteModel("official-images", "illustrator"))
+            val updated = loaded.copy(history = listOf(image.copy(messages = image.messages +
+                Message(role = Role.Assistant, imageInvocation = invocation, imageKeys = listOf("saved-result")))))
+            history.save(updated)
+            assertEquals(updated, HistoryFile(context).load())
         } finally {
             directory.deleteRecursively()
         }
@@ -63,6 +67,7 @@ class RemoteHistoryTest {
             """.trimIndent())
             val history = HistoryFile(context)
             val legacy = history.load().history.single()
+            assertNull(legacy.environmentId)
             val unmetered = legacy.messages.first()
             assertNull(unmetered.remoteModel)
             assertNull(unmetered.totalTokens)
@@ -78,13 +83,16 @@ class RemoteHistoryTest {
             val newReplies = listOf(full, parts, partial).map { usage ->
                 Message(role = Role.Assistant, remoteModel = old.remoteModel, usage = usage)
             }
-            val saved = SavedWorkspace(listOf(legacy.copy(messages = legacy.messages + newReplies)))
+            val environmentId = newId()
+            val saved = SavedWorkspace(listOf(legacy.copy(messages = legacy.messages + newReplies, environmentId = environmentId)))
             history.save(saved)
             val written = JSONObject(file.readText()).getJSONArray("history").getJSONObject(0).getJSONArray("messages")
             assertEquals(123L, written.getJSONObject(1).getLong("totalTokens"))
             assertEquals(71L, written.getJSONObject(2).getLong("totalTokens"))
             assertEquals(20L, written.getJSONObject(3).getLong("totalTokens"))
-            val loaded = HistoryFile(context).load().history.single().messages
+            val reloaded = HistoryFile(context).load().history.single()
+            assertEquals(environmentId, reloaded.environmentId)
+            val loaded = reloaded.messages
             assertEquals(legacy.messages.map { it.reportedUsage }, loaded.take(2).map { it.reportedUsage })
             assertEquals(listOf(full, parts, partial), loaded.drop(2).map { it.usage })
             assertEquals(listOf(full, parts, partial), loaded.drop(2).map { it.reportedUsage })

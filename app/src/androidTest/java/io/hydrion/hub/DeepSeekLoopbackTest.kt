@@ -5,7 +5,6 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -13,6 +12,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.hydrion.hub.model.Generation
 import io.hydrion.hub.model.HubViewModel
 import io.hydrion.hub.model.Mode
+import io.hydrion.hub.provider.route
 import java.io.BufferedWriter
 import java.net.InetAddress
 import java.net.Socket
@@ -64,20 +64,19 @@ class DeepSeekLoopbackTest {
         val vm = screen.runOnIdle { ViewModelProvider(screen.activity)[HubViewModel::class.java] }
         val providers = vm.providers
         val catalog = providers.catalog.value
-        val previousSelection = requireNotNull(catalog.selectedModel(Mode.Chat))
+        val previousSelection = requireNotNull(catalog.selectedEntry(Mode.Chat)).route
         val deepSeek = catalog.providers.single { it.id == "deepseek" }
         val received = mutableListOf<JSONObject>()
         val serverFailure = AtomicReference<Throwable?>()
         val allowCompletion = List(2) { CountDownLatch(1) }
-        // Both arcs must span visible pixels in the 11dp ring for the colour assertions.
-        val totals = listOf(250_000L, 800_000L)
+        val inputs = listOf(250_000L, 800_000L)
         val partial = "正在接收"
         val thought = "本地 HTTPS 服务已开始回复。"
         val full = "${partial}。"
         var chat = ""
         val worker = thread(name = "responses-loopback", isDaemon = true) {
             try {
-                totals.forEachIndexed { index, tokens ->
+                inputs.forEachIndexed { index, tokens ->
                     server.accept().use { client ->
                         client.soTimeout = 20_000
                         val reader = client.getInputStream().bufferedReader(Charsets.ISO_8859_1)
@@ -98,7 +97,8 @@ class DeepSeekLoopbackTest {
                         check(allowCompletion[index].await(45, TimeUnit.SECONDS))
                         writer.event(JSONObject().put("type","response.output_text.delta").put("delta","。"))
                         writer.event(JSONObject().put("type","response.completed").put("response",
-                            JSONObject().put("status","completed").put("usage",JSONObject().put("total_tokens",tokens))))
+                            JSONObject().put("status","completed").put("usage", JSONObject()
+                                .put("input_tokens", tokens).put("output_tokens", 5).put("total_tokens", tokens + 5))))
                     }
                 }
             } catch (failure: Throwable) {
@@ -117,7 +117,7 @@ class DeepSeekLoopbackTest {
                 vm.newConversation()
                 chat = vm.state.value.current.id
             }
-            for ((index, tokens) in totals.withIndex()) {
+            for ((index, tokens) in inputs.withIndex()) {
                 val prompt = if (index == 0) "all" else "follow-up"
                 screen.onNodeWithContentDescription("消息输入框").performClick().performTextInput(prompt)
                 screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
@@ -139,13 +139,12 @@ class DeepSeekLoopbackTest {
                 assertEquals(reply.error, Generation.Completed, reply.status)
                 assertEquals(full, reply.text)
                 assertEquals(thought, reply.thought)
-                assertEquals(tokens, reply.totalTokens)
-                screen.onNodeWithText("$tokens tokens").assertIsDisplayed()
-                val ring = screen.onNodeWithTag("context-usage-ring", useUnmergedTree = true).assertIsDisplayed()
-                assertEquals(tokens / 1_000_000f,
-                    ring.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current, .00001f)
-                assertInk(ring, blue = index == 0, expectWhiteTrack = true)
-                if (index == 0) assertInk(screen.onNodeWithContentDescription("DeepSeek", useUnmergedTree = true), blue = true)
+                assertEquals(tokens + 5, reply.totalTokens)
+                screen.onNodeWithText(listOf("250.0k", "800.0k")[index]).assertDoesNotExist()
+                val ratio = screen.activity.getString(R.string.context_used_of, tokens.toString(), "1000000")
+                screen.onNodeWithTag("header-assistant-avatar", useUnmergedTree = true).assertIsDisplayed()
+                    .assert(hasStateDescription(screen.activity.getString(R.string.context_reported) + " · " + ratio))
+                if (index == 0) assertBlueAvatar(screen.onNodeWithContentDescription("DeepSeek", useUnmergedTree = true))
             }
             worker.join(5_000)
             serverFailure.get()?.let { throw AssertionError("Loopback server failed", it) }
@@ -163,24 +162,16 @@ class DeepSeekLoopbackTest {
             screen.runOnIdle {
                 if (chat.isNotEmpty()) vm.deleteConversation(chat)
                 providers.save(deepSeek, "", null)
-                providers.configure(Mode.Chat, previousSelection.id, catalog.overrides[previousSelection.id].orEmpty())
+                providers.configure(Mode.Chat, previousSelection, catalog.overrides[previousSelection].orEmpty())
             }
         }
     }
 
-    private fun assertInk(node: SemanticsNodeInteraction, blue: Boolean, expectWhiteTrack: Boolean = false) {
+    private fun assertBlueAvatar(node: SemanticsNodeInteraction) {
         val bitmap = node.assertIsDisplayed().captureToImage().asAndroidBitmap()
         val pixels = IntArray(bitmap.width * bitmap.height)
         bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        assertTrue("Expected visible ${if (blue) "blue" else "red"} ink", pixels.count { pixel ->
-            val difference = Color.blue(pixel) - Color.red(pixel)
-            if (blue) difference > 40 else difference < -40
-        } > 4)
-        if (expectWhiteTrack) {
-            assertTrue("Expected a white unused arc", pixels.any { pixel ->
-                Color.red(pixel) >= 248 && Color.green(pixel) >= 248 && Color.blue(pixel) >= 248
-            })
-        }
+        assertTrue("Expected blue avatar ink", pixels.count { Color.blue(it) - Color.red(it) > 40 } > 4)
     }
 
     private fun BufferedWriter.event(payload: JSONObject) {

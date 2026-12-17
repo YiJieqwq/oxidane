@@ -34,8 +34,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import io.hydrion.hub.R
+import io.hydrion.hub.model.GeneratedImageStore
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
@@ -56,10 +59,10 @@ private val previews = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
 }
 private val renderSlots = Semaphore(2)
 
-private sealed interface Preview {
-    data object Loading : Preview
-    data class Ready(val bitmap: Bitmap) : Preview
-    data object Failed : Preview
+internal sealed interface PicturePreview {
+    data object Loading : PicturePreview
+    data class Ready(val bitmap: Bitmap) : PicturePreview
+    data object Failed : PicturePreview
 }
 
 private fun scaledSize(width: Int, height: Int, maxEdge: Int): Pair<Int, Int> {
@@ -67,70 +70,96 @@ private fun scaledSize(width: Int, height: Int, maxEdge: Int): Pair<Int, Int> {
     return max(1, (width * ratio).roundToInt()) to max(1, (height * ratio).roundToInt())
 }
 
+internal fun pictureSize(key: String, demoSize: Extent): Extent? {
+    if (!GeneratedImageStore.isStored(key)) return demoSize
+    return try {
+        val (width, height) = GeneratedImageStore.dimensions(key)
+        Extent(width, height)
+    } catch (_: Exception) {
+        null
+    }
+}
+
 @Composable
-internal fun MockPicture(
+internal fun GeneratedPicture(
     key: String,
     width: Int,
     height: Int,
     description: String,
     modifier: Modifier = Modifier,
     fit: Boolean = false,
+    loadedImageModifier: Modifier = Modifier,
 ) {
-    val (w, h) = scaledSize(width, height, if (fit) 1440 else 480)
-    val cacheId = "mock/$w/$h/$key"
-    BitmapPreview(cacheId, description, modifier, fit) {
-        renderLandscape(key, w, h)
-    }
+    val preview = rememberGeneratedPreview(key, width, height, if (fit) 1440 else 480)
+    val imageModifier = if (preview is PicturePreview.Ready) modifier.then(loadedImageModifier) else modifier
+    BitmapPreview(preview, description, imageModifier, fit, failureLabel = stringResource(R.string.turn_image_preview_failed))
 }
 
 @Composable
-internal fun AttachmentPicture(uri: String, modifier: Modifier = Modifier) {
+internal fun rememberGeneratedPreview(key: String, width: Int, height: Int, maxEdge: Int): PicturePreview {
+    if (GeneratedImageStore.isStored(key)) {
+        val context = LocalContext.current.applicationContext
+        return rememberBitmapPreview("stored/$maxEdge/$key", cache = false) {
+            GeneratedImageStore(context).decodePreview(key, maxEdge)
+        }
+    }
+    val (w, h) = scaledSize(width, height, maxEdge)
+    return rememberBitmapPreview("mock/$w/$h/$key") { renderLandscape(key, w, h) }
+}
+
+@Composable
+internal fun rememberAttachmentPreview(uri: String): PicturePreview {
     val context = LocalContext.current.applicationContext
-    BitmapPreview("attachment/$uri", "图片附件", modifier, false) {
-        decodeAttachment(context, Uri.parse(uri), 640)
-    }
+    return rememberBitmapPreview("attachment/$uri") { decodeAttachment(context, Uri.parse(uri), 640) }
 }
 
 @Composable
-private fun BitmapPreview(
-    cacheId: String,
-    description: String,
-    modifier: Modifier,
-    fit: Boolean,
-    load: () -> Bitmap,
-) {
+private fun rememberBitmapPreview(cacheId: String, cache: Boolean = true, load: () -> Bitmap): PicturePreview {
     val preview by key(cacheId) {
-        produceState<Preview>(initialValue = previews.get(cacheId)?.let { Preview.Ready(it) } ?: Preview.Loading) {
-            if (value is Preview.Ready) return@produceState
+        val cached = if (cache) previews.get(cacheId) else null
+        produceState<PicturePreview>(initialValue = cached?.let { PicturePreview.Ready(it) } ?: PicturePreview.Loading) {
+            if (value is PicturePreview.Ready) return@produceState
             value = try {
                 val bitmap = withContext(Dispatchers.IO) {
                     renderSlots.withPermit {
-                        previews.get(cacheId) ?: load().also { previews.put(cacheId, it) }
+                        if (cache) previews.get(cacheId) ?: load().also { previews.put(cacheId, it) }
+                        else load()
                     }
                 }
-                Preview.Ready(bitmap)
+                PicturePreview.Ready(bitmap)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                Preview.Failed
+                PicturePreview.Failed
             }
         }
     }
+    return preview
+}
+
+@Composable
+internal fun BitmapPreview(
+    preview: PicturePreview,
+    description: String,
+    modifier: Modifier,
+    fit: Boolean,
+    failureLabel: String = "无法读取图片",
+) {
     Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
         when (val result = preview) {
-            is Preview.Ready -> Image(
+            is PicturePreview.Ready -> Image(
                 bitmap = result.bitmap.asImageBitmap(),
                 contentDescription = description,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = if (fit) ContentScale.Fit else ContentScale.Crop,
             )
-            Preview.Loading -> CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-            Preview.Failed -> Text("无法读取图片", style = MaterialTheme.typography.labelSmall)
+            PicturePreview.Loading -> CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            PicturePreview.Failed -> Text(failureLabel, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
 
-private fun decodeAttachment(context: Context, uri: Uri, maxEdge: Int): Bitmap {
+internal fun decodeAttachment(context: Context, uri: Uri, maxEdge: Int): Bitmap {
     require(uri.scheme == "content") { "图片地址无效" }
     val resolver = context.contentResolver
     if (Build.VERSION.SDK_INT >= 28) {
@@ -174,25 +203,34 @@ private fun decodeAttachment(context: Context, uri: Uri, maxEdge: Int): Bitmap {
         .also { if (it !== bitmap) bitmap.recycle() }
 }
 
-internal suspend fun saveMockPicture(context: Context, uri: Uri, key: String, width: Int, height: Int) {
+internal suspend fun savePicture(context: Context, uri: Uri, key: String, width: Int, height: Int) {
     withContext(Dispatchers.IO) {
-        requireExportSize(width, height)
-        val resolver = context.contentResolver
-        val stream = resolver.openOutputStream(uri, "wt") ?: throw IOException("无法打开保存位置")
-        stream.use { writePng(it, key, width, height) }
+        fun openDestination() = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("无法打开保存位置")
+        if (GeneratedImageStore.isStored(key)) {
+            // Opening a document with "wt" may truncate it. Check and copy the original first.
+            val staged = File.createTempFile("image-export-", ".png", context.cacheDir)
+            try {
+                staged.outputStream().use { writePng(context, it, key, width, height) }
+                staged.inputStream().use { input -> openDestination().use { output -> input.copyTo(output) } }
+            } finally {
+                staged.delete()
+            }
+        } else {
+            requireExportSize(width, height)
+            openDestination().use { writeDemoPng(it, key, width, height) }
+        }
     }
 }
 
-internal suspend fun copyMockPicture(context: Context, key: String, width: Int, height: Int) {
+internal suspend fun copyPicture(context: Context, key: String, width: Int, height: Int) {
     val uri = withContext(Dispatchers.IO) {
-        requireExportSize(width, height)
         val directory = File(context.cacheDir, "copies")
         if (!directory.isDirectory && !directory.mkdirs()) throw IOException("无法打开图片缓存")
         val expiry = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
         directory.listFiles()?.filter { it.isFile && it.lastModified() < expiry }?.forEach { it.delete() }
         val file = File.createTempFile("HydrionHub-", ".png", directory)
         try {
-            file.outputStream().use { writePng(it, key, width, height) }
+            file.outputStream().use { writePng(context, it, key, width, height) }
             FileProvider.getUriForFile(context, context.packageName + ".images", file)
         } catch (e: Exception) {
             file.delete()
@@ -211,7 +249,13 @@ private fun requireExportSize(width: Int, height: Int) {
     }
 }
 
-internal suspend fun writePng(stream: OutputStream, key: String, width: Int, height: Int) {
+internal suspend fun writePng(context: Context, stream: OutputStream, key: String, width: Int, height: Int) {
+    if (GeneratedImageStore.isStored(key)) GeneratedImageStore(context).copyPng(key, stream)
+    else writeDemoPng(stream, key, width, height)
+}
+
+internal suspend fun writeDemoPng(stream: OutputStream, key: String, width: Int, height: Int) {
+    require(!GeneratedImageStore.isStored(key)) { "原始生成图片无法作为本地示例图导出" }
     requireExportSize(width, height)
     renderSlots.withPermit {
         val bitmap = renderLandscape(key, width, height)

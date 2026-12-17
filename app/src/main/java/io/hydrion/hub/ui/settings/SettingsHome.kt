@@ -1,10 +1,11 @@
 package io.hydrion.hub.ui.settings
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,150 +15,282 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
+import androidx.annotation.DrawableRes
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import io.hydrion.hub.R
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.hydrion.hub.ui.chrome.ChatHeaderLayout
+import io.hydrion.hub.ui.theme.HubShapes
 import io.hydrion.hub.ui.theme.HubStyle
-import io.hydrion.hub.ui.theme.capsuleEdge
+import io.hydrion.hub.ui.messages.ChatEdgeBrushes
+import io.hydrion.hub.ui.messages.ChatEdgeFade
+import io.hydrion.hub.ui.messages.chatFadeBands
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.first
 
-internal enum class SettingsEntry(val title: String, val terms: String) {
-    About("关于 HydrionHub", "关于 应用 版本 about version 氢离子"),
-    Language("聊天模型", "语言模型供应商 聊天模型供应商 对话 配置 chat provider reasoning 设置"),
-    Image("图像生成模型", "图片模型供应商 图像生成模型供应商 生图 绘图 image provider 设置"),
-    Style("消息样式", "外观与主题 字色 气泡 样式 配色 消息 颜色 appearance style theme"),
-    Data("数据管理", "存储 本机 历史 数据 storage history")
-}
+internal enum class SettingsEntry { About, Language, Image, Style, Data, Backup, Assistants, Defaults, Search, Memory, Mcp, Skills, Environments }
 
-private val settingsGroups = listOf(
-    "模型" to listOf(SettingsEntry.Language, SettingsEntry.Image),
-    "应用" to listOf(SettingsEntry.Style, SettingsEntry.Data, SettingsEntry.About)
+private data class SettingsRow(
+    val label: Int,
+    @DrawableRes val icon: Int,
+    val terms: String,
+    val destination: SettingsEntry? = null,
 )
 
+private val settingsGroups = listOf(
+    R.string.settings_general to listOf(
+        SettingsRow(R.string.settings_signed_in_accounts, R.drawable.lucide_user_round,
+            "登录账户管理 已登录账号 manage signed-in accounts signed in login"),
+        SettingsRow(R.string.settings_style, R.drawable.lucide_sun_moon,
+            "消息样式 外观与主题 字色 气泡 样式 配色 消息 颜色 message appearance style theme", SettingsEntry.Style),
+        SettingsRow(R.string.settings_assistants, R.drawable.lucide_bot, "助手管理 assistants assistant management", SettingsEntry.Assistants),
+    ),
+    R.string.settings_models to listOf(
+        SettingsRow(R.string.settings_defaults, R.drawable.lucide_heart, "默认模型配置 default models", SettingsEntry.Defaults),
+        SettingsRow(R.string.settings_chat, R.drawable.lucide_boxes,
+            "语言模型供应商 聊天模型供应商 对话模型 供应商 配置 chat models provider reasoning 设置", SettingsEntry.Language),
+        SettingsRow(R.string.settings_image, R.drawable.lucide_image,
+            "图片模型供应商 图像生成模型供应商 生图 绘图 image generation models provider 设置", SettingsEntry.Image),
+        SettingsRow(R.string.settings_web_search, R.drawable.lucide_earth,
+            "联网搜索配置 网络搜索提供商 网络搜索供应商 web search providers", SettingsEntry.Search),
+    ),
+    R.string.settings_tools to listOf(
+        SettingsRow(R.string.settings_memory, R.drawable.lucide_brain, "记忆 memory", SettingsEntry.Memory),
+        SettingsRow(R.string.settings_environments, R.drawable.lucide_folder_code, "容器与环境 containers and environments", SettingsEntry.Environments),
+        SettingsRow(R.string.settings_mcp, R.drawable.lucide_terminal, "MCP model context protocol", SettingsEntry.Mcp),
+        SettingsRow(R.string.settings_skill, R.drawable.lucide_wand_sparkles, "Skill 技能", SettingsEntry.Skills),
+    ),
+    R.string.settings_app to listOf(
+        SettingsRow(R.string.settings_data, R.drawable.lucide_hard_drive, "数据管理 存储 本机 历史 数据 data management storage history", SettingsEntry.Data),
+        SettingsRow(R.string.backup_title, R.drawable.lucide_database, "数据备份 本地导出 恢复 local chat backup export restore", SettingsEntry.Backup),
+        SettingsRow(R.string.settings_about, R.drawable.lucide_badge_info, "关于 应用 版本 about version hydrionhub 氢离子", SettingsEntry.About),
+    ),
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsHome(
-    languageCount: Int, imageCount: Int, search: String, onSearch: (String) -> Unit,
-    onOpen: (SettingsEntry) -> Unit, onBack: () -> Unit
+    search: String, onSearch: (String) -> Unit,
+    onOpen: (SettingsEntry) -> Unit, onBack: () -> Unit,
+    signedInAccounts: List<SignedInAccountUsage> = emptyList(),
 ) {
-    val context = LocalContext.current
-    val version = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
-    var searching by rememberSaveable { mutableStateOf(search.isNotBlank()) }
+    var editing by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val active = searching || search.isNotEmpty()
+    val density = LocalDensity.current
+    val ime = WindowInsets.ime
+    val nav = WindowInsets.navigationBars
+    val imeVisible = rememberUpdatedState(WindowInsets.isImeVisible)
+    val query = search.trim()
     val hideKeyboard = {
-        keyboard?.hide()
         focus.clearFocus(force = true)
+        keyboard?.hide()
+        Unit
     }
     val leaveSearch = {
         onSearch("")
-        searching = false
         hideKeyboard()
     }
     val open: (SettingsEntry) -> Unit = { entry ->
-        searching = search.isNotBlank()
         hideKeyboard()
         onOpen(entry)
     }
-    BackHandler(enabled = active, onBack = leaveSearch)
-    val groups = remember(search) {
-        val words = search.trim().split(Regex("\\s+")).filter(String::isNotEmpty)
+    LaunchedEffect(editing) {
+        if (editing) {
+            // Ignore the initial hidden frame while the field waits for its keyboard.
+            snapshotFlow { imeVisible.value || ime.getBottom(density) > nav.getBottom(density) }
+                .awaitSettingsKeyboardDismissal()
+            focus.clearFocus()
+        }
+    }
+    BackHandler(enabled = editing || query.isNotEmpty(), onBack = leaveSearch)
+    val groups = remember(query) {
+        val words = query.split(Regex("\\s+")).filter(String::isNotEmpty)
         settingsGroups.mapNotNull { (section, entries) ->
             val matches = entries.filter { entry ->
                 // About is always accessible in the top bar. Include it among explicitly matched results.
-                (entry != SettingsEntry.About || words.isNotEmpty()) &&
-                    words.all { (entry.title + " " + entry.terms).contains(it, ignoreCase = true) }
+                (entry.destination != SettingsEntry.About || words.isNotEmpty()) &&
+                    words.all { entry.terms.contains(it, ignoreCase = true) }
             }
             if (matches.isEmpty()) null else section to matches
         }
     }
     val scroll = rememberScrollState()
-    LaunchedEffect(search) { scroll.scrollTo(0) }
-    Column(Modifier.fillMaxSize().background(Color.Black)
-        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-        .navigationBarsPadding().imePadding()) {
-        SettingsHeader(onBack = { if (active) leaveSearch() else onBack() }, onInfo = { open(SettingsEntry.About) })
-        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(15.dp)) {
-            groups.forEach { (title, entries) ->
-                SettingsGroup(title, entries, languageCount, imageCount, version, open)
-            }
+    LaunchedEffect(query) { scroll.scrollTo(0) }
+    val background = MaterialTheme.colorScheme.background
+    val brushes = remember(background) { ChatEdgeBrushes(background) }
+    val dockBottom = if (editing) 12.dp else 14.5.dp
+    Scaffold(
+        modifier = Modifier.fillMaxSize().background(background)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .navigationBarsPadding().imePadding(),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = background,
+        topBar = {
+            SettingsHeader(onBack = { if (editing || query.isNotEmpty()) leaveSearch() else onBack() },
+                onInfo = { open(SettingsEntry.About) })
+        },
+        bottomBar = {
+            SearchDock(search, editing, dockBottom, onSearch, onFocus = { focused ->
+                editing = focused
+                if (!focused && search.isNotEmpty() && query.isEmpty()) onSearch("")
+            },
+                onSubmit = hideKeyboard, onClose = leaveSearch, modifier = Modifier.fillMaxWidth())
+        },
+    ) { bars ->
+        Column(Modifier.fillMaxSize().settingsFades(bars, dockBottom, brushes, scroll)
+            .verticalScroll(scroll).padding(bars).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (query.isEmpty()) SettingsProfile(signedInAccounts)
+            groups.forEach { (title, entries) -> SettingsGroup(stringResource(title), entries, open) }
             if (groups.isEmpty()) {
-                Text("没有匹配的设置", Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                Text(stringResource(R.string.settings_no_matches), Modifier.fillMaxWidth().padding(vertical = 20.dp),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(16.dp))
         }
-        SearchDock(search, active, onSearch, onFocus = { searching = true },
-            onSubmit = hideKeyboard, onClose = leaveSearch, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+internal suspend fun Flow<Boolean>.awaitSettingsKeyboardDismissal() {
+    dropWhile { !it }.first { !it }
+}
+
+private val DockTopPadding = 4.dp
+
+private fun Modifier.settingsFades(
+    bars: PaddingValues, dockBottom: Dp, brushes: ChatEdgeBrushes, scroll: ScrollState,
+) = drawWithCache {
+    val dockHeight = bars.calculateBottomPadding().toPx()
+    val bands = chatFadeBands(size.height, bars.calculateTopPadding().toPx(), dockHeight,
+        size.height - dockHeight + DockTopPadding.toPx(), size.height - dockBottom.roundToPx(), density)
+    val reveal = ChatEdgeFade.ScrollRevealDp.dp.toPx()
+    onDrawWithContent {
+        drawContent()
+        if (bands.topLength > 0f && scroll.canScrollBackward) {
+            drawRect(brushes.top(bands), size = Size(size.width, bands.topLength),
+                alpha = (scroll.value / reveal).coerceIn(0f, 1f))
+        }
+        if (bands.bottomLength > 0f && scroll.canScrollForward) {
+            drawRect(brushes.bottom(bands, size.height), Offset(0f, size.height - bands.bottomLength),
+                Size(size.width, bands.bottomLength), alpha = ((scroll.maxValue - scroll.value) / reveal).coerceIn(0f, 1f))
+        }
+    }
+}
+
+private val SettingsButtonSize = 48.dp
+
+@Composable
+private fun SettingsHeader(onBack: () -> Unit, onInfo: () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+        Text(stringResource(R.string.settings_title), Modifier.padding(horizontal = 68.dp, vertical = 4.dp),
+            fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
+        Row(Modifier.widthIn(max = ChatHeaderLayout.MaxWidth).fillMaxWidth().padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            HeaderButton(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.settings_back), onBack, "settings-back-circle")
+            HeaderButton(Icons.Outlined.Info, stringResource(R.string.settings_info), onInfo, "settings-info-circle")
+        }
     }
 }
 
 @Composable
-private fun SettingsHeader(onBack: () -> Unit, onInfo: () -> Unit) {
-    Box(Modifier.fillMaxWidth().heightIn(min = 62.dp).padding(horizontal = 14.dp, vertical = 5.dp)) {
-        RoundButton(Icons.AutoMirrored.Outlined.ArrowBack, "返回", onBack, Modifier.align(Alignment.CenterStart))
-        Text("设置", Modifier.align(Alignment.Center), style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold, color = Color.White)
-        RoundButton(Icons.Outlined.Info, "关于应用", onInfo, Modifier.align(Alignment.CenterEnd))
+private fun HeaderButton(icon: ImageVector, description: String, onClick: () -> Unit, circleTag: String) {
+    IconButton(onClick = onClick, modifier = Modifier.size(SettingsButtonSize)) {
+        Box(Modifier.size(44.dp).testTag(circleTag).clip(CircleShape).background(HubStyle.Raised)
+            .border(HubStyle.SettingsOutline, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, description, Modifier.size(20.dp), tint = Color.White)
+        }
     }
+}
+
+@Composable
+private fun Modifier.searchCapsule(shape: Shape): Modifier {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.onSurface.luminance() > colors.surface.luminance()
+    return border(HubStyle.SettingsOutline.width, if (dark) HubStyle.ComposerBorder else colors.outlineVariant, shape)
+        .clip(shape).background(if (dark) HubStyle.Raised else colors.surfaceContainerHigh)
+}
+
+@Composable
+private fun searchInk(): Color {
+    val colors = MaterialTheme.colorScheme
+    return if (colors.onSurface.luminance() > colors.surface.luminance()) Color.White else colors.onSurface
 }
 
 @Composable
 private fun RoundButton(icon: ImageVector, description: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    IconButton(onClick = onClick, modifier = modifier.size(48.dp).capsuleEdge()
-        .clip(CircleShape).background(HubStyle.Raised)) {
-        Icon(icon, description, Modifier.size(22.dp), tint = Color.White)
+    IconButton(onClick = onClick, modifier = modifier.size(48.dp).searchCapsule(CircleShape)) {
+        Icon(icon, description, Modifier.size(22.dp), tint = searchInk())
     }
 }
 
 @Composable
 private fun SettingsGroup(
-    title: String, entries: List<SettingsEntry>, languageCount: Int, imageCount: Int, version: String,
-    onOpen: (SettingsEntry) -> Unit
+    title: String, entries: List<SettingsRow>, onOpen: (SettingsEntry) -> Unit
 ) {
-    val shape = RoundedCornerShape(22.dp)
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text(title, Modifier.padding(start = 5.dp, top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
-        Column(Modifier.fillMaxWidth().capsuleEdge(shape).clip(shape).background(HubStyle.Raised)) {
+    val shape = RoundedCornerShape(27.dp)
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.onSurface.luminance() > colors.surface.luminance()
+    val fill = if (dark) HubStyle.Raised else colors.surfaceContainerHigh
+    val line = if (dark) HubStyle.ComposerBorder else colors.outlineVariant
+    val stroke = HubStyle.SettingsOutline.width
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, Modifier.padding(start = 12.dp, top = 6.dp), fontSize = 13.sp, lineHeight = 18.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Medium)
+        Column(Modifier.fillMaxWidth().border(stroke, line, shape).clip(shape).background(fill)) {
             entries.forEachIndexed { index, entry ->
-                val (icon, detail) = when (entry) {
-                    SettingsEntry.Language -> Icons.Outlined.ChatBubbleOutline to "${languageCount} 个供应商"
-                    SettingsEntry.Image -> Icons.Outlined.Image to "${imageCount} 个供应商"
-                    SettingsEntry.Style -> Icons.Outlined.Palette to "主题、字色与消息气泡"
-                    SettingsEntry.Data -> Icons.Outlined.Storage to "本机会话与配置"
-                    SettingsEntry.About -> Icons.Outlined.Info to if (version.isEmpty()) "应用信息" else "版本 $version"
+                val destination = entry.destination
+                val interaction = if (destination == null) {
+                    Modifier.semantics(mergeDescendants = true) { disabled() }
+                } else {
+                    Modifier.clickable(role = Role.Button) { onOpen(destination) }
                 }
-                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen(entry) }
-                    .heightIn(min = 66.dp).padding(horizontal = 15.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-                    Icon(icon, null, Modifier.size(22.dp), tint = Color.White)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text(entry.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = Color.White)
-                        Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val ink = if (destination == null) colors.onSurfaceVariant else if (dark) Color.White else colors.onSurface
+                val separator = if (index == entries.lastIndex) Modifier else Modifier.drawBehind {
+                    val px = kotlin.math.ceil(stroke.toPx()).coerceAtMost(size.height)
+                    drawRect(line, Offset(0f, size.height - px), Size(size.width, px))
+                }
+                Row(Modifier.fillMaxWidth().then(separator).then(interaction)
+                    .heightIn(min = 54.dp).padding(start = 18.dp, end = 16.dp, top = 7.dp, bottom = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Icon(painterResource(entry.icon), null, Modifier.size(20.dp), tint = ink)
+                    Text(stringResource(entry.label), Modifier.weight(1f), fontSize = 15.sp, lineHeight = 22.sp,
+                        color = ink)
+                    if (destination != null) {
+                        Icon(painterResource(R.drawable.lucide_chevron_right), null, Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(20.dp), tint = Color(0xFFAAAAAA))
                 }
-                if (index != entries.lastIndex) HorizontalDivider(Modifier.padding(start = 50.dp, end = 14.dp),
-                    thickness = .6.dp, color = Color(0xFF474747))
             }
         }
     }
@@ -165,29 +298,32 @@ private fun SettingsGroup(
 
 @Composable
 private fun SearchDock(
-    search: String, active: Boolean, onSearch: (String) -> Unit, onFocus: () -> Unit,
+    search: String, active: Boolean, bottomGap: Dp, onSearch: (String) -> Unit, onFocus: (Boolean) -> Unit,
     onSubmit: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier
 ) {
-    Row(modifier.padding(start = 15.dp, end = 15.dp, top = 7.dp, bottom = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    val hint = stringResource(R.string.settings_search)
+    val ink = searchInk()
+    val side = if (active) 12.dp else 34.dp
+    Row(modifier.padding(start = side, end = side, top = DockTopPadding, bottom = bottomGap),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         BasicTextField(value = search, onValueChange = onSearch, singleLine = true,
-            modifier = Modifier.weight(1f).capsuleEdge().clip(CircleShape).background(HubStyle.Raised)
-                .onFocusChanged { if (it.isFocused) onFocus() }.semantics { contentDescription = "搜索设置" },
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White),
-            cursorBrush = SolidColor(Color.White), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            modifier = Modifier.weight(1f).height(SettingsButtonSize).searchCapsule(HubShapes.Large)
+                .onFocusChanged { onFocus(it.isFocused) }.semantics { contentDescription = hint },
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = ink),
+            cursorBrush = SolidColor(ink), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { onSubmit() }), decorationBox = { inner ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+                Row(Modifier.fillMaxSize().padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Search, null, Modifier.size(21.dp), tint = Color.White)
+                    Icon(Icons.Outlined.Search, null, Modifier.size(21.dp), tint = ink)
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (search.isEmpty()) Text("搜索设置", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (search.isEmpty()) Text(hint, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodyLarge)
                         inner()
                     }
                 }
             })
-        AnimatedVisibility(visible = active) {
-            RoundButton(Icons.Outlined.Close, "退出搜索", onClose)
+        if (active) {
+            RoundButton(Icons.Outlined.Close, stringResource(R.string.settings_end_search), onClose)
         }
     }
 }

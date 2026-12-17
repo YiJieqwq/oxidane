@@ -6,10 +6,118 @@ import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConversationSessionTest {
+    @Test fun pickerReturnRestoresDraftToItsConversationAfterABackgroundReplyFinishes() = runBlocking {
+        val steps = Channel<Unit>(Channel.UNLIMITED)
+        val session = ConversationSession(this, FakeGenerationRepository { steps.receive() }, {})
+        val other = Conversation(title = "another chat")
+        session.restore(SavedWorkspace(listOf(other)))
+        session.setDraft("local reply")
+        session.send("local", emptyMap(), null, null)
+        val id = session.state.value.current.id
+        val reply = session.state.value.current.messages.last().id
+        session.setDraft("original input")
+        session.addAttachment(Attachment("image", "original.png", mimeType = "image/png"))
+        val draft = session.state.value.draft
+
+        session.setDraft("temporary")
+        session.removeAttachment("image")
+        session.openConversation(other.id)
+        session.setDraft("unrelated input")
+        repeat(100) { steps.trySend(Unit) }
+        yield()
+        val latest = session.state.value.history.single { it.id == id }
+        assertEquals(Generation.Completed, latest.messages.single { it.id == reply }.status)
+
+        assertTrue(session.restoreModelPickerDraft(id, draft))
+        assertEquals(latest, session.state.value.current)
+        assertEquals(draft, session.state.value.draft)
+        session.openConversation(other.id)
+        assertEquals("unrelated input", session.state.value.draft.text)
+    }
+
+    @Test fun missingPickerOwnerCannotOverwriteTheCurrentDraftOrRecreateADeletedChat() = runBlocking {
+        val session = ConversationSession(this, FakeGenerationRepository {}, {})
+        val deleted = Conversation()
+        val next = Conversation()
+        session.restore(SavedWorkspace(listOf(deleted, next)))
+        session.openConversation(next.id)
+        session.setDraft("keep this")
+        session.addAttachment(Attachment("keep", "keep.txt"))
+        session.deleteConversation(deleted.id)
+        val before = session.state.value
+        assertFalse(session.restoreModelPickerDraft(deleted.id, Draft("wrong conversation")))
+        assertEquals(before, session.state.value)
+    }
+
+    @Test fun retryOfAnOnlineImageUsesItsRecordedRouteAndKeepsThePreviousResultOnFailure() = runBlocking {
+        val saved = ImageInvocation("Studio", mapOf("model" to "gpt-image-2", "n" to "1"), RemoteModel("images", "studio"))
+        val user = Message(role = Role.User, text = "mountain", imageInvocation = saved)
+        val reply = Message(role = Role.Assistant, imageInvocation = saved, imageKeys = listOf("previous"), replyTo = user.id)
+        val conversation = Conversation(mode = Mode.Image, messages = listOf(user, reply))
+        val calls = mutableListOf<ImageInvocation>()
+        val repository = object : GenerationRepository {
+            override fun generate(mode: Mode, request: Message, retry: Boolean, history: List<Message>, systemPrompt: String) =
+                kotlinx.coroutines.flow.flow<Message> {
+                    calls += requireNotNull(request.imageInvocation)
+                    check(retry)
+                    throw java.io.IOException("transfer interrupted")
+                }
+        }
+        val session = ConversationSession(this, repository, {})
+        session.restore(SavedWorkspace(listOf(conversation)))
+        session.openConversation(conversation.id)
+        session.editMessage(user.id, "new mountain")
+        session.regenerate(reply.id, validateImage = { _, _, _ -> error("disabled provider") }) { _, _ ->
+            error("must not use current selection")
+        }
+        assertEquals(reply, session.state.value.current.messages.last())
+        session.regenerate(reply.id, validateImage = { image, prompt, _ ->
+            assertEquals(saved, image)
+            assertEquals("new mountain", prompt)
+        }) { _, _ -> error("must not use current selection") }
+        yield()
+        assertEquals(listOf(saved), calls)
+        val failed = session.state.value.current.messages.last()
+        assertEquals(Generation.Error, failed.status)
+        assertEquals(listOf("previous"), failed.imageKeys)
+        assertEquals("transfer interrupted", failed.error)
+    }
+
+    @Test fun environmentStaysWithItsConversationThroughSwitchSaveAndUnbind() = runBlocking {
+        val session = ConversationSession(this, FakeGenerationRepository {}, {})
+        val original = Conversation()
+        session.restore(SavedWorkspace(listOf(original)))
+        val draftId = session.state.value.current.id
+        val environmentId = newId()
+        session.bindEnvironment(draftId, environmentId)
+        assertTrue(session.snapshot().history.none { it.id == draftId })
+        val reopened = ConversationSession(this, FakeGenerationRepository {}, {})
+        reopened.restore(decodeWorkspace(encodeWorkspace(session.snapshot())))
+        assertEquals(draftId, reopened.state.value.current.id)
+        assertEquals(environmentId, reopened.state.value.current.environmentId)
+
+        session.openConversation(original.id)
+        assertEquals(null, session.state.value.current.environmentId)
+        session.newConversation()
+        assertEquals(draftId, session.state.value.current.id)
+        assertEquals(environmentId, session.state.value.current.environmentId)
+        session.setDraft("hello")
+        session.send("local", emptyMap(), null, null)
+        yield()
+        assertEquals(environmentId, session.snapshot().history.single { it.id == draftId }.environmentId)
+
+        session.newConversation()
+        assertEquals(null, session.state.value.current.environmentId)
+        session.bindEnvironment(draftId, null)
+        assertEquals(null, session.snapshot().history.single { it.id == draftId }.environmentId)
+    }
+
     @Test fun historyStartsOnFirstSendAndModeLockSurvivesDeletion() = runBlocking {
         val session = ConversationSession(this, FakeGenerationRepository {}, {})
         fun screen() = session.state.value
@@ -121,17 +229,21 @@ class ConversationSessionTest {
         val session = ConversationSession(this, FakeGenerationRepository { steps.receive() }, {})
         session.setDraft("说明")
         session.send("chat", emptyMap(), null, null)
+        val starting = session.contextMessages(session.state.value.current)
         session.setDraft("下条消息")
         session.send("chat", emptyMap(), null, null)
         assertEquals(2, session.state.value.current.messages.size)
         steps.send(Unit)
         yield()
         assertEquals(Generation.Generating, session.state.value.current.messages.last().status)
+        assertNotSame(starting, session.state.value.current.messages)
+        assertSame(starting, session.contextMessages(session.state.value.current))
         session.stop()
         repeat(10) { steps.send(Unit) }
         yield()
         assertFalse(session.state.value.isGenerating)
         assertEquals(Generation.Stopped, session.state.value.current.messages.last().status)
+        assertSame(session.state.value.current.messages, session.contextMessages(session.state.value.current))
         assertEquals("下条消息", session.state.value.draft.text)
     }
 

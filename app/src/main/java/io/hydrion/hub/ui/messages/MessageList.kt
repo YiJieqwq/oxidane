@@ -12,6 +12,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,35 +26,68 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextMotion
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
+import androidx.compose.ui.unit.offset
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.hydrion.hub.ui.ChatReadingAnchor
+import io.hydrion.hub.ui.LocalConversationReading
+import io.hydrion.hub.ui.readingKey
 import io.hydrion.hub.model.*
 import io.hydrion.hub.R
 import io.hydrion.hub.provider.DEEPSEEK_PROVIDER_ID
+import io.hydrion.hub.ui.profile.LocalProfileStore
+import io.hydrion.hub.ui.sidebar.AssistantAvatar
+import io.hydrion.hub.ui.profile.ProfileAvatar
+import io.hydrion.hub.ui.theme.HubShapes
 import io.hydrion.hub.ui.theme.IonMark
+import io.hydrion.hub.ui.theme.ChatMessageWeight
+import io.hydrion.hub.ui.theme.forChatText
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import java.text.DateFormat
 import java.util.Date
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 fun matchingMessages(state: HubState, query: String): List<String> {
     val needle = query.trim()
     if (needle.isEmpty()) return emptyList()
     return state.current.messages.filter { message ->
-        message.text.contains(needle, ignoreCase = true) ||
-            (message.imageKeys.isNotEmpty() && message.prompt.contains(needle, ignoreCase = true)) ||
+        message.containsVisibleBody(needle) ||
             message.thought.contains(needle, ignoreCase = true) ||
             message.tool?.contains(needle, ignoreCase = true) == true ||
+            message.toolCalls.any { it.name.contains(needle, ignoreCase = true) } ||
+            message.translation?.text?.contains(needle, ignoreCase = true) == true ||
             message.error?.contains(needle, ignoreCase = true) == true ||
             (message.role == Role.User && message.attachments.any { it.name.contains(needle, ignoreCase = true) })
     }.map { it.id }
@@ -64,28 +98,79 @@ fun MessageList(
     vm: HubViewModel,
     state: HubState,
     searchQuery: String,
-    matchIndex: Int,
+    match: String?,
+    searchJump: Long,
     modifier: Modifier = Modifier,
-    floatingBars: PaddingValues = PaddingValues(0.dp)
+    floatingBars: PaddingValues = PaddingValues(0.dp),
+    composerBoundsInWindow: () -> IntRect? = { null },
+    previewJumps: Flow<String> = emptyFlow(),
 ) {
     val messages = state.current.messages
+    LaunchedEffect(state.current.id, messages) { vm.translations.retain(state.current.id, messages) }
+    DisposableEffect(state.current.id) {
+        onDispose { vm.translations.retain(state.current.id, emptyList()) }
+    }
     val needle = searchQuery.trim()
-    val match = remember(messages, needle, matchIndex) { matchingMessages(state, needle).getOrNull(matchIndex) }
     val list = rememberLazyListState()
     var followBottom by rememberSaveable { mutableStateOf(true) }
     // A drag/fling away from the end takes ownership of the viewport until the user returns.
     LaunchedEffect(list) {
+        var wasMoving = false
         snapshotFlow { list.isScrollInProgress to list.canScrollForward }.collect { (moving, hasMore) ->
+            // A fling can reach the end and stop in the same frame. Resizing an idle
+            // list must not opt a reader back in to following the conversation.
             if (moving) followBottom = !hasMore
+            else if (wasMoving && !hasMore && list.lastScrolledForward) followBottom = true
+            wasMoving = moving
         }
     }
-    LaunchedEffect(match, needle) {
-        if (match != null) {
+    val latestMessages by rememberUpdatedState(messages)
+    fun locate(id: String) {
+        val index = latestMessages.indexOfFirst { it.id == id }
+        if (index >= 0) {
             followBottom = false
-            val index = messages.indexOfFirst { it.id == match }
-            if (index >= 0) list.requestScrollToItem(index)
+            list.requestScrollToItem(index)
         }
     }
+    val reading = LocalConversationReading.current
+    DisposableEffect(reading, list) {
+        if (reading != null) {
+            reading.captureChat = {
+                val rows = latestMessages
+                val first = list.firstVisibleItemIndex
+                val visible = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == first }
+                rows.getOrNull(first)?.takeIf { it.id == visible?.key }?.let { msg ->
+                    val head = (first downTo 0).first { it == 0 || rows[it].role == Role.User }
+                    ChatReadingAnchor(msg.id, list.firstVisibleItemScrollOffset, rows[head].chatTurnId(), followBottom && !list.canScrollForward)
+                }
+            }
+            reading.restoreChat = { anchor ->
+                val row = latestMessages.indexOfFirst { it.id == anchor.message }
+                if (row >= 0 && (row != list.firstVisibleItemIndex || anchor.offset != list.firstVisibleItemScrollOffset))
+                    list.requestScrollToItem(row, anchor.offset)
+                followBottom = anchor.following
+            }
+            reading.locateChat = { turn ->
+                val messageId = turn.removePrefix("turn:")
+                val row = latestMessages.indexOfFirst { it.id == messageId }
+                if (row >= 0) {
+                    followBottom = false
+                    list.scrollToItem(row)
+                    // A jump can finish between scroll observations. Rejoin the bottom only
+                    // if the last turn fits, keeping the start of a long reply in view.
+                    followBottom = !list.canScrollForward &&
+                        latestMessages.lastOrNull { it.role == Role.User }?.id == messageId
+                }
+            }
+        }
+        onDispose {
+            reading?.captureChat = { null }
+            reading?.restoreChat = {}
+            reading?.locateChat = {}
+        }
+    }
+    LaunchedEffect(match, needle, searchJump) { match?.let(::locate) }
+    LaunchedEffect(previewJumps) { previewJumps.collect(::locate) }
     LaunchedEffect(messages.lastOrNull(), messages.size, needle, followBottom) {
         if (!followBottom || needle.isNotEmpty() || messages.isEmpty()) return@LaunchedEffect
         // Resizing the keyboard, attachments or error banner can move the visible bottom without adding a message.
@@ -102,25 +187,83 @@ fun MessageList(
             override fun calculateBottomPadding() = floatingBars.calculateBottomPadding() + 12.dp
         }
     }
-    MessageCanvas(LocalMessageStyle.current, modifier.fillMaxSize()) {
+    var actionOwner by rememberSaveable(state.current.id) { mutableStateOf<String?>(null) }
+    var actionSheet by rememberSaveable(state.current.id) { mutableStateOf<TurnSheet?>(null) }
+    val open: (Message, TurnSheet) -> Unit = { target, sheet -> actionOwner = target.id; actionSheet = sheet }
+    MessageCanvas(LocalMessageStyle.current, modifier.fillMaxSize(), chat = state.current.mode == Mode.Chat) {
+        val edges = if (state.current.mode == Mode.Chat) {
+            Modifier.chatEdgeFades(floatingBars, list, MaterialTheme.colorScheme.background, composerBoundsInWindow)
+        } else Modifier
         LazyColumn(
-            state = list, modifier = Modifier.fillMaxSize().testTag("message-timeline"), contentPadding = padding,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            state = list, modifier = Modifier.fillMaxSize().testTag("message-timeline").then(edges), contentPadding = padding,
+            verticalArrangement = Arrangement.spacedBy(if (state.current.mode == Mode.Chat) 24.dp else 14.dp)
         ) {
-            itemsIndexed(messages, key = { _, msg -> msg.id }, contentType = { _, msg -> msg.role }) { index, msg ->
+            itemsIndexed(messages, key = { _, msg -> msg.id }, contentType = { _, msg -> msg.role }) { _, msg ->
                 val selected = msg.id == match
                 val itemModifier = if (selected) Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = .7f), RoundedCornerShape(14.dp))
+                    .clip(HubShapes.Small)
+                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = .7f), HubShapes.Small)
                     .padding(6.dp) else Modifier
-                Box(itemModifier.fillMaxWidth().testTag("message-turn-${msg.id}")) {
+                Column(itemModifier.fillMaxWidth().testTag("message-turn-${msg.id}")) {
+                    if (state.current.mode == Mode.Chat && msg.id == state.current.contextStart) {
+                        Text(stringResource(R.string.turn_start), fontSize = 12.sp, letterSpacing = 0.sp,
+                            color = MaterialTheme.colorScheme.primary)
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                    }
                     if (msg.role == Role.User) {
-                        val hasReply = messages.getOrNull(index + 1)?.replyTo == msg.id
-                        UserTurn(msg, state.current.mode, needle, vm, state.isGenerating, hasReply)
-                    } else AssistantTurn(msg, state.current.mode, needle, vm, state.isGenerating)
+                        UserTurn(msg, state.current, needle, vm, state.isGenerating, open)
+                    } else AssistantTurn(msg, state.current, needle, vm, state.isGenerating,
+                        state.assistants.find { it.id == state.current.assistantId }, open)
                 }
             }
             item(key = "timeline-bottom") { Spacer(Modifier.height(1.dp)) }
+        }
+        actionSheet?.let { sheet ->
+            messages.firstOrNull { it.id == actionOwner }?.let { target ->
+                ChatTurnOverlay(target, state.current, vm, state.isGenerating, sheet,
+                    state.assistants.find { it.id == state.current.assistantId }) { actionSheet = it }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Modifier.chatEdgeFades(bars: PaddingValues, list: LazyListState, background: Color,
+    composerBoundsInWindow: () -> IntRect? = { null }): Modifier {
+    val origin = remember { mutableStateOf<IntOffset?>(null) }
+    val brushes = remember(background) { ChatEdgeBrushes(background) }
+    return this.onGloballyPositioned { origin.value = it.positionInWindow().round() }
+        .chatEdgeFades(bars, brushes, list, origin, composerBoundsInWindow)
+}
+
+private fun Modifier.chatEdgeFades(
+    bars: PaddingValues, brushes: ChatEdgeBrushes, list: LazyListState, origin: State<IntOffset?>,
+    composerBoundsInWindow: () -> IntRect?,
+) = drawWithCache {
+    val capsule = origin.value?.let { offset -> composerBoundsInWindow()?.translate(-offset) }
+        ?.takeIf { it.right > 0 && it.left < size.width }
+    val bands = chatFadeBands(
+        size.height, bars.calculateTopPadding().toPx(), bars.calculateBottomPadding().toPx(),
+        capsule?.top?.toFloat(), capsule?.bottom?.toFloat(), density, floatingPills = true,
+    )
+    val bottomStart = size.height - bands.bottomLength
+    val reveal = ChatEdgeFade.ScrollRevealDp.dp.toPx()
+    onDrawWithContent {
+        drawContent()
+        // Ease the mask away as the first or last item reaches its resting padding.
+        // Reading scroll position here reuses the cached brushes during a drag.
+        if (bands.topLength > 0f && list.canScrollBackward) {
+            val alpha = if (list.firstVisibleItemIndex > 0) 1f else (list.firstVisibleItemScrollOffset / reveal).coerceIn(0f, 1f)
+            drawRect(brushes.top(bands), size = Size(size.width, bands.topLength), alpha = alpha)
+        }
+        if (bands.bottomLength > 0f && list.canScrollForward) {
+            val info = list.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()
+            val alpha = if (last != null && last.index == info.totalItemsCount - 1) {
+                ((last.offset + last.size + info.afterContentPadding - info.viewportEndOffset) / reveal).coerceIn(0f, 1f)
+            } else 1f
+            drawRect(brushes.bottom(bands, size.height), Offset(0f, bottomStart),
+                Size(size.width, bands.bottomLength), alpha = alpha)
         }
     }
 }
@@ -138,21 +281,34 @@ internal fun messageTime(time: Long, includeDate: Boolean = false): String {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun UserTurn(msg: Message, mode: Mode, query: String, vm: HubViewModel, busy: Boolean, hasReply: Boolean) {
+internal fun UserTurn(msg: Message, chat: Conversation, query: String, vm: HubViewModel, busy: Boolean,
+    open: (Message, TurnSheet) -> Unit) {
+    val mode = chat.mode
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(if (mode == Mode.Chat) 8.dp else 0.dp)) {
         if (mode == Mode.Chat) {
-            MessageActions(msg, mode, vm, busy, hasReply = hasReply) { open ->
+            MessageHeader(msg, null)
+            val more = { open(msg, TurnSheet.More) }
+            if (msg.attachments.isNotEmpty()) {
+                Column(Modifier.padding(start = 24.dp), horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    msg.attachments.forEach { MessageAttachment(it, query, chat = true, onMore = more) }
+                }
+            }
+            if (msg.text.isNotEmpty()) {
                 UserBubble(msg, query, mode, Modifier.combinedClickable(
-                    onClickLabel = "消息操作", onClick = open,
-                    onLongClickLabel = "消息操作", onLongClick = open
+                    onClickLabel = stringResource(if (busy) R.string.turn_more else R.string.turn_edit),
+                    onClick = { open(msg, if (busy) TurnSheet.More else TurnSheet.Edit) },
+                    onLongClickLabel = stringResource(R.string.turn_more), onLongClick = more
                 ))
             }
+            ChatTurnActions(msg, chat, vm, busy, open)
         } else {
             UserBubble(msg, query, mode)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(messageTime(msg.createdAt), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                MessageActions(msg, mode, vm, busy)
+                ImageMessageActions(msg, vm, busy)
             }
         }
     }
@@ -160,64 +316,142 @@ private fun UserTurn(msg: Message, mode: Mode, query: String, vm: HubViewModel, 
 
 @Composable
 internal fun UserBubble(msg: Message, query: String, mode: Mode, modifier: Modifier = Modifier) {
-    val bubble = if (mode == Mode.Chat) RoundedCornerShape(23.dp) else RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp)
-    val available = LocalConfiguration.current.screenWidthDp
-    MessageCard(
-        colors = LocalMessageStyle.current.renderPalette.user,
-        modifier = Modifier.widthIn(max = (available * .81f).dp).testTag("message-user-bubble").clip(bubble).then(modifier),
-        shape = bubble
-    ) {
+    val chat = mode == Mode.Chat
+    val bubble = if (chat) chatUserShape else RoundedCornerShape(
+        HubShapes.LargeRadius, HubShapes.LargeRadius, HubShapes.SmallRadius, HubShapes.LargeRadius)
+    val bounds = if (chat) Modifier.padding(start = 24.dp).widthIn(max = (LocalConfiguration.current.screenWidthDp * .75f).dp)
+        else Modifier.widthIn(max = (LocalConfiguration.current.screenWidthDp * .81f).dp)
+    val surface = bounds.testTag("message-user-bubble").clip(bubble).then(modifier)
+    if (chat) {
+        ChatTintedSurface(ChatSurface.UserBubble, surface) { ChatUserText(highlighted(msg.text, query)) }
+    } else MessageCard(LocalMessageStyle.current.renderPalette.user, surface, bubble) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             msg.attachments.forEach { MessageAttachment(it, query) }
-            if (msg.text.isNotEmpty()) {
-                val text = highlighted(msg.text, query)
-                if (mode == Mode.Chat) Text(text, style = MaterialTheme.typography.bodyLarge)
-                else SelectionContainer { Text(text, style = MaterialTheme.typography.bodyLarge) }
-            }
+            if (msg.text.isNotEmpty()) SelectionContainer { Text(highlighted(msg.text, query), style = MaterialTheme.typography.bodyLarge) }
         }
     }
 }
 
 @Composable
-private fun AssistantTurn(msg: Message, mode: Mode, query: String, vm: HubViewModel, busy: Boolean) {
+private fun ChatUserText(text: AnnotatedString) {
+    // Preserve fractional advances across a row of full-width glyphs.
+    val type = MaterialTheme.typography.bodyLarge.forChatText(ChatMessageWeight).copy(
+        lineHeight = 21.7.sp, textMotion = TextMotion.Animated,
+        letterSpacing = if (LocalConfiguration.current.locales[0].language == "zh") 0.sp else .05.sp
+    )
+    var paragraph by remember { mutableStateOf<TextLayoutResult?>(null) }
+    Layout(content = { Text(text, style = type, onTextLayout = { paragraph = it }) }) { children, constraints ->
+        val horizontal = 16.dp.roundToPx()
+        val vertical = 12.dp.roundToPx()
+        val child = children.single().measure(constraints.offset(-2 * horizontal, -2 * vertical))
+        val lines = paragraph
+        var left = 0
+        var width = child.width
+        var height = child.height
+        if (lines != null) {
+            // Reuse Text's shaped lines. Their union handles right-aligned and mixed-direction text.
+            if (lines.lineCount > 1) {
+                val indices = 0 until lines.lineCount
+                left = floor(indices.minOf(lines::getLineLeft)).toInt().coerceIn(0, child.width)
+                val right = ceil(indices.maxOf(lines::getLineRight)).toInt().coerceIn(left, child.width)
+                width = right - left
+            }
+            // Apply the inset to the nominal first/last line box. Android can reserve extra font
+            // leading outside it for fallback scripts. The full native text always fits inside.
+            height = (lines.lastBaseline - lines.firstBaseline).roundToInt() + ceil(type.lineHeight.toPx()).toInt()
+        }
+        val outerWidth = constraints.constrainWidth(width + 2 * horizontal)
+        val outerHeight = constraints.constrainHeight(maxOf(child.height, height + 2 * vertical))
+        layout(outerWidth, outerHeight) { child.place(horizontal - left, (outerHeight - child.height) / 2) }
+    }
+}
+
+internal val assistantTextInset = 4.dp
+
+private fun LocalAssistant?.personalized() = this?.takeIf {
+    it.id != LocalAssistant.Default.id || it.name != LocalAssistant.Default.name || it.avatarText.isNotBlank()
+}
+
+@Composable
+internal fun ReplyAvatar(msg: Message, assistant: LocalAssistant?, size: Dp, modifier: Modifier = Modifier) {
+    val named = assistant.personalized()
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        if (named != null) AssistantAvatar(named, size)
+        else if (msg.remoteModel?.providerId == DEEPSEEK_PROVIDER_ID) {
+            Box(Modifier.fillMaxSize().clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center) {
+                Image(painterResource(R.drawable.deepseek_whale), "DeepSeek", Modifier.size(size * (21f / 32f)))
+            }
+        } else AssistantAvatar(LocalAssistant.Default, size)
+    }
+}
+
+@Composable
+private fun MessageHeader(msg: Message, assistant: LocalAssistant?) {
+    val align = if (msg.role == Role.User) Alignment.End else Alignment.Start
+    Row(Modifier.fillMaxWidth().testTag("turn-header-" + msg.id), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp, align)) {
+        TurnAuthor(msg, assistant, inChat = true)
+    }
+}
+
+@Composable
+internal fun RowScope.TurnAuthor(msg: Message, assistant: LocalAssistant?, inChat: Boolean = false) {
+    // In the transcript the names hug their avatars. Keep time readable when a name is long.
+    val byline = Modifier.weight(1f, fill = !inChat)
+    if (msg.role == Role.User) {
+        val context = LocalContext.current
+        val profile by remember(context) { LocalProfileStore.shared(context).profile }.collectAsState()
+        val primary = MaterialTheme.colorScheme.primary
+        @Composable fun avatar() {
+            ProfileAvatar(profile, Modifier.size(24.dp).testTag("turn-user-avatar"), primary.copy(alpha = .1f)) {
+                Icon(painterResource(R.drawable.lucide_user), null, Modifier.size(14.dp), tint = primary)
+            }
+        }
+        if (inChat) TurnTimestamp(msg) else avatar()
+        TurnByline(profile.name.ifBlank { stringResource(R.string.drawer_you) }, byline)
+        if (inChat) avatar() else TurnTimestamp(msg)
+    } else {
+        ReplyAvatar(msg, assistant, 24.dp, Modifier.testTag("turn-assistant-avatar"))
+        TurnByline(assistant.personalized()?.name ?: msg.model.ifBlank { "HydrionHub" }, byline)
+        TurnTimestamp(msg)
+    }
+}
+
+@Composable
+internal fun AssistantTurn(msg: Message, chat: Conversation, query: String, vm: HubViewModel, busy: Boolean,
+    assistant: LocalAssistant? = null, open: (Message, TurnSheet) -> Unit) {
+    val mode = chat.mode
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = if (mode == Mode.Chat) assistantTextInset else 0.dp),
+        verticalArrangement = Arrangement.spacedBy(if (mode == Mode.Chat) 8.dp else 7.dp)) {
         if (mode == Mode.Image) Row(verticalAlignment = Alignment.CenterVertically) {
             IonMark(26.dp)
             Spacer(Modifier.width(8.dp))
             Text(msg.model.ifBlank { "HydrionHub" }, Modifier.weight(1f),
                 style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             Text(messageTime(msg.createdAt), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-            MessageActions(msg, mode, vm, busy)
-        } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            if (msg.remoteModel?.providerId == DEEPSEEK_PROVIDER_ID) {
-                Box(Modifier.size(26.dp).clip(CircleShape).background(colors.surfaceContainerHigh),
-                    contentAlignment = Alignment.Center) {
-                    Image(painterResource(R.drawable.deepseek_whale), "DeepSeek", Modifier.size(21.dp))
-                }
-            } else IonMark(22.dp)
-            Text(msg.model.ifBlank { "HydrionHub" }, Modifier.weight(1f, fill = false),
-                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(messageTime(msg.createdAt), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+            ImageMessageActions(msg, vm, busy)
+        } else MessageHeader(msg, assistant)
+        if (mode == Mode.Image && msg.thought.isNotBlank()) {
+            val thinking = msg.remoteModel != null && msg.status.isActive && msg.text.isEmpty()
+            var chosenExpansion by rememberSaveable(msg.id, query) { mutableStateOf<Boolean?>(null) }
+            val thoughtExpanded = chosenExpansion ?: (thinking || (query.isNotEmpty() && msg.thought.contains(query, ignoreCase = true)))
+            Thought(msg, query, thoughtExpanded, onToggle = { chosenExpansion = !thoughtExpanded })
         }
-        val thinking = msg.remoteModel != null && msg.status.isActive && msg.text.isEmpty()
-        var thoughtExpanded by rememberSaveable(msg.id, query, thinking) {
-            mutableStateOf(thinking || (query.isNotEmpty() && msg.thought.contains(query, ignoreCase = true)))
-        }
-        if (msg.thought.isNotBlank()) {
-            Thought(msg, query, thoughtExpanded, onToggle = { thoughtExpanded = !thoughtExpanded })
-        }
-        msg.tool?.let { tool ->
+        if (mode == Mode.Image) msg.tool?.let { tool ->
             MessageCard(LocalMessageStyle.current.renderPalette.assistant, Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Outlined.Build, "工具调用", Modifier.size(16.dp))
+                    Icon(Icons.Outlined.Build, null, Modifier.size(16.dp))
                     Text(highlighted(tool, query), style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
-        if (msg.text.isNotBlank()) AssistantBody(msg.text, query)
+        if (mode == Mode.Chat) {
+            ReplyTimeline(msg, query, chat.id, vm.questions)
+            ReplyTranslationBody(chat.id, msg, query, vm.translations)
+        } else if (msg.text.isNotBlank()) AssistantBody(msg.text, query, mode)
         if (msg.imageKeys.isNotEmpty()) ImageResult(msg, query, vm, busy, showRegenerate = mode == Mode.Image)
         when (msg.status) {
             Generation.Sending, Generation.Generating -> Row(
@@ -225,6 +459,7 @@ private fun AssistantTurn(msg: Message, mode: Mode, query: String, vm: HubViewMo
             ) {
                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp)
                 val label = when {
+                    msg.toolCalls.any { it.name == ASK_USER && it.state == ToolCallState.Running } -> stringResource(R.string.ask_waiting)
                     msg.status == Generation.Sending -> "正在发送…"
                     mode == Mode.Image -> "正在生成图片…"
                     else -> "正在生成…"
@@ -236,16 +471,20 @@ private fun AssistantTurn(msg: Message, mode: Mode, query: String, vm: HubViewMo
                     style = MaterialTheme.typography.bodySmall)
                 if (mode == Mode.Image) TextButton(onClick = { vm.regenerate(msg.id) }, enabled = !busy) { Text("重试") }
             }
-            Generation.Stopped -> Text("已停止", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+            Generation.Stopped -> {
+                val label = if (mode == Mode.Chat && msg.sourceId in chat.recoveredInterruptedSources)
+                    R.string.recorded_interrupted else R.string.turn_stopped
+                Text(stringResource(label), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+            }
             Generation.Completed -> Unit
         }
-        if (mode == Mode.Chat) MessageActions(msg, mode, vm, busy)
+        if (mode == Mode.Chat && !msg.status.isActive) ChatTurnActions(msg, chat, vm, busy, open)
     }
 }
 
 @Composable
 internal fun Thought(msg: Message, query: String, expanded: Boolean, onToggle: () -> Unit) {
-    MessageCard(LocalMessageStyle.current.renderPalette.assistant, Modifier.fillMaxWidth().testTag("message-thought"), RoundedCornerShape(12.dp)) {
+    MessageCard(LocalMessageStyle.current.renderPalette.assistant, Modifier.fillMaxWidth().testTag("message-thought"), HubShapes.Small) {
         Column {
             Row(
                 Modifier.fillMaxWidth().semantics { stateDescription = if (expanded) "已展开" else "已收起" }
@@ -275,50 +514,30 @@ private fun MessageIcon(icon: ImageVector, label: String, enabled: Boolean = tru
 }
 
 @Composable
-private fun MessageActions(
-    msg: Message,
-    mode: Mode,
-    vm: HubViewModel,
-    busy: Boolean,
-    hasReply: Boolean = false,
-    bubble: @Composable ((() -> Unit) -> Unit)? = null
-) {
-    val chat = mode == Mode.Chat
+private fun ImageMessageActions(msg: Message, vm: HubViewModel, busy: Boolean) {
     val user = msg.role == Role.User
     var menu by remember { mutableStateOf(false) }
     var dialog by rememberSaveable { mutableStateOf<String?>(null) }
     var edit by rememberSaveable { mutableStateOf("") }
     val clipboard = LocalClipboardManager.current
     val colors = MaterialTheme.colorScheme
-    val copy = if (chat) msg.text else msg.text.ifEmpty { msg.prompt }
+    val copy = msg.text.ifEmpty { msg.prompt }
     val copyMessage = { clipboard.setText(AnnotatedString(copy)) }
     val openEditor = { edit = msg.text; dialog = "edit" }
 
-    Column(horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
-        bubble?.invoke { menu = true }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (chat) {
-                if (copy.isNotBlank()) MessageIcon(Icons.Outlined.ContentCopy,
-                    if (user) "复制消息" else "复制回复", action = copyMessage)
-                if (user) MessageIcon(Icons.Outlined.Edit, "编辑消息", enabled = !busy, action = openEditor)
-                else MessageIcon(Icons.Outlined.Refresh, "重新生成回复", enabled = !busy) { vm.regenerate(msg.id) }
+    Box {
+        MessageIcon(Icons.Outlined.MoreHoriz, "消息操作") { menu = true }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            if (copy.isNotBlank()) DropdownMenuItem(text = { Text(if (user) "复制文本" else "复制提示词") },
+                onClick = { copyMessage(); menu = false })
+            if (user) {
+                DropdownMenuItem(text = { Text("编辑消息") }, enabled = !busy, onClick = { openEditor(); menu = false })
             }
-            Box {
-                if (bubble == null) MessageIcon(Icons.Outlined.MoreHoriz,
-                    if (chat && !user) "回复操作" else "消息操作") { menu = true }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (!chat && copy.isNotBlank()) DropdownMenuItem(text = { Text(if (user) "复制文本" else "复制提示词") },
-                        onClick = { copyMessage(); menu = false })
-                    if ((!chat && user) || (chat && !user && msg.text.isNotBlank())) {
-                        DropdownMenuItem(text = { Text("编辑消息") }, enabled = !busy, onClick = { openEditor(); menu = false })
-                    }
-                    if (!chat || (user && !hasReply)) DropdownMenuItem(text = { Text("重新生成") }, enabled = !busy,
-                        onClick = { vm.regenerate(msg.id); menu = false })
-                    if (!user && (!chat || msg.imageKeys.isNotEmpty())) DropdownMenuItem(
-                        text = { Text("修改提示词后再生成") }, onClick = { vm.preparePrompt(msg.id); menu = false })
-                    DropdownMenuItem(text = { Text("删除消息", color = colors.error) }, onClick = { dialog = "delete"; menu = false })
-                }
-            }
+            DropdownMenuItem(text = { Text("重新生成") }, enabled = !busy,
+                onClick = { vm.regenerate(msg.id); menu = false })
+            if (!user) DropdownMenuItem(
+                text = { Text("修改提示词后再生成") }, onClick = { vm.preparePrompt(msg.id); menu = false })
+            DropdownMenuItem(text = { Text("删除消息", color = colors.error) }, onClick = { dialog = "delete"; menu = false })
         }
     }
     when (dialog) {
@@ -335,37 +554,64 @@ private fun MessageActions(
     }
 }
 
+internal fun isMessageAttachmentTarget(scheme: String?, authority: String?): Boolean =
+    scheme == "content" && !authority.isNullOrEmpty() && !authority.endsWith('@') &&
+        authority.none { it.isWhitespace() || it.isISOControl() }
+
+internal fun openMessageAttachment(launch: () -> Unit, onFailure: (Int) -> Unit) {
+    try {
+        launch()
+    } catch (_: ActivityNotFoundException) {
+        onFailure(R.string.turn_attachment_no_viewer)
+    } catch (_: SecurityException) {
+        onFailure(R.string.turn_attachment_access_denied)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageAttachment(attachment: Attachment, query: String) {
+internal fun MessageAttachment(attachment: Attachment, query: String, chat: Boolean = false, onMore: (() -> Unit)? = null) {
     val context = LocalContext.current
-    val uri = attachment.uri
+    val uri = remember(attachment.uri) {
+        attachment.uri?.let(Uri::parse)?.takeIf { isMessageAttachmentTarget(it.scheme, it.authority) }
+    }
+    // An attachment can be the only visible part of a user turn. Keep the original
+    // file tap, but give both the preview and its filename the message's long press.
+    val moreLabel = if (onMore == null) null else stringResource(R.string.turn_more)
+    val details = if (onMore == null) Modifier else Modifier.combinedClickable(
+        onClickLabel = moreLabel, onClick = onMore, onLongClickLabel = moreLabel, onLongClick = onMore)
     val imageKey = attachment.imageKey
     if (imageKey != null) {
         val width = attachment.width?.coerceAtLeast(1) ?: 1024
         val height = attachment.height?.coerceAtLeast(1) ?: 1024
-        MockPicture(imageKey, width, height, attachment.name,
-            Modifier.width(100.dp).aspectRatio((width.toFloat() / height).coerceIn(.67f, 1.75f)).clip(RoundedCornerShape(10.dp)))
-    } else if (uri != null && attachment.mimeType?.startsWith("image/") == true) {
-        AttachmentPicture(uri, Modifier.width(128.dp).height(90.dp).clip(RoundedCornerShape(10.dp)))
+        val size = pictureSize(imageKey, Extent(width, height))
+        val aspect = size?.let { it.width.toFloat() / it.height } ?: 1f
+        GeneratedPicture(imageKey, width, height, attachment.name,
+            Modifier.width(100.dp).aspectRatio(aspect.coerceIn(.67f, 1.75f)).clip(HubShapes.Small).then(details))
+    } else if (attachment.mimeType?.startsWith("image/") == true) {
+        val preview = if (uri == null) PicturePreview.Failed else rememberAttachmentPreview(uri.toString())
+        BitmapPreview(
+            preview, attachment.name, Modifier.width(128.dp).height(90.dp).clip(HubShapes.Small).then(details),
+            fit = false, failureLabel = stringResource(R.string.turn_image_preview_failed),
+        )
     }
     Row(
-        modifier = if (uri == null) Modifier else Modifier.clip(RoundedCornerShape(8.dp)).clickable {
-            val fileUri = Uri.parse(uri)
-            if (fileUri.scheme == "content") {
-                try {
-                    context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(fileUri, attachment.mimeType ?: "*/*")
+        modifier = if (uri == null) details else Modifier.clip(HubShapes.Small).combinedClickable(
+            onLongClickLabel = moreLabel, onLongClick = onMore,
+        ) {
+            openMessageAttachment(
+                launch = {
+                    context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, attachment.mimeType ?: "*/*")
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                } catch (_: ActivityNotFoundException) {
-                    Toast.makeText(context, "未找到可打开附件的应用", Toast.LENGTH_SHORT).show()
-                } catch (_: SecurityException) {
-                    Toast.makeText(context, "附件访问权限已失效", Toast.LENGTH_SHORT).show()
-                }
-            }
+                },
+                onFailure = { message -> Toast.makeText(context, message, Toast.LENGTH_SHORT).show() },
+            )
         },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Icon(Icons.Outlined.AttachFile, null, Modifier.size(16.dp))
-        Text(highlighted(attachment.name, query), style = MaterialTheme.typography.labelMedium,
+        Text(highlighted(attachment.name, query), style = if (chat) MaterialTheme.typography.bodyMedium.copy(
+            fontSize = 13.sp, letterSpacing = 0.sp) else MaterialTheme.typography.labelMedium,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

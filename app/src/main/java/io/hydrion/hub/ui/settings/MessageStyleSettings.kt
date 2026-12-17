@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -28,6 +29,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.hydrion.hub.R
+import io.hydrion.hub.ui.theme.HubShapes
 import io.hydrion.hub.ui.theme.capsuleEdge
 import io.hydrion.hub.provider.Header
 import io.hydrion.hub.ui.messages.*
@@ -47,7 +50,7 @@ fun MessageStyleSettings(onBack: () -> Unit) {
     val tone = style.tone
     val editable = style.material != CardMaterial.Default
     val palette = if (editable) style.palette else style.renderPalette
-    val card = if (assistant) palette.assistant else palette.user
+    val card = if (assistant) palette.assistant else style.userCardInEditor()
     var editing by rememberSaveable(tone, assistant) { mutableStateOf<ColorPart?>(null) }
     val scheme = MaterialTheme.colorScheme
 
@@ -68,6 +71,16 @@ fun MessageStyleSettings(onBack: () -> Unit) {
                 .padding(top = 8.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(R.string.header_style), Modifier.align(Alignment.CenterVertically).padding(start = 4.dp),
+                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                StyleTabs(stringResource(R.string.header_gray), stringResource(R.string.header_glass), style.blueGlassHeader) { blue ->
+                    store.update { it.copy(blueGlassHeader = blue) }
+                }
+            }
+            Text(stringResource(R.string.message_bubble_material), Modifier.padding(start = 4.dp),
+                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             SettingsCard {
                 Column(Modifier.selectableGroup()) {
                     CardMaterial.entries.forEach { material ->
@@ -87,16 +100,11 @@ fun MessageStyleSettings(onBack: () -> Unit) {
                     }
                 }
             }
-            SettingsCard {
-                Row(
-                    Modifier.fillMaxWidth().toggleable(value = style.assistantBubble, role = Role.Switch,
-                        onValueChange = { checked -> store.update { it.copy(assistantBubble = checked) } })
-                        .heightIn(min = 58.dp).padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("显示助手正文气泡", Modifier.weight(1f))
-                    Switch(checked = style.assistantBubble, onCheckedChange = null)
-                }
+            StyleSwitch("显示助手正文气泡", style.assistantBubble) { checked ->
+                store.update { it.copy(assistantBubble = checked) }
+            }
+            StyleSwitch(stringResource(R.string.settings_color_code_reasoning_effort), style.colorCodeReasoningEffort) { checked ->
+                store.update { it.copy(colorCodeReasoningEffort = checked) }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("配色预览", Modifier.padding(start = 4.dp),
@@ -125,10 +133,14 @@ fun MessageStyleSettings(onBack: () -> Unit) {
                             val initial = if (assistant) defaults.assistant else defaults.user
                             HexColorEditor(part, part.read(card), part.read(initial)) { hex ->
                                 store.update { current ->
-                                    val palette = current.palette
+                                    val palette = if (tone == MessageTone.Dark) current.dark else current.light
                                     val changed = if (assistant) palette.copy(assistant = part.write(palette.assistant, hex))
-                                        else palette.copy(user = part.write(palette.user, hex))
-                                    current.withPalette(current.tone, changed)
+                                        else {
+                                            val user = if (current.tone == tone && current.usesAutomaticUserTint)
+                                                palette.user.copy(background = card.background) else palette.user
+                                            palette.copy(user = part.write(user, hex))
+                                        }
+                                    current.withPalette(tone, changed, userSelected = !assistant)
                                 }
                             }
                         }
@@ -162,8 +174,22 @@ private fun MaterialSwatch(material: CardMaterial) {
 
 @Composable
 private fun SettingsCard(content: @Composable () -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+    Surface(Modifier.fillMaxWidth(), shape = HubShapes.Large,
         color = MaterialTheme.colorScheme.surfaceContainerLow, content = content)
+}
+
+@Composable
+private fun StyleSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    SettingsCard {
+        Row(
+            Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+                .heightIn(min = 58.dp).padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, Modifier.weight(1f))
+            Switch(checked = checked, onCheckedChange = null)
+        }
+    }
 }
 
 @Composable

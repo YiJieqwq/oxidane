@@ -1,0 +1,10 @@
+<resources>
+    <string name="chat_model_per_conversation">每个会话单独使用模型</string>
+    <string name="chat_model_per_conversation_hint">关闭后，选模会更新当前助手的默认模型。重新开启后恢复各会话原有的选择。</string>
+    <string name="chat_provider_order">调整对话供应商顺序</string>
+    <string name="chat_provider_up">上移供应商</string>
+    <string name="chat_provider_down">下移供应商</string>
+    <string name="chat_model_follow_default">跟随助手或全局默认模型</string>
+    <string name="chat_model_following_default">正在跟随助手或全局默认模型</string>
+    <string name="chat_model_global_default_hint">当会话和助手都未指定聊天模型时，使用这个模型。</string>
+</resources>

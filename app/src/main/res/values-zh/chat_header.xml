@@ -1,0 +1,22 @@
+<resources>
+    <string name="header_not_bound">未绑定</string>
+    <string name="header_environment_unavailable">环境不可用</string>
+    <string name="header_rename_chat">重命名会话</string>
+    <string name="header_locked_mode">模式已锁定</string>
+    <string name="header_actions">更多会话操作</string>
+    <string name="header_new_chat">新会话</string>
+    <string name="header_image_mode">生成图片</string>
+    <string name="header_find">查找聊天内容</string>
+    <string name="header_style">顶栏与输入框</string>
+    <string name="message_bubble_material">气泡材质</string>
+    <string name="header_gray">纯色</string>
+    <string name="header_glass">玻璃</string>
+    <string name="header_sidebar">打开侧栏</string>
+    <string name="header_unbound_short">未选</string>
+    <string name="header_local_short">本机</string>
+    <string name="header_pending_short">请求中</string>
+    <string name="header_closed_short">已断开</string>
+    <string name="profile_subagents">子代理</string>
+    <string name="profile_checking">检查中…</string>
+    <string name="profile_expand_avatar">展开头像</string>
+</resources>

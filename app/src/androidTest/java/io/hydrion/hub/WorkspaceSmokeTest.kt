@@ -1,25 +1,26 @@
 package io.hydrion.hub
 
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
+import io.hydrion.hub.model.Mode
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.hasAnyDescendant
-import androidx.compose.ui.test.hasAnySibling
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.util.UUID
@@ -32,8 +33,8 @@ class WorkspaceSmokeTest {
     @get:Rule
     val screen = createAndroidComposeRule<MainActivity>()
 
-    private fun modeTab(mode: String) =
-        hasText(mode) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
+    private fun assertNewChat() = screen.onNodeWithTag("conversation-chip")
+        .assertIsDisplayed().assertTextContains(screen.activity.getString(R.string.header_new_chat))
 
     private fun awaitNode(matcher: SemanticsMatcher) {
         screen.waitUntil(timeoutMillis = 20_000) {
@@ -49,74 +50,64 @@ class WorkspaceSmokeTest {
             .performSemanticsAction(SemanticsActions.OnClick)
     }
 
-    private fun deleteCurrentConversation() {
-        screen.onNodeWithContentDescription("更多会话操作").performClick()
-        screen.onNodeWithText("删除会话").performClick()
+    private fun deleteCurrentImageConversation() {
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_actions)).performClick()
+        screen.onNode(hasText(screen.activity.getString(R.string.drawer_delete)) and hasAnyAncestor(isPopup())).performClick()
         screen.onNodeWithText("删除").performClick()
-        screen.onNode(modeTab("Chat")).assertIsSelected()
+        assertNewChat()
     }
 
     @Test
     fun emptyModeSwitchChatSendAndPinnedHistory() {
         val prompt = "冒烟对话-" + UUID.randomUUID().toString().take(8)
-        screen.onNode(modeTab("Chat")).assertIsSelected()
+        assertNewChat()
         screen.onNodeWithContentDescription("发送消息").assertIsNotEnabled()
-        screen.onNode(modeTab("Image")).performClick().assertIsSelected()
-        screen.onNode(modeTab("Chat")).performClick()
+        screen.switchHeaderMode(Mode.Image)
+        screen.switchHeaderMode(Mode.Chat)
         send(prompt)
 
         awaitNode(hasText("本地模拟回复", substring = true))
-        screen.onNode(hasText(prompt) and hasText("Chat") and hasText("0.5k") and
-            hasContentDescription("已锁定")).assertIsDisplayed()
+        screen.onNodeWithTag("conversation-chip").assertTextContains(prompt)
+        screen.onNodeWithTag("header-assistant-avatar", true).assertIsDisplayed()
         screen.onAllNodes(hasText("上下文", substring = true)).assertCountEquals(0)
-        screen.onAllNodes(modeTab("Image")).assertCountEquals(0)
-        screen.onNodeWithContentDescription("打开侧栏").performClick()
-        screen.onNodeWithContentDescription("管理 " + prompt).performClick()
-        screen.onNodeWithText("置顶").performClick()
-        screen.onNodeWithText("置顶会话").assertIsDisplayed()
-        screen.onNode(hasContentDescription("新建会话") and hasAnySibling(hasText("HydrionHub"))).performClick()
-        screen.onNode(modeTab("Chat")).assertIsSelected()
-        screen.onNodeWithContentDescription("打开侧栏").performClick()
+        screen.assertModeLocked()
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
+        screen.onNode(hasText(prompt) and hasContentDescription("Chat") and hasClickAction()).performTouchInput { longClick() }
+        screen.onNodeWithText(screen.activity.getString(R.string.drawer_pin)).performClick()
+        screen.onNodeWithText(screen.activity.getString(R.string.drawer_pinned)).assertIsDisplayed()
+        screen.onNodeWithTag("drawer-new-chat").performClick()
+        assertNewChat()
+        screen.onNodeWithText(prompt).assertDoesNotExist()
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
         // Now switch from the fresh draft back into the pinned, mode-locked conversation.
         screen.onNode(hasText(prompt) and hasContentDescription("Chat") and hasClickAction()).performClick()
-        screen.onAllNodes(modeTab("Image")).assertCountEquals(0)
-        deleteCurrentConversation()
+        screen.assertModeLocked()
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
+        screen.onNode(hasText(prompt) and hasContentDescription("Chat") and hasClickAction()).performTouchInput { longClick() }
+        val delete = hasText(screen.activity.getString(R.string.drawer_delete)) and hasClickAction()
+        screen.onNode(delete).performClick()
+        screen.onNode(delete).performClick()
+        screen.onNodeWithText(prompt).assertDoesNotExist()
     }
 
     @Test
     fun imageGenerationAllowsReferenceOnlyFollowup() {
-        screen.onNode(modeTab("Image")).performClick()
-        send("冒烟图片-" + UUID.randomUUID().toString().take(8))
+        val prompt = "冒烟图片-" + UUID.randomUUID().toString().take(8)
+        screen.switchHeaderMode(Mode.Image)
+        send(prompt)
 
         awaitNode(hasText("作为参考图"))
-        screen.onNode(hasText("Image") and hasText("0.0k") and hasContentDescription("已锁定")).assertIsDisplayed()
-        screen.onAllNodes(modeTab("Chat")).assertCountEquals(0)
+        screen.onNodeWithTag("conversation-chip").assertTextContains(prompt)
+        screen.assertModeLocked()
         screen.onNodeWithText("作为参考图").performClick()
         screen.onNodeWithContentDescription("移除 参考图").assertExists()
         screen.onNodeWithContentDescription("发送消息").assertIsEnabled()
         screen.onNodeWithContentDescription("移除 参考图").performClick()
         screen.onNodeWithContentDescription("发送消息").assertIsNotEnabled()
-        deleteCurrentConversation()
-    }
-
-    @Test
-    fun configureHidesUnsupportedModelParameters() {
-        screen.onNodeWithContentDescription("消息输入框").performClick()
-        screen.onNodeWithContentDescription("配置模型").performClick()
-        val sheet = hasScrollAction() and hasAnyDescendant(hasText("Configure"))
-        screen.onNode(sheet).performScrollToNode(hasText("Reset to default"))
-        screen.onNodeWithText("Reset to default").performClick()
-        screen.onNodeWithText("Effort").assertExists()
-        screen.onNodeWithText("Speed").assertExists()
-
-        screen.onNodeWithText("Model").performClick()
-        screen.onNodeWithText("Hydrion Mini · 本机语言模型").performClick()
-        screen.onNodeWithText("Effort").assertDoesNotExist()
-        screen.onNodeWithText("Speed").assertDoesNotExist()
-        screen.onNodeWithText("Reset to default").performClick()
-        screen.onNodeWithText("Effort").assertExists()
-        screen.onNode(sheet).performScrollToNode(hasText("Done"))
-        screen.onNodeWithText("Done").performClick()
-        screen.onNodeWithText("Configure").assertDoesNotExist()
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).performClick()
+        screen.onNodeWithTag("drawer-new-chat").performClick()
+        screen.switchHeaderMode(Mode.Image)
+        screen.onNode(hasText(prompt) and hasClickAction()).assertIsDisplayed().performClick()
+        deleteCurrentImageConversation()
     }
 }

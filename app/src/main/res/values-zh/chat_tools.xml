@@ -1,0 +1,32 @@
+<resources>
+    <string name="chat_stickers">贴纸</string>
+    <string name="chat_picked_file">附件</string>
+    <string name="chat_remove_draft_attachment">移除 %1$s</string>
+    <string name="chat_pick_unreadable">部分附件无法读取，请检查原文件和读取权限。</string>
+    <string name="chat_attach_camera">相机</string>
+    <string name="chat_attach_images">图片</string>
+    <string name="chat_camera_unavailable">未能拍摄照片。</string>
+    <string name="chat_upload_file">上传文件</string>
+    <string name="chat_find_in_page">查找聊天内容</string>
+    <string name="chat_tools_title">控制面板</string>
+    <string name="tools_search_hint">搜索工具…</string>
+    <string name="chat_tools_back">返回消息输入框</string>
+    <string name="chat_tools_clear">清除搜索</string>
+    <string name="chat_panel_web_search">联网搜索</string>
+    <string name="chat_mode_off">关闭</string>
+    <string name="chat_mode_local_search">本地搜索</string>
+    <string name="chat_mode_custom_image">自定义生图</string>
+    <string name="chat_mode_model_search">模型搜索</string>
+    <string name="chat_tools_web">网络搜索</string>
+    <string name="chat_tools_image">图像生成</string>
+    <string name="chat_tools_builtin_search">模型内置搜索</string>
+    <string name="chat_tools_custom_search">自定义搜索</string>
+    <string name="chat_tools_custom_image">自定义图片生成</string>
+    <string name="chat_tools_disabled">禁用</string>
+    <string name="chat_tools_enabled_count">搜索与图片模式已启用 %1$d 项，共 2 项</string>
+    <string name="chat_tools_expand">展开</string>
+    <string name="chat_tools_collapse">收起</string>
+    <string name="chat_tools_expanded">已展开</string>
+    <string name="chat_tools_collapsed">已收起</string>
+    <string name="chat_tools_empty">没有匹配的工具</string>
+</resources>

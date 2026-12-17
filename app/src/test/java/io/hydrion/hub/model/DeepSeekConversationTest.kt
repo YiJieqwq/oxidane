@@ -40,8 +40,8 @@ class DeepSeekConversationTest {
 
     @Test fun followsUpAndRetriesHistoricalPromptWithItsOriginalModel() = runBlocking {
         val requests = mutableListOf<LocalModelRequest>()
-        var catalog = demoCatalog().withDeepSeekPreset().copy(active = mapOf(Mode.Chat to flash.id))
-        val repository = ChatGenerationRepository({ catalog }, { "unit-test-placeholder" }, { _, _ -> emptyMap() }) { request, reply ->
+        var catalog = demoCatalog().withDeepSeekPreset().copy(active = mapOf(Mode.Chat to route))
+        val repository = ChatGenerationRepository({ catalog }, { "unit-test-placeholder" }, { _, _ -> emptyMap() }) { _, request, reply ->
             requests += request
             flowOf(reply.copy(text = "answer ${requests.size}", status = Generation.Completed, totalTokens = 45L))
         }
@@ -57,7 +57,7 @@ class DeepSeekConversationTest {
         val snapshot = session.snapshot()
         assertFalse(snapshot.toString().contains("unit-test-placeholder"))
 
-        catalog = catalog.copy(active = mapOf(Mode.Chat to "demo-reason"))
+        catalog = catalog.copy(active = mapOf(Mode.Chat to RemoteModel("demo-chat", "demo-reason")))
         val reopened = ConversationSession(this, repository, {})
         reopened.restore(snapshot)
         reopened.openConversation(session.state.value.current.id)
@@ -74,7 +74,7 @@ class DeepSeekConversationTest {
     @Test fun stoppingKeepsPartialOutputAndCancelsTheOriginalStream() = runBlocking {
         val cancelled = CompletableDeferred<Unit>()
         val repository = ChatGenerationRepository({ demoCatalog().withDeepSeekPreset() },
-            { "unit-test-placeholder" }, { _, _ -> emptyMap() }) { _, reply ->
+            { "unit-test-placeholder" }, { _, _ -> emptyMap() }) { _, _, reply ->
             flow {
                 try {
                     emit(reply.copy(text = "partial", thought = "thinking", status = Generation.Generating))
@@ -104,10 +104,10 @@ class DeepSeekConversationTest {
         var catalog = demoCatalog().withDeepSeekPreset().withProvider(open, emptyMap())
         val sent = mutableListOf<LocalModelRequest>()
         val keys = mutableListOf<String>()
-        val repository = ChatGenerationRepository({ catalog }, { id ->
-            keys += id
-            "fixture-for-$id"
-        }, { _, _ -> emptyMap() }) { prepared, reply ->
+        val repository = ChatGenerationRepository({ catalog }, { provider ->
+            keys += provider.id
+            "fixture-for-${provider.id}"
+        }, { _, _ -> emptyMap() }) { _, prepared, reply ->
             sent += prepared
             flowOf(reply.copy(text = "received", status = Generation.Completed))
         }
@@ -120,7 +120,7 @@ class DeepSeekConversationTest {
         assertEquals("Bearer fixture-for-my-openai", sent.single().headers["Authorization"])
         assertFalse(sent.single().body.getBoolean("store"))
 
-        catalog = catalog.copy(active = mapOf(Mode.Chat to flash.id))
+        catalog = catalog.copy(active = mapOf(Mode.Chat to route))
         session.regenerate(first.id)
         assertEquals(Generation.Completed, session.finished().status)
         assertEquals(listOf(open.id, open.id), keys)
@@ -143,7 +143,7 @@ class DeepSeekConversationTest {
         val errors = mutableListOf<Pair<String, String>>()
         var key = "unit-test-placeholder"
         var calls = 0
-        val repository = ChatGenerationRepository({ demoCatalog().withDeepSeekPreset() }, { key }, { _, _ -> emptyMap() }) { _, reply ->
+        val repository = ChatGenerationRepository({ demoCatalog().withDeepSeekPreset() }, { key }, { _, _ -> emptyMap() }) { _, _, reply ->
             calls++
             flow {
                 emit(reply.copy(text = "partial", status = Generation.Generating))

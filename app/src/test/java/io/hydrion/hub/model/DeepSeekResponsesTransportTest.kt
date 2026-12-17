@@ -82,6 +82,24 @@ class DeepSeekResponsesTransportTest {
         assertEquals("Summary.", completed.thought)
     }
 
+    @Test fun hostedToolEventsUpdateOneSlotBetweenBodyPartsAndOnlyExplicitStatusCompletesIt() {
+        val turn = ResponsesEventAccumulator(Message(role = Role.Assistant))
+        fun observe(type: String, data: String) = turn.accept(data, type).snapshot
+        observe("response.output_text.delta", """{"output_index":0,"delta":"Before."}""")
+        val added = observe("response.output_item.added", """{"output_index":1,"item":{"id":"w","type":"web_search_call"}}""")!!
+        assertEquals(listOf(ReplyToolCall("web_search_call", ToolCallState.Requested, 7, slot = 1)), added.toolCalls)
+        val running = observe("response.web_search_call.searching", """{"item_id":"w"}""")!!
+        assertEquals(ToolCallState.Running, running.toolCalls.single().state)
+        observe("response.output_text.delta", """{"output_index":2,"delta":"After."}""")
+        val complete = observe("response.web_search_call.completed", """{"item_id":"w"}""")!!
+        assertEquals("Before.After.", complete.text)
+        assertEquals(listOf(ReplyToolCall("web_search_call", ToolCallState.Completed, 7, slot = 1)), complete.toolCalls)
+        assertNull(observe("response.output_item.done", """{"item":{"id":"w","type":"web_search_call","status":"completed"}}"""))
+        val requested = observe("response.output_item.done", """{"output_index":3,"item":{"type":"function_call","name":"lookup","status":"completed","arguments":"fixture-only"}}""")!!
+        assertEquals(ReplyToolCall("lookup", ToolCallState.Requested, 13, slot = 3), requested.toolCalls.last())
+        assertFalse(requested.toString().contains("fixture-only"))
+    }
+
     @Test fun postsPreparedBodyAndStreamsReasoningAndAnswerOverHttp() = runBlocking {
         val wire = "\uFEFF" + """
             event: response.reasoning_text.delta
@@ -167,15 +185,18 @@ class DeepSeekResponsesTransportTest {
     @Test fun incompleteFailedAndBrokenStreamsKeepTheLastPartialReply() = runBlocking {
         val partial = event("""{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"partial"}""")
         val incomplete = event("""{"type":"response.incomplete","response":{"usage":{"total_tokens":13},"incomplete_details":{"reason":"max_output_tokens"},"output":[{"type":"message","content":[{"type":"output_text","text":"partial+"}]}]}}""")
-        val failed = event("""{"type":"response.failed","response":{"error":{"message":"busy"}}}""")
-        for ((tail, detail) in listOf(incomplete to "max_output_tokens", failed to "busy", "" to "中断")) {
+        val failed = event("""{"type":"response.failed","response":{"error":{"message":"busy: Bearer $key"}}}""")
+        val contradictory = event("""{"type":"response.completed","response":{"status":"failed","error":{"message":"declared failed: Bearer $key"}}}""")
+        for ((tail, detail) in listOf(incomplete to "max_output_tokens", failed to "busy", contradictory to "declared failed", "" to "中断")) {
             val connection = RecordingConnection((partial + tail).byteInputStream())
             val seen = mutableListOf<Message>()
             val failure = runCatching {
                 ResponsesTransport { connection }.stream(prepared(), reply).toList(seen)
             }.exceptionOrNull()
             assertTrue(failure is IOException)
+            assertEquals(detail, tail == failed, failure is ReportedResponseFailure)
             assertTrue(failure?.message.orEmpty().contains(detail))
+            assertFalse(generateSequence(failure) { it.cause }.any { it.message.orEmpty().contains(key) })
             assertEquals(if (tail == incomplete) "partial+" else "partial", seen.last().text)
             assertEquals(if (tail == incomplete) 13L else null, seen.last().totalTokens)
             assertFalse(seen.any { it.status == Generation.Completed })
@@ -192,6 +213,7 @@ class DeepSeekResponsesTransportTest {
             }.exceptionOrNull()
             assertTrue(error is IOException)
             val incomplete = name == "incomplete"
+            assertEquals(name, !incomplete, error is ReportedResponseFailure)
             assertTrue(error?.message.orEmpty().contains(if (incomplete) "响应未完成" else "响应失败"))
             assertTrue(error?.message.orEmpty().contains(if (incomplete) "max_output_tokens" else "Fixture upstream unavailable."))
             assertEquals(if (incomplete) "Partial" else "Part", seen.last().text)
@@ -239,7 +261,9 @@ class DeepSeekResponsesTransportTest {
         }.exceptionOrNull()
         assertTrue(error is IOException)
         assertTrue(error?.message.orEmpty().contains("响应失败"))
+        assertFalse(error is ReportedResponseFailure)
         assertFalse(error?.message.orEmpty().contains(key))
+        assertFalse(generateSequence(error?.cause) { it.cause }.any { it.message.orEmpty().contains(key) })
         assertTrue(connection.disconnected)
     }
 
@@ -250,6 +274,7 @@ class DeepSeekResponsesTransportTest {
                 ResponsesTransport { connection }.stream(prepared(), reply).toList()
             }.exceptionOrNull()
             assertTrue(failure is IOException)
+            assertFalse(failure is ReportedResponseFailure)
             val detail = failure?.message.orEmpty()
             assertTrue(detail.contains(status.toString()))
             assertFalse(detail.contains(key))
