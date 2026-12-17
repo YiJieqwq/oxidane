@@ -74,6 +74,7 @@ private fun readingEdgeLag(ime: Int, start: Int, end: Int): Int {
 
 private class WorkspacePageSlot {
     var lastTimelineBottomPx: Int? = null
+    var lastEditorImePx = 0
     var anchor: IntRect? = null
     var modelLabel: IntRect? = null
     var labelTravel = 0
@@ -102,6 +103,7 @@ internal fun ChatComposerLayers(
     aboveComposer: (@Composable () -> Unit)? = null,
     panelEntryImePx: Int? = null,
     sharePageIme: Boolean = false,
+    viewingProfile: Boolean = false,
     pickerEntryImePx: Int? = null,
     dockKey: Any? = null,
     pages: @Composable (timelineDock: Dp) -> Unit,
@@ -113,9 +115,10 @@ internal fun ChatComposerLayers(
     val target = WindowInsets.imeAnimationTarget
     val navigation = WindowInsets.navigationBars
     val density = LocalDensity.current
-    // A compact selector holds the reading edge like a panel, but does not cover
-    // the model button. Keep its original inset through a delayed IME return.
+    // Like the picker and panels, a profile temporarily hides the IME. Keep the
+    // measured reading edge until it returns, even just above the last message.
     val entryImePx = pickerEntryImePx ?: panelEntryImePx
+        ?: if (viewingProfile && sharePageIme) pageSlot.lastEditorImePx else null
     LaunchedEffect(pageSlot, entryImePx) {
         if (entryImePx != null) {
             val bottom = pageSlot.lastTimelineBottomPx
@@ -141,8 +144,11 @@ internal fun ChatComposerLayers(
             else dockReturn?.measure(editorTop) ?: editorTop
         val timelineDock = (limits.maxHeight - timelineBottom).coerceIn(0, limits.maxHeight)
         pageSlot.lastTimelineBottomPx = timelineBottom
-        val keyboard = if (sharePageIme && entryImePx == null && dockReturn == null)
-            ime.exclude(consumed).getBottom(this).coerceIn(0, timelineDock) else 0
+        val keyboard = if (sharePageIme && entryImePx == null && dockReturn == null) {
+            val height = ime.exclude(consumed).getBottom(this).coerceIn(0, timelineDock)
+            pageSlot.lastEditorImePx = (height - navigation.getBottom(this)).coerceAtLeast(0)
+            height
+        } else 0
         // Keep painting through the settling margin. Only the reading edge trails the IME.
         val lag = if (keyboard == 0) 0 else readingEdgeLag(keyboard,
             source.exclude(consumed).getBottom(this), target.exclude(consumed).getBottom(this))

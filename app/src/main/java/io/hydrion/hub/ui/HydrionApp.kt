@@ -362,7 +362,7 @@ private fun Workspace(vm: HubViewModel) {
                     modifier = Modifier.fillMaxSize().behindToolsPage(profile.active)
                         .then(if (chatPicker.page == ChatModelPickerState.Page.Controls) chatPicker.effortTouches else Modifier)
                         .then(if (changingPage) Modifier.clearAndSetSemantics { } else Modifier),
-                    sharePageIme = current.mode == Mode.Chat,
+                    sharePageIme = current.mode == Mode.Chat, viewingProfile = profile.active,
                     pickerEntryImePx = if (tuning || modelBrowse.active || chatPicker.drawingBubble || chatPicker.controlsVisible)
                         chatPicker.editorImePx else null,
                     panelEntryImePx = if (covered) panelClock?.entryImeHeight ?: 0 else null, dockKey = chatPicker,

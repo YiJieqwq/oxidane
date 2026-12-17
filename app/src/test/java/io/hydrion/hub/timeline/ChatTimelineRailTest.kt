@@ -117,7 +117,7 @@ class ChatTimelineRailTest : PlainChatFixture(createAndroidComposeRule<MainActiv
         }
     }
 
-    private enum class Landing { Last, ManualBottom, Middle, CancelOverSearch, LongLast }
+    private enum class Landing { Last, ManualBottom, FlingToEnd, ReadNearEnd, Middle, CancelOverSearch, LongLast }
 
     @Test @Config(qualifiers = IME_WINDOW) @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun profileSystemBackPreservesTheLastTimelineTurnAboveTheIme() = checkProfileAnchor(Landing.Last, systemBack = true)
@@ -127,6 +127,12 @@ class ChatTimelineRailTest : PlainChatFixture(createAndroidComposeRule<MainActiv
 
     @Test @Config(qualifiers = IME_WINDOW) @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun profileKeepsTheManuallyReachedBottomAboveTheIme() = checkProfileAnchor(Landing.ManualBottom, systemBack = true)
+
+    @Test @Config(qualifiers = IME_WINDOW) @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun profileAfterFlingToEndKeepsFollowingTheLastTurn() = checkProfileAnchor(Landing.FlingToEnd, systemBack = true)
+
+    @Test @Config(qualifiers = IME_WINDOW) @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun profileDoesNotReplaceANearbyReadingPositionWithTheEnd() = checkProfileAnchor(Landing.ReadNearEnd)
 
     @Test @Config(qualifiers = IME_WINDOW) @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun profileKeepsAnEarlierTimelineTurnAboveTheIme() = checkProfileAnchor(Landing.Middle)
@@ -145,7 +151,7 @@ class ChatTimelineRailTest : PlainChatFixture(createAndroidComposeRule<MainActiv
         val selection = TextRange(6, 10)
         val editor = screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction())
         val last = chat.messages[chat.messages.lastIndex - 1]
-        val target = when (landing) {
+        var target = when (landing) {
             Landing.Middle -> chat.messages[120 * 2]
             Landing.CancelOverSearch -> chat.messages[101 * 2]
             else -> last
@@ -216,7 +222,29 @@ class ChatTimelineRailTest : PlainChatFixture(createAndroidComposeRule<MainActiv
             tag("header-previous-page").performTouchInput { click() }
             tag("thread-timeline").assertDoesNotExist()
             checkDraft()
-            val top = targetY("landed")
+            var top = targetY("landed")
+            val fling = landing == Landing.FlingToEnd
+            val readBack = landing == Landing.ReadNearEnd
+            if (fling || readBack) {
+                // Move away by less than the IME handoff. For the fling, release
+                // before reaching the end so only the last inertial frame gets there.
+                list.performTouchInput {
+                    val start = Offset(536f, 252f)
+                    val distance = if (fling) 1008f else 866f
+                    down(start)
+                    for (step in 1..12) moveTo(start + Offset(0f, distance * step / 12f), 50)
+                    advanceEventTime(240)
+                    up()
+                }
+                target = chat.messages[239 * 2]
+                val earlier = targetY("reading")
+                if (fling) {
+                    list.performTouchInput { swipe(Offset(536f, 1200f), Offset(536f, 357f), 215) }
+                    target = last
+                    assertEquals(top, targetY("fling"), 1f)
+                } else top = earlier
+                checkDraft()
+            }
             if (landing == Landing.ManualBottom) {
                 list.performTouchInput {
                     down(percentOffset(.35f, .2f))
@@ -241,6 +269,16 @@ class ChatTimelineRailTest : PlainChatFixture(createAndroidComposeRule<MainActiv
             checkDraft()
             assertEquals(raised, dock(), 1f)
             assertEquals(top, targetY("restored"), 1f)
+            if (fling || readBack) {
+                // A subsequent resize must still respect the user's scroll intent.
+                keyboard(360)
+                val delta = dock() - raised
+                assertTrue(delta < 0f)
+                assertEquals(if (fling) top + delta else top, targetY("taller"), 1f)
+                keyboard(332)
+                assertEquals(top, targetY("original"), 1f)
+                checkDraft()
+            }
         } finally {
             screen.runOnIdle { owner.viewModelStore.clear() }
         }

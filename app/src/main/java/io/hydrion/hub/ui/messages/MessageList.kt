@@ -115,8 +115,13 @@ fun MessageList(
     var followBottom by rememberSaveable { mutableStateOf(true) }
     // A drag/fling away from the end takes ownership of the viewport until the user returns.
     LaunchedEffect(list) {
+        var wasMoving = false
         snapshotFlow { list.isScrollInProgress to list.canScrollForward }.collect { (moving, hasMore) ->
+            // A fling can reach the end and stop in the same frame. Resizing an idle
+            // list must not opt a reader back in to following the conversation.
             if (moving) followBottom = !hasMore
+            else if (wasMoving && !hasMore && list.lastScrolledForward) followBottom = true
+            wasMoving = moving
         }
     }
     val latestMessages by rememberUpdatedState(messages)
