@@ -151,6 +151,10 @@ fun MessageList(
                 if (row >= 0) {
                     followBottom = false
                     list.scrollToItem(row)
+                    // A jump can finish between scroll observations. Rejoin the bottom only
+                    // if the last turn fits, keeping the start of a long reply in view.
+                    followBottom = !list.canScrollForward &&
+                        latestMessages.lastOrNull { it.role == Role.User }?.id == messageId
                 }
             }
         }

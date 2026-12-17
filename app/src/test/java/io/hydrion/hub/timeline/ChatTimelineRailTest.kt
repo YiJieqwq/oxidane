@@ -1,12 +1,17 @@
 package io.hydrion.hub.timeline
 
 import android.os.Looper
+import android.view.View
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import io.hydrion.hub.MainActivity
 import io.hydrion.hub.R
 import io.hydrion.hub.timeline.preview.page
@@ -24,15 +29,18 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+private const val IME_WINDOW = "en-rUS-w407dp-h904dp-night-xxhdpi"
+
 // The v1 rule can resume a cross-window seek on the worker that read the cards.
 // Queue the continuation on the UI test clock before observing the list and its semantics.
 class ChatTimelineRailTest : PlainChatFixture(createAndroidComposeRule<MainActivity>()) {
-    private fun recordedThreads(store: ThreadChatStore, count: Int): Pair<Conversation, Conversation> {
+    private fun recordedThreads(store: ThreadChatStore, count: Int, longLast: Boolean = false): Pair<Conversation, Conversation> {
         val rows = buildList {
             repeat(count) { i ->
                 val input = Message(role = Role.User, text = "Observation $i", createdAt = 1_700_000_000_000 + 1_000L * i)
                 add(input)
-                add(Message(role = Role.Assistant, text = "Local answer $i", replyTo = input.id))
+                val answer = if (longLast && i == count - 1) "Long local answer. ".repeat(120) else "Local answer $i"
+                add(Message(role = Role.Assistant, text = answer, replyTo = input.id))
             }
         }
         val chat = Conversation(title = "Source", messages = rows)
@@ -104,6 +112,135 @@ class ChatTimelineRailTest : PlainChatFixture(createAndroidComposeRule<MainActiv
             assertEquals(if (first) 1 else count, selected)
             assertEquals(expected, label)
             screen.onNodeWithTag("message-turn-" + target.id).assertIsDisplayed()
+        } finally {
+            screen.runOnIdle { owner.viewModelStore.clear() }
+        }
+    }
+
+    private enum class Landing { Last, ManualBottom, Middle, CancelOverSearch, LongLast }
+
+    @Test @Config(qualifiers = IME_WINDOW) @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun profileSystemBackPreservesTheLastTimelineTurnAboveTheIme() = checkProfileAnchor(Landing.Last, systemBack = true)
+
+    @Test @Config(qualifiers = IME_WINDOW) @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun profileButtonPreservesTheLastTimelineTurnAboveTheIme() = checkProfileAnchor(Landing.Last)
+
+    @Test @Config(qualifiers = IME_WINDOW) @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun profileKeepsTheManuallyReachedBottomAboveTheIme() = checkProfileAnchor(Landing.ManualBottom, systemBack = true)
+
+    @Test @Config(qualifiers = IME_WINDOW) @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun profileKeepsAnEarlierTimelineTurnAboveTheIme() = checkProfileAnchor(Landing.Middle)
+
+    @Test @Config(qualifiers = IME_WINDOW) @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun profileKeepsTheSearchHitAfterCancellingADragToTheEnd() = checkProfileAnchor(Landing.CancelOverSearch)
+
+    @Test @Config(qualifiers = IME_WINDOW) @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun profileDoesNotSkipTheStartOfALongLastTurn() = checkProfileAnchor(Landing.LongLast, systemBack = true)
+
+    private fun checkProfileAnchor(landing: Landing, systemBack: Boolean = false) {
+        val app = isolatedApp()
+        val store = ThreadChatStore(AppRestoreStore.current(app).threads(app.filesDir))
+        val (chat, _) = recordedThreads(store, 241, longLast = landing == Landing.LongLast)
+        val vm = attach(app, null, ResponsesTransport { error("Navigation opened a transport") })
+        val selection = TextRange(6, 10)
+        val editor = screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction())
+        val last = chat.messages[chat.messages.lastIndex - 1]
+        val target = when (landing) {
+            Landing.Middle -> chat.messages[120 * 2]
+            Landing.CancelOverSearch -> chat.messages[101 * 2]
+            else -> last
+        }
+        fun tag(name: String) = screen.onNodeWithTag(name, true)
+        fun await(name: String) = screen.waitUntil(15_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            screen.onAllNodesWithTag(name, true).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun keyboard(dp: Int) {
+            screen.runOnUiThread {
+                val content = screen.activity.findViewById<View>(android.R.id.content)
+                val type = WindowInsetsCompat.Type.ime()
+                val insets = WindowInsetsCompat.Builder(ViewCompat.getRootWindowInsets(content) ?: WindowInsetsCompat.CONSUMED)
+                    .setInsets(type, Insets.of(0, 0, 0, (dp * screen.density.density).roundToInt()))
+                    .setVisible(type, dp > 0).build()
+                ViewCompat.dispatchApplyWindowInsets(content, insets)
+            }
+            screen.waitForIdle()
+        }
+        fun checkDraft() {
+            editor.assertIsFocused().assertTextEquals("Saved before reading")
+            assertEquals(selection, editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+            assertEquals("Saved before reading", vm.state.value.draft.text)
+            assertEquals(chat.id, vm.state.value.current.id)
+        }
+        fun dock() = tag("composer-capsule").fetchSemanticsNode().boundsInRoot.top
+        fun targetY(stage: String): Float {
+            // A row can be composed and even "displayed" underneath the floating input.
+            val header = tag("floating-header").fetchSemanticsNode().boundsInRoot.bottom
+            val bottom = dock()
+            val row = screen.onAllNodesWithText(target.text, useUnmergedTree = true)
+                .fetchSemanticsNodes().singleOrNull()?.boundsInRoot
+            val sample = "$landing systemBack=$systemBack $stage reading=$header..$bottom text=$row"
+            println(sample)
+            assertTrue(sample, row != null && row.height > 0 && row.top >= header && row.bottom <= bottom)
+            return requireNotNull(row).top
+        }
+        try {
+            screen.runOnIdle { vm.openConversation(chat.id) }
+            editor.performClick()
+            keyboard(332)
+            editor.performTextInputSelection(selection)
+            checkDraft()
+            val list = tag("message-timeline")
+            list.performScrollToKey(chat.messages[100 * 2].id)
+            screen.openConversationTimeline()
+            await("timeline-rail")
+            val search = tag("page-search-editor").assertIsFocused()
+            val cancelSeek = landing == Landing.CancelOverSearch
+            if (cancelSeek) {
+                search.performTextReplacement(target.text)
+                tag("page-search-count").assertTextEquals("1/1")
+                await("preview-card:" + target.chatTurnId())
+            }
+            val rail = tag("timeline-rail")
+            rail.performTouchInput {
+                down(percentOffset(.5f, .2f))
+                moveTo(if (landing == Landing.Middle) center else Offset(centerX, height - .5.dp.toPx()), 320)
+            }
+            await("preview-card:" + (if (cancelSeek) last else target).chatTurnId())
+            if (cancelSeek) {
+                rail.performTouchInput { cancel() }
+                await("preview-card:" + target.chatTurnId())
+                search.assertTextContains(target.text)
+                tag("page-search-count").assertTextEquals("1/1")
+            } else rail.performTouchInput { up() }
+            tag("header-previous-page").performTouchInput { click() }
+            tag("thread-timeline").assertDoesNotExist()
+            checkDraft()
+            val top = targetY("landed")
+            if (landing == Landing.ManualBottom) {
+                list.performTouchInput {
+                    down(percentOffset(.35f, .2f))
+                    moveTo(percentOffset(.35f, .39f), 400)
+                    advanceEventTime(220)
+                    up()
+                }
+                assertTrue(targetY("away") > top)
+                list.performTouchInput { swipe(percentOffset(.35f, .46f), percentOffset(.35f, .12f), 340) }
+                assertEquals(top, targetY("manual"), 1f)
+                checkDraft()
+            }
+            val raised = dock()
+            tag("conversation-chip").performTouchInput { click() }
+            keyboard(0)
+            tag("thread-profile").assertIsDisplayed()
+            if (systemBack) screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+            else tag("profile-back").performTouchInput { click() }
+            tag("thread-profile").assertDoesNotExist()
+            assertTrue(dock() > raised)
+            keyboard(332)
+            checkDraft()
+            assertEquals(raised, dock(), 1f)
+            assertEquals(top, targetY("restored"), 1f)
         } finally {
             screen.runOnIdle { owner.viewModelStore.clear() }
         }
