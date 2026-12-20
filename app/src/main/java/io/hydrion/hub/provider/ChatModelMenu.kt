@@ -22,7 +22,6 @@ import androidx.compose.ui.Alignment
 import io.hydrion.hub.ui.composer.PanelBottomRail
 import io.hydrion.hub.ui.composer.PanelModelSearch
 import io.hydrion.hub.ui.composer.PanelViewport
-import io.hydrion.hub.ui.composer.chatPanelSurface
 import io.hydrion.hub.ui.composer.darkChatPanel
 import io.hydrion.hub.ui.composer.PanelStep
 import androidx.compose.ui.Modifier
@@ -220,7 +219,7 @@ internal fun ChatModelBrowsePage(
         Spacer(Modifier.height(8.dp))
         BoxWithConstraints(Modifier.weight(1f, fill = false).fillMaxWidth().padding(horizontal = 12.dp)) {
             val room = maxHeight
-            PanelViewport(Modifier.fillMaxWidth(), MaterialTheme.colorScheme.chatPanelSurface,
+            PanelViewport(Modifier.fillMaxWidth(), MaterialTheme.colorScheme.surfaceContainerHigh,
                 scrolledPx = { if (scroll.firstVisibleItemIndex > 0) Int.MAX_VALUE else scroll.firstVisibleItemScrollOffset }) { LazyColumn(Modifier.fillMaxWidth().testTag("chat-model-results"), state = scroll,
                 contentPadding = PaddingValues(top = 6.dp, bottom = composerPadding + 6.dp)) {
                 if (showFollow) item(key = FOLLOW_DEFAULT_KEY) {

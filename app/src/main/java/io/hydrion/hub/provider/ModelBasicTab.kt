@@ -2,6 +2,7 @@ package io.hydrion.hub.provider
 
 import androidx.compose.ui.res.stringResource
 import io.hydrion.hub.R
+import io.hydrion.hub.ui.messages.rememberPlainTextCopier
 import io.hydrion.hub.ui.theme.HubShapes
 
 import androidx.compose.foundation.clickable
@@ -14,9 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 
@@ -29,7 +28,7 @@ internal fun ModelBasicTab(draft: ModelEditDraft) {
     val outputs = inputs.take(3)
     val abilities = listOf("tools" to stringResource(R.string.model_tools), "reasoning" to stringResource(R.string.model_tab_reasoning), "structured" to stringResource(R.string.model_structured))
     var iconPicker by remember { mutableStateOf(false) }
-    val clipboard = LocalClipboardManager.current
+    val copyText = rememberPlainTextCopier()
     val profile = draft.profile
     ModelGroup(stringResource(R.string.model_tab_basic)) {
         Row(Modifier.fillMaxWidth().clickable { iconPicker = true }.heightIn(min = 48.dp),
@@ -42,7 +41,7 @@ internal fun ModelBasicTab(draft: ModelEditDraft) {
         }
         ModelField(stringResource(R.string.model_id), profile.externalId, { draft.profile = profile.copy(externalId = it) },
             trailingIcon = { IconButton(enabled = profile.externalId.isNotBlank(), onClick = {
-                clipboard.setText(AnnotatedString(profile.externalId))
+                copyText(profile.externalId)
             }) { Icon(Icons.Outlined.ContentCopy, stringResource(R.string.model_copy_id), Modifier.size(19.dp)) } })
         ModelField(stringResource(R.string.model_name), draft.name, { draft.name = it })
         ModelFieldLabel(stringResource(R.string.model_type))

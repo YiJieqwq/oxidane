@@ -5,7 +5,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.ui.graphics.painter.Painter
@@ -32,7 +31,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.hydrion.hub.R
@@ -58,7 +56,7 @@ internal fun Header(
     mode: Mode, locked: Boolean, title: String, pinned: Boolean, contextUsage: ContextUsage, assistant: LocalAssistant? = null,
     onMode: (Mode) -> Unit, onDrawer: () -> Unit, onNew: () -> Unit,
     onRename: () -> Unit, onPin: () -> Unit, onFind: () -> Unit, onDelete: () -> Unit,
-    contextWindow: ContextWindowState, page: Int = 0, fraction: Float = page.toFloat(), onPage: (Int) -> Unit = {},
+    contextWindow: ContextWindowState, page: Int = 0, onPage: (Int) -> Unit = {},
     onExportThread: (() -> Unit)? = null, backdrop: ChatBackdrop? = null,
     profile: ThreadProfileState? = null, onControls: (() -> Unit)? = null, status: @Composable (Dp) -> Unit = {},
 ) {
@@ -68,8 +66,11 @@ internal fun Header(
             .padding(start = ChatHeaderLayout.SidePadding, top = ChatHeaderLayout.TopPadding,
                 end = ChatHeaderLayout.SidePadding, bottom = ChatHeaderLayout.TopPadding), contentAlignment = Alignment.CenterStart,
     ) {
-        SwipeHeaderStart(lerp(ChatHeaderLayout.ActionSize, 50.dp, fraction), fraction, backdrop, page, onDrawer) { onPage(0) }
-        // Symmetric gutters keep the title fixed while the left button morphs on a page change.
+        HeaderSurface(Modifier.size(ChatHeaderLayout.ActionSize).testTag("header-drawer-capsule"), backdrop) {
+            Box(Modifier.fillMaxSize().clickable(role = Role.Button, onClick = onDrawer), contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.ic_sidebar_menu), stringResource(R.string.header_sidebar), Modifier.size(24.dp))
+            }
+        }
         val sideSlot = ChatHeaderLayout.ActionSize + ChatHeaderLayout.Gap
         BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = sideSlot), contentAlignment = Alignment.CenterStart) {
             ConversationIdentity(assistant ?: LocalAssistant.Default,
@@ -138,22 +139,6 @@ internal fun ThreadPinAndExport(
 }
 
 @Composable
-private fun SwipeHeaderStart(width: Dp, f: Float, backdrop: ChatBackdrop?, page: Int, onDrawer: () -> Unit, onHome: () -> Unit) {
-    val label = stringResource(if (page == 0) R.string.header_sidebar else R.string.thread_home)
-    val tag = if (page == 0) "header-drawer-capsule" else "header-previous-page"
-    HeaderSurface(Modifier.size(width, ChatHeaderLayout.ActionSize).testTag(tag), backdrop) {
-        Box(Modifier.fillMaxSize().clickable(role = Role.Button, onClick = if (page == 0) onDrawer else onHome)
-            .semantics { contentDescription = label }, contentAlignment = Alignment.CenterStart) {
-            if (f > 0f) Box(Modifier.offset(x = lerp((-12).dp, 5.dp, f)).alpha(f)) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, Modifier.size(18.dp)) }
-            Box(Modifier.offset(x = lerp(11.dp, 23.dp, f)).size(lerp(24.dp, 20.dp, f))) {
-                if (f < 1f) Icon(painterResource(R.drawable.ic_sidebar_menu), null, Modifier.fillMaxSize().alpha(1f - f))
-                if (f > 0f) Icon(painterResource(R.drawable.lucide_message_circle_more), null, Modifier.fillMaxSize().alpha(f))
-            }
-        }
-    }
-}
-
-@Composable
 private fun ConversationIdentity(assistant: LocalAssistant, title: String, chat: Boolean, backdrop: ChatBackdrop?,
     usage: ContextUsage, window: ContextWindowState, onRename: () -> Unit, locked: Boolean, available: Dp,
     profile: ThreadProfileState?, status: @Composable (Dp) -> Unit) {
@@ -180,15 +165,13 @@ private fun ConversationIdentity(assistant: LocalAssistant, title: String, chat:
     val end = 16.dp
     val room = (available - start - avatarTarget - gap - end).coerceAtLeast(0.dp)
     val style = LocalMessageStyle.current
-    val liveGlass = backdrop != null && style.tone == MessageTone.Dark && style.blueGlassHeader
-    val statusInk = when {
-        style.tone != MessageTone.Dark -> if (style.blueGlassHeader) Color(0xFF405F7B) else Color(0xFF555B63)
-        liveGlass -> Color(0xFFD2DFEC)
-        style.blueGlassHeader -> Color(0xFFA6B6C7)
-        else -> Color(0xFFB1B2B6)
-    }
+    val liveGlass = backdrop != null && style.blueGlassHeader
+    val colors = MaterialTheme.colorScheme
+    // Preserve contrast over photographs in both light and dark modes.
+    val statusInk = if (liveGlass) colors.onSecondaryContainer else colors.onSurfaceVariant
     HeaderSurface(Modifier.widthIn(max = available).testTag("header-identity")
-        .onGloballyPositioned { window.anchor = it.boundsInRoot() }, backdrop, textGlass = liveGlass) {
+        .onGloballyPositioned { window.anchor = it.boundsInRoot() }, backdrop,
+        textGlass = liveGlass && style.tone == MessageTone.Dark, identity = true) {
         // Inset, avatar gutter and trailing padding belong to the same capsule.
         if (profile != null) Spacer(Modifier.matchParentSize().clearAndSetSemantics {}.enter(false))
         Row(Modifier.heightIn(min = ChatHeaderLayout.ActionSize).padding(start = start, end = end)

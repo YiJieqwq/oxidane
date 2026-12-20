@@ -51,8 +51,9 @@ internal fun DictationBar(
 ) {
     val colors = MaterialTheme.colorScheme
     val darkChat = colors.darkChatPanel
-    val cancelAndSaveFill = Color(0xFF393939)
-    val cancelInk = if (colors.surface.luminance() < 0.5f) Color.White else colors.onSurface
+    val dark = colors.surface.luminance() < .5f
+    val cancelAndSaveFill = if (dark) Color(0xFF393939) else colors.surfaceContainerHighest
+    val actionInk = if (dark) Color.White else colors.onSurface
     BoxWithConstraints(modifier.fillMaxWidth().testTag("chat-dictation-bar").padding(horizontal = 3.dp)) {
         val hitWidth = minOf(48.dp, (maxWidth - 18.dp).coerceAtLeast(0.dp) / 3)
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -63,8 +64,8 @@ internal fun DictationBar(
                     Canvas(Modifier.size(18.dp)) {
                         val delta = 5.5.dp.toPx()
                         val stroke = 2.dp.toPx()
-                        drawLine(cancelInk, center - Offset(delta, delta), center + Offset(delta, delta), stroke, StrokeCap.Round)
-                        drawLine(cancelInk, center - Offset(delta, -delta), center + Offset(delta, -delta), stroke, StrokeCap.Round)
+                        drawLine(actionInk, center - Offset(delta, delta), center + Offset(delta, delta), stroke, StrokeCap.Round)
+                        drawLine(actionInk, center - Offset(delta, -delta), center + Offset(delta, -delta), stroke, StrokeCap.Round)
                     }
                 }
             }
@@ -78,7 +79,7 @@ internal fun DictationBar(
                     .background(cancelAndSaveFill, CircleShape),
                     contentAlignment = Alignment.Center) {
                     Box(Modifier.size(11.dp).background(
-                        if (waiting) colors.onSurfaceVariant else Color.White, RoundedCornerShape(1.25.dp)))
+                        if (waiting) colors.onSurfaceVariant else actionInk, RoundedCornerShape(1.25.dp)))
                 }
             }
             val sendEnabled = canSend && !waiting

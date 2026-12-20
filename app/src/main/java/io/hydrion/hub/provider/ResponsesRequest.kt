@@ -5,6 +5,7 @@ import io.hydrion.hub.model.chatRequestHistory
 import io.hydrion.hub.model.Message
 import io.hydrion.hub.model.Mode
 import io.hydrion.hub.model.Role
+import io.hydrion.hub.model.stickerInputText
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -17,6 +18,7 @@ internal fun ModelCatalog.responsesRequest(
     selected: Map<String, String> = parameters(model, provider),
     systemPrompt: String = "",
     allowAssistantTail: Boolean = false,
+    stickerParts: Map<String, List<StickerPart>> = emptyMap(),
     attachmentData: (Attachment) -> String = { it.uri.orEmpty() }
 ): LocalModelRequest {
     val protocol = requireNotNull(provider.chatProtocol()) { "请选择 Responses 协议。" }
@@ -35,14 +37,19 @@ internal fun ModelCatalog.responsesRequest(
         body.remove("stream")
         body.remove("background")
     } else body.put("stream", true)
-    body.put("input", chatTranscript(history.chatRequestHistory(allowAssistantTail), model, provider, protocol, attachmentData, systemPrompt))
+    body.put("input", chatTranscript(history.chatRequestHistory(allowAssistantTail), model, provider, protocol, attachmentData, systemPrompt, stickerParts))
     return LocalModelRequest(model.name, headers, body, options, url)
 }
+
+/** One authorized contribution keyed by the logical user message ID, stable across edits.
+ * A caption change or a withdrawal has text only. Artwork is a page, never an individual file. */
+internal class StickerPart(val text: String, val artwork: ByteArray? = null)
 
 /** Drop failed exchanges and empty placeholders. A stopped reply's visible text stays in the transcript. */
 internal fun chatTranscript(
     history: List<Message>, model: ProviderModel, provider: Provider, protocol: ChatProtocol,
-    attachmentData: (Attachment) -> String, systemPrompt: String = ""
+    attachmentData: (Attachment) -> String, systemPrompt: String = "",
+    stickerParts: Map<String, List<StickerPart>> = emptyMap()
 ): JSONArray {
     val deepSeek = provider.usesDeepSeekDialect()
     val completions = protocol == ChatProtocol.ChatCompletionsHttp
@@ -75,27 +82,42 @@ internal fun chatTranscript(
             addMessage("assistant", message.text)
             continue
         }
-        require(message.text.isNotBlank() || message.attachments.isNotEmpty()) { "请输入消息或添加图片。" }
-        require(message.text.isBlank() || "text" in model.profile.input) { "当前模型没有启用文本输入。" }
-        val content: Any = if (message.attachments.isEmpty()) message.text else {
-            imageCount += message.attachments.size
+        val updates = stickerParts[message.id].orEmpty()
+        val text = message.stickerInputText()
+        require(text.isNotBlank() || message.attachments.isNotEmpty()) { "请输入消息或添加图片。" }
+        require((text.isBlank() && updates.isEmpty()) || "text" in model.profile.input) { "当前模型没有启用文本输入。" }
+        val content: Any = if (message.attachments.isEmpty() && updates.isEmpty()) text else {
+            val images = message.attachments.size + updates.count { it.artwork != null }
+            imageCount += images
             require(imageCount <= provider.responsesImageLimit) { "每次请求最多可包含 ${provider.responsesImageLimit} 张图片。" }
-            require((!deepSeek || model.externalModelId != "deepseek-v4-pro") && "image" in model.profile.input) {
+            require(images == 0 || ((!deepSeek || model.externalModelId != "deepseek-v4-pro") && "image" in model.profile.input)) {
                 "当前模型仅支持文本输入，请选择支持图像输入的聊天模型。"
             }
             val parts = JSONArray()
-            if (message.text.isNotBlank()) {
-                parts.put(JSONObject().put("type", if (completions) "text" else "input_text").put("text", message.text))
+            fun addText(value: String) {
+                if (value.isNotBlank()) parts.put(JSONObject()
+                    .put("type", if (completions) "text" else "input_text").put("text", value))
             }
-            for (file in message.attachments) {
-                val source = attachmentData(file)
+            fun addImage(source: String) {
                 require(source.length <= remaining) { "图片总量过大，无法组装本轮请求。" }
                 remaining -= source.length
-                validateResponsesImage(file, source, model.profile.imageLinks)
                 val part = if (completions) JSONObject().put("type", "image_url")
                     .put("image_url", JSONObject().put("url", source).put("detail", "auto"))
                 else JSONObject().put("type", "input_image").put("image_url", source).put("detail", "auto")
                 parts.put(part)
+            }
+            addText(text)
+            for (file in message.attachments) {
+                val source = attachmentData(file)
+                validateResponsesImage(file, source, model.profile.imageLinks)
+                addImage(source)
+            }
+            for (update in updates) {
+                update.artwork?.let { bytes ->
+                    require(22L + ((bytes.size + 2L) / 3) * 4 <= remaining) { "图片总量过大，无法组装本轮请求。" }
+                    addImage("data:image/png;base64," + kotlin.io.encoding.Base64.encode(bytes))
+                }
+                addText(update.text)
             }
             parts
         }

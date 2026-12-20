@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -23,6 +24,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -104,6 +106,7 @@ internal fun Modifier.pullStatusPanel(panel: WorkspacePanelState, enabled: Boole
 @Composable
 private fun Modifier.holdForQuickPanel(label: String, peek: () -> Unit): Modifier {
     val onPeek by rememberUpdatedState(peek)
+    val haptics by rememberUpdatedState(LocalHapticFeedback.current)
     return semantics { onLongClick(label) { onPeek(); true } }.pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown(pass = PointerEventPass.Initial)
@@ -117,6 +120,7 @@ private fun Modifier.holdForQuickPanel(label: String, peek: () -> Unit): Modifie
                         point.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) {
                         point.consume()
                         onPeek()
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     }
                     break
                 }

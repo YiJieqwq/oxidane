@@ -20,7 +20,7 @@ fun Conversation.appendVersion(previous: Message, replacement: Message): Convers
 fun Conversation.appendEdit(source: Message, text: String, at: Long): Conversation {
     val edited = if (source.role == Role.User) source.copy(text = text) else source.copy(text = text,
         thought = "", tool = null, totalTokens = null, usage = null, timing = null, requestTimeline = emptyList(),
-        toolCalls = emptyList(), replySteps = emptyList(),
+        toolCalls = emptyList(), replySteps = emptyList(), stickers = emptyList(),
         translation = null, status = Generation.Completed, error = null)
     return appendVersion(source, edited.copy(sourceId = newId(), sourceCreatedAt = at))
 }

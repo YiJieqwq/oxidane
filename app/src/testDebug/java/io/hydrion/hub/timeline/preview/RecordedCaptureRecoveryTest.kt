@@ -9,6 +9,7 @@ import io.hydrion.hub.provider.ChatProtocol
 import io.hydrion.hub.provider.Provider
 import io.hydrion.hub.provider.ProviderModel
 import io.hydrion.hub.timeline.*
+import io.hydrion.hub.ui.returnFromTimeline
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -30,7 +31,7 @@ class RecordedCaptureRecoveryTest : PlainChatFixture() {
         screen.onNodeWithContentDescription(screen.activity.getString(R.string.conversation_timeline)).performClick()
     }
     private fun home() {
-        tag("header-previous-page").performClick()
+        screen.returnFromTimeline()
     }
     private fun send(prompt: String) {
         screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement(prompt)

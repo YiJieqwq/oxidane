@@ -84,7 +84,7 @@ class ComposerToolsTest {
     private fun assertToolbarSlots(mode: Mode) {
         val add = screen.onNodeWithContentDescription("添加附件").assertIsEnabled().assertHasClickAction()
         val tools = if (mode == Mode.Image) screen.onNodeWithContentDescription(screen.activity.getString(R.string.panel_open_image_tools))
-            .assertIsEnabled().assertHasClickAction() else this.tools.assertIsNotEnabled().assertHasNoClickAction()
+            .assertIsEnabled().assertHasClickAction() else this.tools.assertIsEnabled().assertHasClickAction()
         val terminal = screen.onNodeWithContentDescription("工作区终端")
         val ordered = if (mode == Mode.Image) {
             listOf(add, tools, terminal.assertIsNotEnabled().assertHasNoClickAction())
@@ -315,7 +315,7 @@ class ComposerToolsTest {
             }
             assertToolbarSlots(Mode.Chat)
             screen.onNodeWithContentDescription("添加附件").assertGlyphGray("添加附件", 255)
-            tools.assertToolInk(enabled = false, mode = Mode.Chat)
+            tools.assertToolInk(enabled = true, mode = Mode.Chat)
             page.assertDoesNotExist()
 
             withStableIme(false) {
@@ -487,7 +487,7 @@ internal fun SemanticsNodeInteraction.assertGlyphGray(label: String, expectedGra
         solidPixels >= 2 && abs(brightest - expectedGray) <= tolerance)
 }
 
-internal val ExpectedChatToolInk = Color.rgb(0x91, 0x9C, 0xAB)
+internal val ExpectedChatToolInk = Color.rgb(0xED, 0xED, 0xED)
 
 internal fun SemanticsNodeInteraction.assertToolInk(enabled: Boolean, mode: Mode = Mode.Chat) {
     if (enabled) assertIsEnabled() else assertIsNotEnabled()

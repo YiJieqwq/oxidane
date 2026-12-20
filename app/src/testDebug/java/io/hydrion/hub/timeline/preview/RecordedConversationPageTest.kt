@@ -10,6 +10,7 @@ import io.hydrion.hub.provider.Provider
 import io.hydrion.hub.provider.ProviderModel
 import io.hydrion.hub.timeline.*
 import io.hydrion.hub.ui.openConversationTimeline
+import io.hydrion.hub.ui.returnFromTimeline
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
@@ -92,7 +93,7 @@ class RecordedConversationPageTest : PlainChatFixture() {
             awaitText("Provider · Completed")
             screen.onNode(within("Recorded answer 1"), true).assertIsDisplayed()
             tag("page-search-count").assertTextEquals("1/1")
-            tag("header-previous-page").performClick()
+            screen.returnFromTimeline()
             fromDrawer("Second meadow")
             timeline()
             awaitText("Interrupted")
@@ -124,7 +125,7 @@ class RecordedConversationPageTest : PlainChatFixture() {
                     assertEquals(0L, it.watermark())
                 }
             }
-            tag("header-previous-page").performClick()
+            screen.returnFromTimeline()
             timeline()
             awaitText("No recorded turns")
             tag("page-search-count").assertTextEquals("0")
@@ -162,14 +163,18 @@ class RecordedConversationPageTest : PlainChatFixture() {
             // An unsent chat shows the mode picker. Use its ordinary swipe into thread info.
             screen.openConversationTimeline()
             awaitText("Earlier turns")
-            tag("page-search-count").assertTextEquals("16")
+            // Only 16 cards are loaded, but the frozen snapshot contains all 17 turns.
+            tag("page-search-count").assertTextEquals("17")
+            tag("page-search-total").assertTextEquals("17")
             val field = tag("page-search-editor")
             field.performClick().performTextReplacement("Prompt number 1.")
             tag("page-search-count").assertTextEquals("0/0")
+            tag("page-search-total").assertTextEquals("17")
             runBlocking { ThreadTimeline.open(File(root, thread)).use { it.append(turns(18..18)) } }
             screen.onNode(within("Earlier turns") and hasClickAction()).performClick()
             awaitText("Turn 1")
             tag("page-search-count").assertTextEquals("1/1")
+            tag("page-search-total").assertTextEquals("17")
             tag("page-match:t1").assertIsDisplayed()
             awaitText("Outcome not recorded")
             field.performTextReplacement("Prompt number 18.")

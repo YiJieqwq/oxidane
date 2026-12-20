@@ -35,7 +35,7 @@ import kotlinx.coroutines.withContext
 internal suspend fun PlainChatTimeline.readPage(thread: String, at: Long?, before: Long, resources: Resources,
     zone: ZoneId, limit: Int = 16): RecordedPage = withContext(Dispatchers.IO) {
     val directory = threadDirectory(thread)
-    if (at == null && Files.notExists(directory.toPath())) return@withContext RecordedPage(0, null, null, emptyList())
+    if (at == null && Files.notExists(directory.toPath())) return@withContext RecordedPage(0, null, null, emptyList(), totalTurns = 0)
     StoredTurnPreview.open(directory, expectedThread = thread, readAt = at).use { snapshot ->
         if (at != null || !snapshot.needsRecovery(process)) return@withContext snapshot.readPage(before, limit, resources, zone)
     }
@@ -44,7 +44,7 @@ internal suspend fun PlainChatTimeline.readPage(thread: String, at: Long?, befor
 }
 
 private suspend fun StoredTurnPreview.readPage(before: Long, limit: Int, resources: Resources, zone: ZoneId) =
-    RecordedPage(at, firstId, lastId, page(before, true, limit, resources, zone))
+    RecordedPage(at, firstId, lastId, page(before, true, limit, resources, zone), totalTurns = turnCount())
 
 @Composable
 internal fun RecordedConversationPage(source: PlainChatTimeline, thread: String) = key(source, thread, LocalConfiguration.current) {

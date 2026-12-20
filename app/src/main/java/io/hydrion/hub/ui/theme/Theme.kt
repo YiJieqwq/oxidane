@@ -39,7 +39,6 @@ object HubStyle {
     internal val DarkChatControl = Raised
     internal val DarkChatInset = Color(0xFF1B1B1B)
     internal val DarkChatControlRim = Border
-    internal val DarkChatTools = Color(0xFF353535)
     internal val DarkChatInk = Color(0xFFEDEDED)
     internal val DarkSelectedChatControl = DarkChatInset
     val SettingsOutline = BorderStroke(1.dp, ComposerBorder)

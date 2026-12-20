@@ -3,10 +3,7 @@ package io.hydrion.hub.timeline.preview
 import android.content.res.Resources
 import io.hydrion.hub.R
 import io.hydrion.hub.timeline.*
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
+import io.hydrion.hub.ui.TurnTimeFormatter
 
 internal enum class PhaseInk { CONNECTION, REASONING, TOOL, TEXT, OTHER }
 internal data class RailBand(val ink: PhaseInk?, val from: Double, val to: Double)
@@ -28,15 +25,22 @@ internal data class CardLine(
     val stepInk: PhaseInk? = null, val phase: RecordedPhase? = null,
     val inputAlsoUsedBy: Set<String> = emptySet(), val outcome: Outcome? = null, val terminalOrigin: Origin? = null, val call: RecordedCall? = null,
     val summary: String? = null, val measure: StepMeasure? = null, val requestResult: String? = null,
+    val searchBody: String = if (stepInk != null) body else "",
+    val observedAtMs: Long? = null,
 ) {
     fun visibleIn(version: String?) = generation == null || generation == version || version in inputAlsoUsedBy
 }
 internal data class TurnLabels(
     val heading: String, val stamp: String, val lines: List<CardLine>,
 )
+internal data class VersionTiming(
+    val start: RailTime?, val end: RailTime?, val outcome: Outcome?, val origin: Origin?,
+)
 internal data class StoredTurnCard(
     val turn: EventHead, val labels: TurnLabels, val start: RailTime?, val end: RailTime?,
     val outcome: Outcome?, val terminalOrigin: Origin?, val generations: List<String>, val recordedGeneration: String?,
+    val headingTimeMs: Long? = turn.searchTime,
+    val versionTimings: Map<String, VersionTiming> = emptyMap(),
 ) {
     private val phases = labels.lines.mapNotNull { it.phase }
     private val inks = labels.lines.associate { it.id to it.stepInk }
@@ -52,7 +56,16 @@ internal data class StoredTurnCard(
 
     fun title(resources: Resources) = resources.getString(R.string.timeline_preview_turn_number, turn.number)
 
+    // Only the card preview follows a browsed generation. Keep the full, recorded
+    // projection for searching other versions and for returning to chat.
+    fun previewVersion(id: String?): StoredTurnCard {
+        val timing = versionTimings[id] ?: return this
+        return copy(labels = labels.copy(lines = labels.lines.filter { it.visibleIn(id) }),
+            start = timing.start, end = timing.end, outcome = timing.outcome, terminalOrigin = timing.origin)
+    }
+
     fun generationForMatch(event: String, current: String?): String? {
+        if (event in generations) return event
         val line = labels.lines.firstOrNull { it.id == event } ?: return current
         return if (line.visibleIn(current)) current else line.generation
     }
@@ -107,9 +120,7 @@ internal fun Resources.elapsedTime(millis: Long): String {
         else -> seconds
     }
 }
-private val stampFormat = DateTimeFormatter.ofPattern("yy-MM-dd HH:mm:ss 'UTC'xxxxx", Locale.ROOT)
+internal fun EventHead.startStamp(timestamps: TurnTimeFormatter) = startStamp(observedAtMs, origin, timestamps)
 
-internal fun EventHead.startStamp(zone: ZoneId) = startStamp(observedAtMs, origin, zone)
-
-internal fun startStamp(observedAtMs: Long, origin: Origin, zone: ZoneId): String =
-    if (origin == Origin.RECOVERY || observedAtMs < 0) "—" else stampFormat.withZone(zone).format(Instant.ofEpochMilli(observedAtMs))
+internal fun startStamp(observedAtMs: Long, origin: Origin, timestamps: TurnTimeFormatter): String =
+    if (origin == Origin.RECOVERY || observedAtMs < 0) "—" else timestamps.format(observedAtMs)

@@ -36,9 +36,7 @@ import io.hydrion.hub.model.WorkspaceLoad
 import io.hydrion.hub.provider.ChatModelPickerBack
 import io.hydrion.hub.provider.EffortCardTouches
 import io.hydrion.hub.runtime.ProotPreparation
-import io.hydrion.hub.ui.messages.LocalMessageStyle
 import androidx.compose.foundation.border
-import io.hydrion.hub.ui.theme.HubStyle
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -239,13 +237,8 @@ internal fun HeaderStatusPanel(vm: HubViewModel, panel: WorkspacePanelState, nam
 private fun QuickStatusPanel(panel: WorkspacePanelState, name: String?, connection: ConnectionInfo,
     anchorBottom: Float, actions: WorkspaceActions) {
     val colors = MaterialTheme.colorScheme
-    val blue = LocalMessageStyle.current.blueGlassHeader
-    val fill = when {
-        !colors.darkChatPanel -> colors.surfaceContainerHighest
-        blue -> Color(0xFF1B2B3E)
-        else -> HubStyle.DarkChatInset
-    }
-    val edge = if (blue) Color(0x405E9FD1) else colors.onSurface.copy(alpha = .12f)
+    val fill = colors.surfaceContainerHighest
+    val edge = colors.outlineVariant
     val density = LocalDensity.current
     var top by remember { mutableFloatStateOf(0f) }
     if (panel.expanded) ChatModelPickerBack(panel::close)
@@ -269,34 +262,32 @@ private fun QuickStatusPanel(panel: WorkspacePanelState, name: String?, connecti
 private fun WorkspaceSettings(panel: WorkspacePanelState, pager: PagerState, connection: ConnectionInfo,
     fill: Color, actions: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val surface = if (colors.darkChatPanel) fill else colors.chatPanelSurface
+    val surface = if (colors.darkChatPanel) fill else colors.surfaceContainerHigh
     val title = stringResource(if (pager.currentPage == 0) R.string.panel_workspace else R.string.status_connection)
     val interactive = panel.interactive
-    MaterialTheme(colorScheme = toolPanelScheme()) {
-        Box(panel.statusSurface(Modifier.fillMaxWidth()).clipToBounds()
-            .layout { child, limits ->
-                val content = child.measure(limits)
-                layout(content.width, panel.reveal(content.height)) { content.place(0, 0) }
-            }.testTag("workspace-page")
-            .semantics { paneTitle = title }) {
-            HorizontalPager(pager, Modifier.fillMaxWidth().testTag("status-pages"),
-                userScrollEnabled = panel.expanded, verticalAlignment = Alignment.Top) { page ->
-                Surface(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 6.dp),
-                    shape = RoundedCornerShape(12.dp), color = surface) {
-                    val scroll = rememberScrollState()
-                    val tag = if (page == 0) "chat-tools-section:workspace" else "connection-page"
-                    PanelViewport(Modifier.fillMaxWidth(),
-                        surface, { scroll.value }, acceptingInput = interactive) {
-                        Column(Modifier.fillMaxWidth().testTag(tag)
-                            .verticalScroll(scroll, enabled = interactive && scroll.maxValue > 0)
-                            .pullStatusPanel(panel, enabled = scroll.maxValue == 0)
-                            .padding(vertical = 3.dp)) {
-                            if (page == 0) {
-                                actions()
-                                UnavailablePermission(R.string.panel_network_access, compact = true)
-                                UnavailablePermission(R.string.panel_http_secrets, compact = true)
-                            } else ConnectionDetails(connection)
-                        }
+    Box(panel.statusSurface(Modifier.fillMaxWidth()).clipToBounds()
+        .layout { child, limits ->
+            val content = child.measure(limits)
+            layout(content.width, panel.reveal(content.height)) { content.place(0, 0) }
+        }.testTag("workspace-page")
+        .semantics { paneTitle = title }) {
+        HorizontalPager(pager, Modifier.fillMaxWidth().testTag("status-pages"),
+            userScrollEnabled = panel.expanded, verticalAlignment = Alignment.Top) { page ->
+            Surface(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 6.dp),
+                shape = RoundedCornerShape(12.dp), color = surface) {
+                val scroll = rememberScrollState()
+                val tag = if (page == 0) "chat-tools-section:workspace" else "connection-page"
+                PanelViewport(Modifier.fillMaxWidth(),
+                    surface, { scroll.value }, acceptingInput = interactive) {
+                    Column(Modifier.fillMaxWidth().testTag(tag)
+                        .verticalScroll(scroll, enabled = interactive && scroll.maxValue > 0)
+                        .pullStatusPanel(panel, enabled = scroll.maxValue == 0)
+                        .padding(vertical = 3.dp)) {
+                        if (page == 0) {
+                            actions()
+                            UnavailablePermission(R.string.panel_network_access, compact = true)
+                            UnavailablePermission(R.string.panel_http_secrets, compact = true)
+                        } else ConnectionDetails(connection)
                     }
                 }
             }

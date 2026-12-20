@@ -16,8 +16,10 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @Config(sdk = [35], qualifiers = "en-rUS-w400dp-h869dp-xxhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ProfileLiveHistoryTest : PlainChatFixture(createAndroidComposeRule<MainActivity>()) {
     @Test fun openProfileCountsIncomingTextBeforeCompletion() = liveHistory(openBeforeText = true)
     @Test fun openingDuringAReplyIncludesTheTextAlreadyVisible() = liveHistory(openBeforeText = false)
@@ -44,6 +46,7 @@ class ProfileLiveHistoryTest : PlainChatFixture(createAndroidComposeRule<MainAct
         }
         fun openProfile() {
             screen.onNodeWithTag("conversation-chip", true).performTouchInput { click() }
+            screen.onNodeWithTag("thread-context", true).assertIsDisplayed().performTouchInput { click() }
             screen.onNodeWithTag("profile-history-estimate", true).performScrollTo().assertIsDisplayed()
         }
         fun reading(expected: String): String {

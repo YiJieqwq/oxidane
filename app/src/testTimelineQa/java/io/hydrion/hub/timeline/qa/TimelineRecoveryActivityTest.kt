@@ -68,7 +68,8 @@ class TimelineRecoveryActivityTest {
             screen.onAllNodes(hasText("Completed") and hasAnyAncestor(hasTestTag("thread-timeline")),
                 useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
-        screen.onNodeWithTag("header-previous-page", useUnmergedTree = true).performClick()
+        screen.onNodeWithTag("thread-indicator", useUnmergedTree = true).performClick()
+        screen.onNodeWithTag("thread-timeline").assertDoesNotExist()
         send("hold")
         try {
             screen.waitUntil(15_000) {

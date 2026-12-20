@@ -36,7 +36,7 @@ val ProviderModel.externalModelId: String get() = profile.externalId.ifBlank { n
 
 internal fun ProviderModel.inputIssue(draft: Draft): String? {
     if (profile.type == null) return null
-    if (draft.text.isNotBlank() && "text" !in profile.input) return "当前模型没有启用文本输入。"
+    if ((draft.text.isNotBlank() || draft.stickers.isNotEmpty()) && "text" !in profile.input) return "当前模型没有启用文本输入。"
     for (file in draft.attachments) {
         val mime = file.mimeType?.substringBefore(';').orEmpty().lowercase()
         val modality = when {

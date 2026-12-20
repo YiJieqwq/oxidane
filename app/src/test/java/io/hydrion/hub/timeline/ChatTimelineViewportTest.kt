@@ -27,7 +27,8 @@ import io.hydrion.hub.R
 import io.hydrion.hub.model.*
 import io.hydrion.hub.ui.messages.MessageStyleStore
 import io.hydrion.hub.ui.openConversationTimeline
-import io.hydrion.hub.ui.assertFaintGlassTint
+import io.hydrion.hub.ui.returnFromTimeline
+import io.hydrion.hub.ui.assertComposerGlassTint
 import io.hydrion.hub.ui.withChatFinish
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -134,6 +135,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         fun select(slot: Int): ToolHit {
             val result = ToolHit(prompt, "page-match:$source$slot", "bed_${slot}_")
             tag("page-search-editor").performTextReplacement(result.query)
+            awaitTimelineSearch("1/1", hasTestTag(result.id))
             awaitHitInReadingArea(result.id)
             tag("page-search-count").assertTextEquals("1/1")
             return result
@@ -190,7 +192,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         ime(275)
         assertHitInReadingArea(hit)
         assertEquals("Still-visible hit should not move", revealed.top, rect(hit).top, 1f)
-        tag("header-previous-page").performClick()
+        screen.returnFromTimeline()
         tag("message-turn-" + prompt.id).assertIsDisplayed()
         screen.onNode(tagDraft).assertTextContains("Original unsent draft")
     }
@@ -203,6 +205,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         val oldHit = rect(hit)
         // Trailing whitespace wraps the editor while preserving the trimmed query and exact match.
         editor.performTextReplacement(typed + "\n ".repeat(4))
+        awaitTimelineSearch("1/1", hasTestTag(hit))
         println("Search wrap: match before=$oldHit after=${matchBounds(hit)}, composer top ${originalComposer.top} to ${rect("composer-capsule").top}")
         assertEquals("IME viewport must stay put", originalList.bottom, rect("thread-timeline-list").bottom, 1f)
         assertTrue("Search grew independently of IME", rect("composer-capsule").height > originalComposer.height + 40f)
@@ -219,8 +222,10 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         }
         tag(hit).assertIsNotDisplayed()
         editor.performTextReplacement(typed)
+        awaitTimelineSearch("1/1")
         assertEquals("Collapsed back to one line", originalComposer.height, rect("composer-capsule").height, 1f)
         editor.performTextReplacement(typed + "\n ".repeat(4))
+        awaitTimelineSearch("1/1")
         tag("page-search-count").assertTextEquals("1/1")
         tag(hit).assertIsNotDisplayed()
     }
@@ -232,6 +237,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         list.performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> assertTrue(scroll(0f, distance)) }
         tag(hit).assertIsNotDisplayed()
         tag("page-search-editor").performTextReplacement(query + "\n ".repeat(4))
+        awaitTimelineSearch("1/1")
         tag("page-search-count").assertTextEquals("1/1")
         tag(hit).assertIsNotDisplayed()
         screen.onNodeWithContentDescription(screen.activity.getString(R.string.page_search_next)).performClick()
@@ -253,30 +259,35 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         editor.performClick()
         ime(240)
         editor.performTextReplacement("bed_0_")
+        awaitTimelineSearch("1/2", hasTestTag(first))
         count.assertTextEquals("1/2")
         awaitHitInReadingArea(first)
         next.performClick()
+        awaitTimelineSearch("2/2", hasTestTag(second))
         count.assertTextEquals("2/2")
         awaitHitInReadingArea(second)
 
         // The new effective query still matches both tools. A true edit starts from its first result.
         editor.performTextReplacement("ed_0_")
+        awaitTimelineSearch("1/2", hasTestTag(first))
         count.assertTextEquals("1/2")
         awaitHitInReadingArea(first)
         next.performClick()
+        awaitTimelineSearch("2/2", hasTestTag(second))
         count.assertTextEquals("2/2")
         awaitHitInReadingArea(second)
 
         val oneLine = rect("composer-capsule")
         val raw = "ed_0_" + "\n ".repeat(4)
         editor.performTextReplacement(raw)
+        awaitTimelineSearch("2/2", hasTestTag(second))
         assertEquals(raw, editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
         assertTrue("Trailing newlines should grow the editor", rect("composer-capsule").height > oneLine.height)
         count.assertTextEquals("2/2")
         awaitHitInReadingArea(second)
         tag(second).assertIsSelected()
         tag(first).assertDoesNotExist()
-        tag("header-previous-page").performClick()
+        screen.returnFromTimeline()
         tag("message-turn-" + secondPrompt.id).assertIsDisplayed()
         tag("message-turn-" + firstPrompt.id).assertDoesNotExist()
         screen.onNode(tagDraft).assertTextContains("Original unsent draft")
@@ -303,13 +314,16 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         val hintLayouts = mutableListOf<TextLayoutResult>()
         screen.onNodeWithText(timelineHint, useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(hintLayouts) }
-        assertEquals("Timeline keeps its search placeholder ink", 0xFFAFAFAF.toInt(), hintLayouts.single().layoutInput.style.color.toArgb())
+        assertEquals("Timeline shares its hint ink with the chat editor",
+            0xFFAFAFAF.toInt(), hintLayouts.single().layoutInput.style.color.toArgb())
         search.assertIsFocused().performTextReplacement("Observation")
-        val selectedMatch = screen.onNode(SemanticsMatcher("Highlighted Timeline search result") {
+        val highlighted = SemanticsMatcher("Highlighted Timeline search result") {
             it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("page-match:") == true
-        }, true).fetchSemanticsNode().config[SemanticsProperties.TestTag]
+        }
+        awaitTimelineSearch("1/54", highlighted)
+        val selectedMatch = screen.onNode(highlighted, true).fetchSemanticsNode().config[SemanticsProperties.TestTag]
         assertTrue(rect("composer-capsule").bottom <= before.bottom + 1)
-        tag("header-previous-page").performClick()
+        screen.returnFromTimeline()
         draft.assertIsFocused().assertTextContains("Original unsent draft")
         assertEquals(TextRange(2, 8), draft.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
         assertEquals(before, rect("composer-capsule"))
@@ -318,6 +332,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         screen.openConversationTimeline()
         rail()
         search.assertIsFocused().assertTextContains("Observation")
+        awaitTimelineSearch("1/54", hasTestTag(selectedMatch))
         tag(selectedMatch).assertIsDisplayed()
         back()
         ime(144)
@@ -337,14 +352,14 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         assertEquals(chat.bottom, timeline.bottom, 1f)
         val pageBounds = rect("conversation-pages")
         val position = 1f - (rect("thread-timeline").left - pageBounds.left) / pageBounds.width
-        checkRim((position * 2f - 1f).coerceIn(0f, 1f))
+        checkFinish((position * 2f - 1f).coerceIn(0f, 1f))
         page.performTouchInput { moveTo(percentOffset(.91f, .31f), 200); up() }
         draft.assertIsNotFocused()
         assertEquals(originalDock, rect("composer-capsule"))
         assertEquals("Returning home reopened the IME", showsAfterDismiss, showRequests)
         screen.openConversationTimeline()
         search.assertIsNotFocused().assertTextContains("Observation")
-        tag("header-previous-page").performClick()
+        screen.returnFromTimeline()
         draft.assertIsNotFocused()
         assertEquals(originalDock, rect("composer-capsule"))
     }
@@ -375,20 +390,22 @@ class ChatTimelineViewportTest : PlainChatFixture() {
             assertEquals(list.bottom - inset, rows.bottom, 1f)
             assertEquals(rect("composer-capsule").top - lag, axis.bottom, 1f)
             assertEquals(list.top, rows.top, 1f)
-            // The filled draft has a 16dp side inset but retains 41dp for the page indicator.
-            // Its four-pixel width range cannot distinguish early dismissal from a parked field.
+            // Search shares the parked draft’s 35dp inset and the 41dp indicator gap.
+            assertEquals(35f, home.left, .51f)
+            assertEquals(home.width, parked.width, 0f)
             val opened = if (inset == 144) 2f * inset / 260f - 1f else 1f
             val gap = 41f + (12.25f - 41f) * opened
+            assertEquals("The second row follows the IME", 48f + (94.25f - 48f) * opened, bar.height, 1f)
             assertEquals(41f, list.bottom - parked.bottom, 1f)
-            assertEquals(16f + (12f - 16f) * opened, bar.left, .51f)
+            assertEquals(35f + (12f - 35f) * opened, bar.left, .51f)
             assertEquals("IME inset $inset", list.bottom - inset - gap, bar.bottom, 1.5f)
-            if (checkRim()) paintedBehindSearch = true
+            if (checkFinish()) paintedBehindSearch = true
         }
         assertTrue("Timeline content should be visible through the fade above the search capsule", paintedBehindSearch)
         screen.runOnUiThread { content.dispatchWindowInsetsAnimationEnd(requireNotNull(closing)) }
         search.assertIsNotFocused()
         assertEquals(parked, rect("composer-capsule"))
-        checkRim()
+        checkFinish()
         back()
         screen.onNode(tagDraft).assertIsNotFocused()
         assertEquals(home, rect("composer-capsule"))
@@ -430,13 +447,12 @@ class ChatTimelineViewportTest : PlainChatFixture() {
             val l = rect("header-drawer-capsule")
             val r = rect("header-actions-capsule")
             val h = rect("composer-capsule")
-            assertEquals(left.left, l.left, 0f)
-            assertEquals(left.width + 4f * f, l.width, 1f)
+            assertEquals("Sidebar stays fixed throughout the swipe", left, l)
             assertEquals("More stays in the same place on both pages", right, r)
             assertEquals(initialMore, rect("header-more-icon").center)
             tag("header-data-icon").assertDoesNotExist()
             tag("header-new-icon").assertDoesNotExist()
-            assertEquals("Identity stays put while the back arrow grows", title, rect("header-identity"))
+            assertEquals("Identity stays put throughout the swipe", title, rect("header-identity"))
             assertEquals(left.right + 6f * screen.density.density, title.left, 1f)
             assertEquals(width / 2f, rect("thread-indicator").center.x, 1f)
             assertEquals(dock.width, h.width, 0f)
@@ -517,18 +533,18 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         tag("conversation-chip").performSemanticsAction(SemanticsActions.OnLongClick)
         tag("context-window").assertIsDisplayed()
         back()
-        tag("header-previous-page").performClick()
+        screen.returnFromTimeline()
         screen.onNode(tagDraft).assertTextContains("Original unsent draft")
         assertEquals(dock, rect("composer-capsule"))
         // Same short distance as a rebounding drag, but fast enough to commit.
         root.performTouchInput { swipe(Offset(start, y), Offset(start - width * .24f, y), 70) }
         rail()
-        tag("header-previous-page").assertIsDisplayed()
+        tag("header-drawer-capsule").assertIsDisplayed()
         tag("header-actions-capsule").performTouchInput { click() }
         screen.onNodeWithText(screen.activity.getString(R.string.thread_export_current)).assertIsDisplayed()
     }
 
-    @Test fun foldedHintStaysInPlaceAndOpenEditorOnlyFlattensAfterHalf() = foldedHintAndOpenEditor(glass = true)
+    @Test fun foldedHintAndRaisedSearchKeepTheirRowHeightsWithGlass() = foldedHintAndOpenEditor(glass = true)
     @Test fun foldedHintAndOpenEditorWithNeutralFinish() = foldedHintAndOpenEditor(glass = false)
 
     private fun foldedHintAndOpenEditor(glass: Boolean) = screen.withChatFinish(glass) {
@@ -544,7 +560,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
                 ime(260)
             }
             val dock = rect("composer-capsule")
-            checkRim(0f)
+            checkFinish(0f)
             val hides = hideRequests
             val y = rect("conversation-pages").height * .36f
             val start = width * .96f
@@ -578,8 +594,9 @@ class ChatTimelineViewportTest : PlainChatFixture() {
                 val middle = rect("composer-capsule")
                 assertEquals(dock.width, middle.width, 0f)
                 assertEquals(dock.bottom, middle.bottom, 0f)
-                assertEquals(dock.height + (48f - dock.height) * (progress * 2 - 1), middle.height, 1f)
-                if (raised) assertTrue("Raised composer must flatten", middle.height < dock.height)
+                assertTrue("Inspect the second half of the transition", progress > .5f)
+                assertEquals("Home and Timeline share the same row heights", dock.height, middle.height, 1f)
+                if (raised) assertEquals("Raised search keeps both rows", 94.25f, middle.height, 1f)
                 else assertEquals(dock, middle)
                 frame(if (raised) "raised-in-motion" else "folded-in-motion")
                 root.performTouchInput { up() }
@@ -587,26 +604,28 @@ class ChatTimelineViewportTest : PlainChatFixture() {
             } finally { clock.autoAdvance = true }
             val search = tag("page-search-editor")
             assertEquals(dock.width, rect("composer-capsule").width, 0f)
-            assertEquals(promptX, rect("page-search-editor").left - rect("composer-capsule").left, 1f)
+            assertEquals(if (raised) 15f else promptX, rect("page-search-editor").left - rect("composer-capsule").left, 1f)
             if (raised) search.assertIsFocused() else search.assertIsNotFocused()
             assertEquals(hides, hideRequests)
-            tag("header-previous-page").performClick()
+            screen.returnFromTimeline()
             assertEquals(dock, rect("composer-capsule"))
         }
     }
 
-    private fun checkRim(timelineFraction: Float = 1f): Boolean {
+    private fun checkFinish(timelineFraction: Float = 1f): Boolean {
         val glass = MessageStyleStore.shared(screen.activity).style.value.blueGlassHeader
         val r = tag("composer-capsule").fetchSemanticsNode().boundsInWindow
         tag("composer-environment").assertDoesNotExist()
         val header = tag("header-identity").fetchSemanticsNode().boundsInWindow
+        val gutter = if (glass && timelineFraction > 0f && timelineFraction < 1f)
+            tag("thread-timeline").fetchSemanticsNode().boundsInWindow.left.roundToInt() + 8 else null
         return screen.runOnIdle {
             val bitmap = screen.activity.window.decorView.drawToBitmap()
             try {
                 val x = r.center.x.roundToInt()
                 val y = r.top.roundToInt()
-                val fill = Color(0xFF303030)
-                val rim = Color(0xFF414141)
+                val outline = Color(0xFF393E44)
+                val fill = Color(0xFF282C31) // M3E dark surfaceContainerHigh
                 fun sample(expected: Color, row: Int, column: Int = x) {
                     val pixel = bitmap.getPixel(column, row)
                     if (timelineFraction == 1f || timelineFraction == 0f) assertEquals(expected.toArgb(), pixel)
@@ -617,25 +636,50 @@ class ChatTimelineViewportTest : PlainChatFixture() {
                             abs(actual.blue - expected.blue) <= .008f)
                     }
                 }
-                if (!glass || timelineFraction == 1f) {
-                    sample(rim, y)
-                    sample(rim, y + 1)
+                if (!glass) {
+                    sample(fill, y)
+                    sample(fill, y + 1)
                     sample(fill, y + 4)
                 } else {
-                    // The same faint blue tint as the stationary editor fades to neutral.
+                    // The M3 editor stays frosted across both pages.
                     val face = bitmap.getPixel(x, y + 5)
-                    val base = Color(face)
-                    assertTrue("Lit glass edge", Color(bitmap.getPixel(x, y)).blue > base.blue)
-                    if (timelineFraction == 0f) assertFaintGlassTint(face, "Chat dock")
-                    else assertEquals("Cool gray tint at $timelineFraction", 6f * (1f - timelineFraction),
-                        (base.blue - base.red) * 255f, 2f)
+                    // The same single-colour stroke frames a card, a gap or a moving page.
+                    sample(outline, y)
+                    sample(outline, r.bottom.roundToInt() - 1)
+                    if (gutter == null && timelineFraction == 0f) assertComposerGlassTint(face, "Chat dock")
+                    else {
+                        // A blue-gray Timeline card shows through at the centre. Average eight
+                        // pixels to avoid a dither spike, then check the neutral gutter too.
+                        fun tint(column: Int): Float {
+                            val pixel = Color(bitmap.getPixel(column, y + 5))
+                            return (pixel.blue - pixel.red) * 255f
+                        }
+                        val expected = 9f
+                        val centre = (x - 4 until x + 4).map(::tint).average().toFloat()
+                        // After the IME retracts the same area can be over the black gap.
+                        // The card contributes at most 9 levels before saturation and transmission.
+                        // The list's edge fade and blur attenuate it, including over the text rows.
+                        val behind = Color(bitmap.getPixel(x, y - 6))
+                        val visibleCard = (behind.blue - behind.red) * 255f > 4f
+                        if (visibleCard) {
+                            val cardTint = 9f * 2f * .4f
+                            assertTrue("Transmitted card tint at $timelineFraction, B-R=$centre",
+                                centre - expected in cardTint / 2..cardTint + 2f)
+                        } else assertEquals("Neutral gap under glass", expected, centre, 2f)
+                        if (gutter != null) assertEquals("Glass over the page gutter", expected, tint(gutter), 2f)
+                    }
                 }
-                // The header has its own rim and stays put across pages.
                 val headerX = header.center.x.roundToInt()
                 val headerEdge = header.bottom.roundToInt() - 1
-                val edge = Color(bitmap.getPixel(headerX, headerEdge)).red
-                val face = Color(bitmap.getPixel(headerX, headerEdge - 3)).red
-                assertTrue("title stroke $edge > $face", edge > face)
+                if (glass) {
+                    for (column in headerX - 18..headerX + 18) {
+                        sample(outline, header.top.roundToInt(), column)
+                        sample(outline, headerEdge, column)
+                    }
+                } else {
+                    sample(fill, headerEdge, headerX)
+                    sample(fill, headerEdge - 3, headerX)
+                }
                 bitmap.getPixel(x, y - 6) != android.graphics.Color.BLACK
             } finally { bitmap.recycle() }
         }

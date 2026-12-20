@@ -36,7 +36,12 @@ internal class ChatGenerationRepository(
         generate(Mode.Chat, request, retry, history, systemPrompt, turn)
 
     private fun generate(mode: Mode, request: Message, retry: Boolean, history: List<Message>, systemPrompt: String, turn: AskUserTurn?): Flow<Message> {
-        val route = request.remoteModel ?: return local.generate(mode, request, retry, history)
+        val route = request.remoteModel ?: return flow {
+            val stickers = kotlinx.coroutines.currentCoroutineContext()[StickerTurn]
+            if (stickers != null) withContext(Dispatchers.IO) { stickers.prepare(history) }
+            val replies = local.generate(mode, request, retry, history)
+            emitAll(stickers?.decorate(replies) ?: replies)
+        }
         return flow {
             require(mode == Mode.Chat) { "请选择聊天模型。" }
             val catalog = currentCatalog()
@@ -50,21 +55,26 @@ internal class ChatGenerationRepository(
             val transcript = history.chatRequestHistory(request.continuesAssistant)
             val dispatch = kotlinx.coroutines.currentCoroutineContext()[ChatDispatch]
             dispatch?.inputs = transcript
+            val stickers = kotlinx.coroutines.currentCoroutineContext()[StickerTurn]
             val prepared = withContext(Dispatchers.IO) {
+                val replay = stickers?.prepare(transcript, model, provider)
+                val parts = replay?.parts.orEmpty()
                 val attachments = transcript.filter { it.role == Role.User }.flatMap { it.attachments }
                 val sources = attachmentSources(attachments, provider)
+                if (replay != null) stickers.checkBudget(replay, attachments, sources, provider)
                 val options = catalog.parameters(model, request.parameters)
                 when (protocol) {
                     ChatProtocol.ChatCompletionsHttp ->
-                        catalog.chatCompletionsRequest(provider, model, transcript, key, options, systemPrompt, request.continuesAssistant, sources::getValue)
+                        catalog.chatCompletionsRequest(provider, model, transcript, key, options, systemPrompt, request.continuesAssistant, parts, sources::getValue)
                     ChatProtocol.ResponsesHttp, ChatProtocol.ResponsesWebSocket ->
-                        catalog.responsesRequest(provider, model, transcript, key, options, systemPrompt, request.continuesAssistant, sources::getValue)
+                        catalog.responsesRequest(provider, model, transcript, key, options, systemPrompt, request.continuesAssistant, parts, sources::getValue)
                 }.also { prepared ->
                     if (protocol == ChatProtocol.ResponsesWebSocket && key.isNotBlank())
-                        dispatch?.socketTurn?.prepare(provider, model, prepared, transcript, systemPrompt)
+                        dispatch?.socketTurn?.prepare(provider, model, prepared, transcript, systemPrompt, parts)
+                    if (replay != null) stickers.arm(transcript, replay, dispatch)
                 }
             }
-            if (turn != null && turn.inbox.permitted(turn) && model.canAskUser(provider)) {
+            val replies = if (turn != null && turn.inbox.permitted(turn) && model.canAskUser(provider)) {
                 val completions = protocol == ChatProtocol.ChatCompletionsHttp
                 val deepSeek = provider.usesDeepSeekDialect()
                 prepared.body.offerQuestions(completions, encryptedReasoning = !completions && !deepSeek && "reasoning" in model.profile.abilities)
@@ -82,8 +92,9 @@ internal class ChatGenerationRepository(
                         }
                     }
                 }
-                emitAll(questionRounds(protocol, prepared, recorded, turn, model.profile.budget, stream))
-            } else emitAll(stream(protocol, prepared, recorded))
+                questionRounds(protocol, prepared, recorded, turn, model.profile.budget, stream)
+            } else stream(protocol, prepared, recorded)
+            emitAll(stickers?.decorate(replies) ?: replies)
         }
     }
 }

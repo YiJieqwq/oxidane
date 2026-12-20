@@ -10,7 +10,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,7 +27,6 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalInputModeManager
-import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -39,12 +37,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.hydrion.hub.R
-import io.hydrion.hub.provider.exactPickerHitBounds
 import io.hydrion.hub.ui.pickerModelTravel
 import io.hydrion.hub.ui.measureOnlyPickerToolbar
 import io.hydrion.hub.ui.theme.HubStyle
 import io.hydrion.hub.ui.theme.composerActionFill
 import io.hydrion.hub.ui.theme.composerActionInk
+import io.hydrion.hub.ui.theme.sendButtonFill
 import kotlin.math.roundToInt
 
 internal val ToolbarActionSlot = 42.dp
@@ -62,7 +60,6 @@ internal fun ToolsToolbarMorph(
     generating: Boolean,
     canSend: Boolean,
     chat: Boolean,
-    hasStickerSlot: Boolean,
     onAttach: () -> Unit,
     onSend: () -> Unit,
     onClear: () -> Unit,
@@ -112,7 +109,7 @@ internal fun ToolsToolbarMorph(
         }
         val clear = stringResource(R.string.chat_tools_clear)
         val back = stringResource(if (modelSearch) R.string.chat_picker_back_to_controls else R.string.chat_tools_back)
-        val newInk = if (darkChat) HubStyle.DarkChatInk else colors.onSurface
+        val controlInk = if (darkChat) HubStyle.DarkChatInk else colors.onSurface
         val endpoint = Modifier.align(AbsoluteAlignment.CenterLeft)
         Box(endpoint.absoluteOffset { IntOffset(pose.attachmentX.roundToInt(), 0) }
             .width(slot).height(48.dp).testTag("chat-toolbar-attach-glyph-slot"), contentAlignment = Alignment.Center) {
@@ -121,8 +118,7 @@ internal fun ToolsToolbarMorph(
                 label = if (tools) clear else "添加附件", interactive = actions != ToolsToolbarActions.Moving, keepEditorFocus = tools,
                 enabled = ordinary || hasClearableTools, onClick = if (tools) onClear else onAttach,
             ) {
-                val base = if (darkChat) HubStyle.DarkChatInk else Color.White
-                val ink = if (p == 0f) base else lerp(base, if (hasClearableTools) newInk else colors.onSurfaceVariant, p)
+                val ink = if (p == 0f || hasClearableTools) controlInk else lerp(controlInk, colors.onSurfaceVariant, p)
                 Canvas(Modifier.size(18.dp).graphicsLayer { rotationZ = pose.plusDegrees }) {
                     val stroke = 2.dp.toPx()
                     val r = size.minDimension / 2 - stroke / 2
@@ -143,33 +139,31 @@ internal fun ToolsToolbarMorph(
                 onClick = if (tools) onBack else onSend,
             ) {
                 // Only ease the enabled tint. Hit testing and the Stop face change immediately.
-                val fill = if (generating) Color.White else sendTint(colors.composerActionFill(canSend, darkChat), darkChat)
-                val startInk = if (generating) Color.Black else sendTint(colors.composerActionInk(canSend, darkChat), darkChat)
-                val ink = if (p == 0f) startInk else lerp(startInk, newInk, p)
+                val fill = when {
+                    generating -> if (chat || !darkChat) colors.primary else Color.White
+                    chat -> sendTint(if (canSend) sendButtonFill(darkChat) else colors.surfaceVariant, true)
+                    else -> sendTint(colors.composerActionFill(canSend, darkChat), darkChat)
+                }
+                val startInk = when {
+                    generating -> if (chat || !darkChat) colors.onPrimary else Color.Black
+                    chat -> sendTint(if (canSend) Color.White else colors.onSecondaryContainer.copy(alpha = .56f), true)
+                    else -> sendTint(colors.composerActionInk(canSend, darkChat), darkChat)
+                }
+                val ink = if (p == 0f) startInk else lerp(startInk, controlInk, p)
                 val inset = if (generating || chat) 0.dp else -SendFaceInset * (1f - p)
+                val actionShape = if (chat) RoundedCornerShape(if (canSend) 12.dp else 16.dp) else CircleShape
                 val diameter = if (darkChat && !generating) HubStyle.ChatSendDiameter else HubStyle.ComposerActionDiameter
                 Box(Modifier.size(diameter).offset(x = inset)
                     .testTag("chat-composer-action-face")
-                    .background(fill.copy(alpha = fill.alpha * (1f - p)), CircleShape),
+                    .background(fill.copy(alpha = fill.alpha * (1f - p)), actionShape),
                     contentAlignment = Alignment.Center) {
                     if (generating && p == 0f) {
-                        Box(Modifier.size(11.dp).background(Color.Black, RoundedCornerShape(1.25.dp)))
+                        Box(Modifier.size(11.dp).background(startInk, RoundedCornerShape(1.25.dp)))
                     } else {
                         ComposerSendGlyph(ink, Modifier.graphicsLayer { rotationZ = pose.arrowDegrees },
                             shape = if (generating) p else 1f, slim = darkChat && !generating)
                     }
                 }
-            }
-        }
-        if (ordinary && hasStickerSlot) {
-            // Shield the reserved slot from both the editor and the attachment's
-            // expanded hit region. The parent still owns horizontal drags here.
-            CompositionLocalProvider(LocalViewConfiguration provides exactPickerHitBounds()) {
-                Spacer(Modifier.align(Alignment.CenterStart).offset(x = slot)
-                    .width(slot).height(48.dp).pointerInput(Unit) {
-                        // Leave events unconsumed so ancestor drag handlers can take over.
-                        awaitPointerEventScope { while (true) awaitPointerEvent() }
-                    })
             }
         }
     }

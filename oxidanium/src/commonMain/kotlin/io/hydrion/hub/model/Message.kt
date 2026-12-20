@@ -68,6 +68,7 @@ data class Message(
     val sourceId: String = id,
     val sourceCreatedAt: Long = createdAt,
     val promptSourceId: String? = null,
+    val stickers: List<MessageSticker> = emptyList(),
 ) {
     val reportedUsage: TokenUsage? get() = usage ?: totalTokens?.let { TokenUsage(totalTokens = it) }
 }

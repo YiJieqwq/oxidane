@@ -1,6 +1,7 @@
 package io.hydrion.hub.timeline.preview
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
@@ -8,7 +9,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
@@ -17,14 +20,19 @@ import androidx.compose.ui.unit.dp
 import io.hydrion.hub.R
 import io.hydrion.hub.timeline.*
 import io.hydrion.hub.ui.chrome.RailHints
+import io.hydrion.hub.ui.chrome.RailInk
 import io.hydrion.hub.ui.chrome.RailLabel
+import io.hydrion.hub.ui.chrome.heldRailBackground
 import io.hydrion.hub.ui.chrome.railDateMarks
+import io.hydrion.hub.ui.chrome.railNode
 import io.hydrion.hub.ui.chrome.railPointer
+import io.hydrion.hub.ui.chrome.railScrim
+import io.hydrion.hub.ui.chrome.railSegment
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 
 private enum class SeekMode { Preview, Drag, Commit }
-private data class RailAim(val fraction: Float, val mode: SeekMode)
+private data class RailAim(val fraction: Float, val mode: SeekMode, val origin: String?)
 
 private fun LongRange.numberAt(fraction: Float): Long = when {
     fraction <= 0f -> first
@@ -37,13 +45,14 @@ private fun LongRange.position(number: Long) = (number - first) / (last - first 
 /** Navigation reads a few headings, then asks the list for a bounded window only when needed. */
 @Composable
 internal fun RecordedRailNavigator(thread: String, page: RecordedPage, zone: ZoneId, current: String?,
-    index: RecordedTimelineView, begin: () -> Unit, seek: (String) -> Unit,
+    index: RecordedTimelineView, expandedTurns: Set<String>, track: PaddingValues, begin: () -> Unit, seek: (String) -> Unit,
     finish: (Boolean) -> Unit, unavailable: () -> Unit) {
     val range = page.railRange ?: return
     val locale = LocalConfiguration.current.locales[0]
     val scopeLabel = stringResource(R.string.timeline_rail_navigation)
     val firstLabel = stringResource(R.string.timeline_rail_first)
     val lastLabel = stringResource(R.string.timeline_rail_last)
+    val haptics by rememberUpdatedState(LocalHapticFeedback.current)
     val latestSeek by rememberUpdatedState(seek)
     val latestFinish by rememberUpdatedState(finish)
     val latestError by rememberUpdatedState(unavailable)
@@ -57,7 +66,8 @@ internal fun RecordedRailNavigator(thread: String, page: RecordedPage, zone: Zon
 
     LaunchedEffect(number, aim?.mode) {
         val n = number ?: return@LaunchedEffect
-        val mode = aim?.mode ?: return@LaunchedEffect
+        val target = aim ?: return@LaunchedEffect
+        val mode = target.mode
         try {
             val result = hit ?: index.landmarks(listOf(n)).singleOrNull()?.point
             if (result != null) {
@@ -65,8 +75,12 @@ internal fun RecordedRailNavigator(thread: String, page: RecordedPage, zone: Zon
                 if (mode != SeekMode.Preview) latestSeek(result.id)
             }
             if (mode == SeekMode.Commit || result == null) {
-                latestFinish(result != null && mode == SeekMode.Commit)
+                val committed = result != null && mode == SeekMode.Commit
+                latestFinish(committed)
                 aim = null
+                if (committed && result?.id != target.origin) {
+                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -78,16 +92,20 @@ internal fun RecordedRailNavigator(thread: String, page: RecordedPage, zone: Zon
     }
 
     fun point(fraction: Float, mode: SeekMode) {
-        if (aim == null || aim?.mode == SeekMode.Commit) begin()
-        aim = RailAim(fraction, mode)
+        // Drag previews update current, so compare against the turn at finger-down.
+        val previous = aim
+        val starting = previous == null || previous.mode == SeekMode.Commit
+        if (starting) begin()
+        aim = RailAim(fraction, mode, if (starting) current else previous?.origin)
     }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val scrim = if (held == null) Modifier else Modifier.background(railScrim)
+    BoxWithConstraints(Modifier.fillMaxSize().then(scrim).padding(track)) {
         val strip = Modifier.align(Alignment.CenterStart).padding(start = 8.dp).width(32.dp).fillMaxHeight()
         val maxTicks = (maxHeight / 3.dp).toInt().coerceIn(1, MAX_RAIL_MARKERS)
         val dense = range.last - range.first >= maxTicks
         // On a dense rail a round stop's center can lie beyond the first or last turn's slot.
         val slot = maxHeight / (range.last - range.first + 1f)
-        val endRadius = minOf(4.dp, maxHeight / 4, if (dense) maxHeight else slot / 3)
+        val endRadius = minOf(turnEndRadius, maxHeight / 4, if (dense) maxHeight else slot / 3)
         if (held != null) {
             val limit = (maxHeight / 64.dp).toInt().coerceIn(2, 5)
             var landmarks by remember { mutableStateOf(emptyList<RailLandmark>()) }
@@ -109,7 +127,7 @@ internal fun RecordedRailNavigator(thread: String, page: RecordedPage, zone: Zon
                     RailLabel(center.toFloat(), it.label)
                 }
             }
-            FullRecordedRail(range, page.cards, landmarks, dense, endRadius, strip)
+            FullRecordedRail(range, page.cards, expandedTurns, landmarks, dense, endRadius, strip)
             RailHints(held.fraction, hit?.time, marks, zone, Modifier.matchParentSize(), pending = hit == null)
         }
         Spacer(strip.testTag("timeline-rail").semantics {
@@ -131,39 +149,46 @@ internal fun RecordedRailNavigator(thread: String, page: RecordedPage, zone: Zon
 }
 
 @Composable
-private fun FullRecordedRail(range: LongRange, cards: List<StoredTurnCard>, landmarks: List<RailLandmark>,
-    dense: Boolean, endRadius: Dp, modifier: Modifier) {
-    val background = MaterialTheme.colorScheme.background
-    val ink = MaterialTheme.colorScheme.onBackground
+private fun FullRecordedRail(range: LongRange, cards: List<StoredTurnCard>, expandedTurns: Set<String>,
+    landmarks: List<RailLandmark>, dense: Boolean, endRadius: Dp, modifier: Modifier) {
+    val background = heldRailBackground
+    val node = MaterialTheme.colorScheme.onBackground
+    val palette = remember(node) { RailInk(node) }
     val loadedNumbers = remember(cards) { cards.mapNotNull { it.turn.number }.toSet() }
     Canvas(modifier.testTag("timeline-full-rail")) {
         // Cover the local spine, leaving card contents and hit regions in place.
         drawRect(background)
         val slot = (size.height / (range.last - range.first + 1.0)).toFloat()
         val radius = endRadius.toPx()
-        val inner = minOf(3.dp.toPx(), slot * .3f)
+        val inner = minOf(3.dp.toPx(), slot * .22f)
         fun stop(y: Float, r: Float, complete: Boolean) {
             val point = Offset(center.x, y.coerceIn(r, size.height - r))
             // Leave air around the node without changing the lookup positions.
             drawCircle(background, r * 1.5f, point)
-            railNode(point, r, ink, complete)
+            railNode(point, r, node, complete)
         }
         fun boundary(number: Long, complete: Boolean) {
-            if (!dense || number == range.last) {
+            if (number == range.last || (!dense && slot >= 6.dp.toPx())) {
                 val y = size.height * range.position(number).toFloat() + slot
                 stop(y, if (number == range.last) radius else inner, complete)
             }
         }
 
-        railSegment(center.x, 0f, size.height, PhaseInk.OTHER.color())
+        val neutral = palette.phase(PhaseInk.OTHER.color())
+        railSegment(center.x, 0f, size.height, neutral, width = turnRailWidth(false))
         for (card in cards) {
             val number = card.turn.number ?: continue
-            if (card.railBands.isEmpty()) continue
+            val expanded = card.turn.id in expandedTurns
             val top = size.height * range.position(number).toFloat()
+            val width = turnRailWidth(expanded)
+            if (card.railBands.isEmpty()) {
+                if (expanded) railSegment(center.x, top, top + slot, neutral, width = width)
+                continue
+            }
             drawRect(background, Offset(0f, top), Size(size.width, slot))
             for (band in card.railBands) {
                 railSegment(center.x, top + slot * band.from.toFloat(), top + slot * band.to.toFloat(),
-                    band.ink.color(), insetStart = band.from > 0, insetEnd = band.to < 1)
+                    palette.phase(band.ink.color()), insetStart = band.from > 0, insetEnd = band.to < 1, width = width)
             }
         }
         for (mark in landmarks) {

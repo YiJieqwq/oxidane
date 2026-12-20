@@ -8,6 +8,7 @@ import io.hydrion.hub.provider.*
 import io.hydrion.hub.timeline.preview.page
 import io.hydrion.hub.ui.composer.QuestionPeer
 import io.hydrion.hub.ui.openConversationTimeline
+import io.hydrion.hub.ui.returnFromTimeline
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -328,7 +329,7 @@ class NormalThreadToolDeliveryTest : PlainChatFixture() {
                 val delivery = app.getString(if (wasWritten) R.string.recorded_tool_written else R.string.recorded_tool_no_delivery)
                 until { screen.onAllNodes(line and hasText(delivery), true).fetchSemanticsNodes().size == 1 }
                 screen.onNode(line and hasText(state), true).assertExists()
-                screen.onNodeWithTag("header-previous-page", true).performClick()
+                screen.returnFromTimeline()
                 screen.onNodeWithTag("message-timeline").assertIsDisplayed()
             }
             inspect(saved, "Green", false)
