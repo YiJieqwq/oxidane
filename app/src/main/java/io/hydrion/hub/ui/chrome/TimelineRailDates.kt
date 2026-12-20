@@ -1,19 +1,25 @@
 package io.hydrion.hub.ui.chrome
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.ShapeDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -23,6 +29,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.hydrion.hub.R
+import io.hydrion.hub.ui.TurnTimeFormatter
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -48,11 +55,13 @@ internal fun railDateMarks(count: Int, timeAt: (Int) -> Long?, limit: Int, zone:
     if (first < 0) return emptyList()
     val intervals = (limit - 1).coerceAtLeast(1)
     val step = (high.toDouble() - low) / intervals
+    // Mirror the chat date order, retaining just enough detail to separate landmarks.
+    val chinese = locale.language == Locale.CHINESE.language
     val pattern = when {
-        step >= 365 * 86_400_000L -> "uuuu"
-        step >= 28 * 86_400_000L -> "uuuu-MM"
-        step >= 86_400_000L -> "uuuu-MM-dd"
-        step >= 60_000 -> "MM-dd HH:mm"
+        step >= 365 * 86_400_000L -> if (chinese) "uuuu年" else "uuuu"
+        step >= 28 * 86_400_000L -> if (chinese) "uuuu年M月" else "MMM uuuu"
+        step >= 86_400_000L -> if (chinese) "uuuu年M月d日" else "MMM d, uuuu"
+        step >= 60_000 -> if (chinese) "M月d日 HH:mm" else "MMM d, HH:mm"
         step >= 1_000 -> "HH:mm:ss"
         else -> "HH:mm:ss.SSS"
     }
@@ -84,39 +93,67 @@ internal fun RailDateOverlay(hold: RailHold?, count: Int, timeAt: (Int) -> Long?
     }
 }
 
+// Dim the list before drawing the rail and its labels. The track can be much
+// shorter than the viewport, so it must never bound the scrim.
+internal val railScrim = Color.Black.copy(alpha = .48f)
+internal val heldRailBackground: Color
+    @Composable get() = railScrim.compositeOver(MaterialTheme.colorScheme.background)
+
 internal data class RailLabel(val fraction: Float, val label: String)
 
 @Composable
 internal fun RailHints(fraction: Float, time: Long?, marks: List<RailLabel>, zone: ZoneId,
     modifier: Modifier, pending: Boolean = false) {
-    val locale = LocalConfiguration.current.locales[0]
-    val stamp = remember(zone, locale) { DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss.SSS", locale).withZone(zone) }
+    val stamp = TurnTimeFormatter.current(zone)
     val bubble = if (pending) stringResource(R.string.panel_loading)
-        else time?.let { stamp.format(Instant.ofEpochMilli(it)) } ?: stringResource(R.string.thread_not_recorded)
+        else time?.let(stamp::format) ?: stringResource(R.string.thread_not_recorded)
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val tipShape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 18.dp, bottomEnd = 18.dp)
+    // Animate the grip only on entry. The time and vertical position track the pointer without lag.
+    val reveal = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { reveal.animateTo(1f, MotionScheme.expressive().fastSpatialSpec()) }
+    val background = heldRailBackground
     Box(modifier) {
-        Canvas(Modifier.matchParentSize().testTag("timeline-rail-dates")) {
-            val x = if (layoutDirection == LayoutDirection.Ltr) 24.dp.toPx() else size.width - 24.dp.toPx()
+        Canvas(Modifier.matchParentSize().clipToBounds().testTag("timeline-rail-dates")) {
+            val rtl = layoutDirection == LayoutDirection.Rtl
+            val x = if (rtl) size.width - 24.dp.toPx() else 24.dp.toPx()
             for (mark in marks) {
                 val y = size.height * mark.fraction
-                drawCircle(Color.DarkGray, 3.8.dp.toPx(), Offset(x, y))
-                drawCircle(Color.White, 2.5.dp.toPx(), Offset(x, y))
+                // In dense threads the first and last marks would obscure the actual terminal nodes.
+                if (y < 8.dp.toPx() || y > size.height - 8.dp.toPx()) continue
+                drawCircle(background, 4.dp.toPx(), Offset(x, y))
+                drawCircle(colors.onSurfaceVariant, 2.5.dp.toPx(), Offset(x, y))
             }
-            val handle = minOf(18.dp.toPx(), size.height)
+            val handle = minOf(12.dp.toPx() + 10.dp.toPx() * reveal.value, size.height)
             val top = (fraction * size.height - handle / 2).coerceIn(0f, size.height - handle)
-            drawRoundRect(Color.White, Offset(x - 3.dp.toPx(), top), Size(6.dp.toPx(), handle), CornerRadius(3.dp.toPx()))
+            val half = 2.dp.toPx() + 2.dp.toPx() * reveal.value
+            val gap = 1.5.dp.toPx()
+            drawRoundRect(background, Offset(x - half - gap, top - gap),
+                Size(2 * (half + gap), handle + 2 * gap), CornerRadius(half + gap))
+            val grip = colors.onPrimaryContainer
+            drawRoundRect(grip, Offset(x - half, top), Size(2 * half, handle), CornerRadius(half))
+            val join = if (rtl) x - 14.dp.toPx() else x
+            drawRoundRect(grip, Offset(join, top + handle / 2 - 1.dp.toPx()),
+                Size(14.dp.toPx(), 2.dp.toPx()), CornerRadius(1.dp.toPx()))
         }
         Layout(modifier = Modifier.matchParentSize(), content = {
             for (mark in marks) {
-                Text(mark.label, Modifier.testTag("timeline-rail-date-mark").background(Color(0xFF1D1D1D), CircleShape).padding(horizontal = 6.dp, vertical = 2.dp),
-                    style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(mark.label, Modifier.testTag("timeline-rail-date-mark")
+                    .background(colors.surfaceContainerHigh, ShapeDefaults.Small)
+                    .border(.5.dp, colors.outlineVariant, ShapeDefaults.Small)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                    style = type.labelSmallEmphasized.copy(fontFeatureSettings = "tnum"),
+                    color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(bubble, Modifier.testTag("timeline-rail-time").background(Color(0xFF181818), CircleShape)
-                .border(1.dp, Color(0xFF787878), CircleShape)
-                .padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge,
-                color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(bubble, Modifier.testTag("timeline-rail-time")
+                .background(colors.primary, tipShape)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+                style = type.labelLargeEmphasized.copy(fontFeatureSettings = "tnum"),
+                color = colors.onPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }) { children, bounds ->
             val x = 38.dp.roundToPx().coerceAtMost(bounds.maxWidth)
-            val limits = Constraints(maxWidth = bounds.maxWidth - x, maxHeight = bounds.maxHeight)
+            val limits = Constraints(maxWidth = (bounds.maxWidth - x - 8.dp.roundToPx()).coerceAtLeast(0), maxHeight = bounds.maxHeight)
             val tip = children.last().measure(limits)
             fun top(fraction: Float, height: Int) = (fraction * bounds.maxHeight - height / 2f)
                 .roundToInt().coerceIn(0, bounds.maxHeight - height)

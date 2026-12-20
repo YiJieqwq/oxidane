@@ -5,10 +5,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,6 +24,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import io.hydrion.hub.R
@@ -39,17 +43,34 @@ import io.hydrion.hub.ui.messages.chatEdgeFades
 import io.hydrion.hub.ui.readingKey
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 internal data class RecordedPage(val at: Long, val first: String?, val last: String?, val cards: List<StoredTurnCard>,
     val nextBefore: Long? = cards.firstOrNull()?.turn?.seq, val nextAfter: Long? = cards.lastOrNull()?.turn?.seq,
-    val railRange: LongRange? = null, val reader: RecordedTimelineView? = null)
+    val railRange: LongRange? = null, val reader: RecordedTimelineView? = null, val totalTurns: Int? = null)
 
 private data class RailSearch(val needle: String, val visit: Int, val items: List<PageSearchItem>)
 private data class RailBookmark(val page: RecordedPage, val index: Int, val offset: Int, val pin: String?,
-    val reading: String?, val search: RailSearch?)
+    val reading: String?, val search: RailSearch?, val track: PaddingValues)
 
 private val topReadingGap = 8.dp
 private val bottomReadingGap = 20.dp
+
+// Match the outer edges of visible terminal dots, including the unused space below short lists.
+// Lazy list offsets start after content padding. Off-screen ends keep the existing viewport edge.
+private fun Density.railPadding(
+    layout: LazyListLayoutInfo, first: String?, last: String?, top: Dp, bottom: Dp,
+): PaddingValues {
+    val start = layout.visibleItemsInfo.firstOrNull()?.takeIf { it.key == first }
+    val end = layout.visibleItemsInfo.lastOrNull()?.takeIf { it.key == last }
+    val before = layout.viewportStartOffset
+    val after = layout.viewportEndOffset
+    val inset = turnEndInset.roundToPx()
+    val from = start?.let { it.offset - before + inset } ?: 0
+    val to = end?.let { after - it.offset - it.size + inset } ?: 0
+    return PaddingValues(top = maxOf(top, from.toDp()), bottom = maxOf(bottom, to.toDp()))
+}
 
 @Composable
 internal fun TurnPageList(thread: String, read: suspend (RecordedPage?, Long, Resources, ZoneId) -> RecordedPage,
@@ -59,6 +80,10 @@ internal fun TurnPageList(thread: String, read: suspend (RecordedPage?, Long, Re
     val resources = LocalContext.current.resources
     val zone = remember { ZoneId.systemDefault() }
     val list = rememberLazyListState()
+    // The full-thread rail uses the same expansion state as the rows it replaces during a hold.
+    var expandedTurns by rememberSaveable(stateSaver = listSaver<Set<String>, String>(
+        save = { it.toList() }, restore = { it.toSet() }
+    )) { mutableStateOf(emptySet()) }
     val density = LocalDensity.current
     val reveal = remember(list, navigate != null, density) {
         // Only the floating controls obscure rows. The extra list spacing is readable.
@@ -121,7 +146,8 @@ internal fun TurnPageList(thread: String, read: suspend (RecordedPage?, Long, Re
     }
 
     // A commit can redact a previously visible message. Hide the old projection while refreshing.
-    val cards = window?.takeIf { loadedRevision == refresh }?.cards.orEmpty()
+    val currentWindow = window?.takeIf { loadedRevision == refresh }
+    val cards = currentWindow?.cards.orEmpty()
     val hasEarlier = cards.isNotEmpty() && cards.first().turn.id != window?.first
     val hasLater = navigate != null && cards.isNotEmpty() && cards.last().turn.id != window?.last
     LaunchedEffect(reading, aligned) {
@@ -172,17 +198,8 @@ internal fun TurnPageList(thread: String, read: suspend (RecordedPage?, Long, Re
             }
         })
     }
-    val index = remember(cards) {
-        buildList {
-            for (card in cards) {
-                val turn = card.turn.id
-                add(PageSearchItem(turn, "${card.title(resources)} ${card.labels.heading} ${card.labels.stamp}", turn))
-                for (line in card.labels.lines) {
-                    if (line.id !in card.generations) add(PageSearchItem(line.id, "${line.label} ${line.body}", turn))
-                }
-            }
-        }
-    }
+    val index = remember(cards) { cards.flatMap { it.searchText(resources) } }
+    val scan = timelineScan(thread, currentWindow, search, resources, zone)
     // A query left in the editor should retain its count without moving the reader on re-entry.
     var parkedQuery by remember(search) {
         mutableStateOf(search?.takeIf { entry != null && it.needle.isNotEmpty() }?.let { it.needle to it.visit })
@@ -192,18 +209,51 @@ internal fun TurnPageList(thread: String, read: suspend (RecordedPage?, Long, Re
     SideEffect {
         if (!queryUnchanged) parkedQuery = null
         if (search != null && preserved == null) railSearch = null
+        search?.labelsOnly = navigate == null
+        search?.scopeThread = thread
+        search?.totalTurns = currentWindow?.totalTurns
+        search?.scan = scan
         search?.publish(0, preserved?.items ?: index)
     }
-    val pauseMatch = bookmark != null || (preserved != null && preserved.visit == search?.visit)
+    val pauseMatch = bookmark != null || search?.scan !== scan ||
+        (preserved != null && preserved.visit == search?.visit)
     val match = search?.current.takeUnless { pauseMatch }
-    LaunchedEffect(match?.id, search?.visit, cards, pauseMatch, queryUnchanged, followMatch) {
-        if (queryUnchanged || !followMatch) return@LaunchedEffect
+    // Search owns its own landing request. A delayed hit must never replace the visible
+    // page (or the chat return anchor) after clearing, changing the query or grabbing the rail.
+    LaunchedEffect(match?.id, search?.needle, search?.visit, currentWindow, pauseMatch, queryUnchanged,
+        followMatch, loading, retry) {
+        if (queryUnchanged || !followMatch || loading) return@LaunchedEffect
         val target = match?.turn ?: return@LaunchedEffect
         val position = cards.indexOfFirst { it.turn.id == target }
+        if (position < 0) {
+            val base = currentWindow ?: return@LaunchedEffect
+            if ((preserved == null && scan == null) || navigate == null) return@LaunchedEffect
+            val query = search?.needle
+            val visit = search?.visit
+            val page = try {
+                navigate(base, TurnWindow.Around(target), resources, zone)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed = true
+                return@LaunchedEffect
+            }
+            currentCoroutineContext().ensureActive()
+            if (window !== base || bookmark != null || !followMatch || search?.needle != query ||
+                search?.visit != visit || search?.current?.id != match.id) return@LaunchedEffect
+            val destination = page.cards.indexOfFirst { it.turn.id == target }
+            if (destination < 0) {
+                failed = true
+                return@LaunchedEffect
+            }
+            cursor = null
+            window = page
+            list.requestScrollToItem(destination)
+            aligned = true
+        }
         pin = target
         reading?.timelineTurn = target
-        if (position < 0 && preserved != null && !loading && navigate != null) cursor = TurnWindow.Around(target)
-        else if (position >= 0 && list.layoutInfo.visibleItemsInfo.none { it.key == target }) {
+        if (position >= 0 && list.layoutInfo.visibleItemsInfo.none { it.key == target }) {
             if (reveal == null) list.scrollToItem(position) else reveal.move { list.scrollToItem(position) }
         }
     }
@@ -222,7 +272,9 @@ internal fun TurnPageList(thread: String, read: suspend (RecordedPage?, Long, Re
                     TextButton(onClick = { window?.nextBefore?.let { cursor = TurnWindow.Before(it) } }, enabled = !loading && bookmark == null) {
                         Text(stringResource(R.string.timeline_preview_older))
                     }
-                    Text(stringResource(R.string.recorded_search_scope), style = MaterialTheme.typography.bodySmall)
+                    val scope = if (currentWindow?.reader != null) R.string.timeline_filter_every_turn
+                        else R.string.recorded_search_scope
+                    Text(stringResource(scope), style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (failed) {
@@ -244,18 +296,20 @@ internal fun TurnPageList(thread: String, read: suspend (RecordedPage?, Long, Re
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = readingTop + topReadingGap, bottom = bottom + bottomReadingGap)) {
                     items(cards, key = { it.turn.id }) { card ->
                         val id = card.turn.id
-                        var expanded by rememberSaveable(id) { mutableStateOf(false) }
+                        val expanded = id in expandedTurns
                         var version by key(card.recordedGeneration) {
                             rememberSaveable(id) { mutableStateOf(card.recordedGeneration) }
                         }
                         val hit = match?.takeIf { it.turn == id && it.id != id }
                         if (hit != null && !queryUnchanged && followMatch) LaunchedEffect(hit.id, search?.visit) {
                             version = card.generationForMatch(hit.id, version)
-                            expanded = true
+                            expandedTurns += id
                         }
                         val current = live(card, expanded, zone)
                         RecordedTurnRow(current, expanded, version, first = id == window?.first, last = id == window?.last,
-                            showRecordedStatus = true, onSelect = { version = card.generations[it] }, toggle = { expanded = !expanded })
+                            showRecordedStatus = true, onSelect = { version = card.generations[it] }) {
+                            expandedTurns = if (id in expandedTurns) expandedTurns - id else expandedTurns + id
+                        }
                     }
                     if (hasLater && !failed) item {
                         TextButton(onClick = { window?.nextAfter?.let { cursor = TurnWindow.After(it) } }, enabled = !loading && bookmark == null) {
@@ -264,12 +318,20 @@ internal fun TurnPageList(thread: String, read: suspend (RecordedPage?, Long, Re
                     }
                 }
             }
+        }
+        Box(Modifier.fillMaxSize().zIndex(2f)) {
             val page = window
             if (page?.reader != null && loadedRevision == refresh && page?.railRange != null && !failed) key(thread, refresh, page.reader) {
-                Box(Modifier.fillMaxSize().padding(top = readingTop, bottom = bottom)) {
-                    RecordedRailNavigator(thread, page, zone, pin ?: lastVisible, requireNotNull(page.reader), begin = {
+                // Snapshot the track on down. Seeking through another window must not
+                // stretch the ruler or change which turn is under a stationary finger.
+                val restingTrack by remember(list, page.first, page.last, readingTop, bottom, density) {
+                    derivedStateOf { with(density) { railPadding(list.layoutInfo, page.first, page.last, readingTop, bottom) } }
+                }
+                val track = bookmark?.track ?: restingTrack
+                RecordedRailNavigator(thread, page, zone, pin ?: lastVisible, requireNotNull(page.reader),
+                    expandedTurns, track, begin = {
                         bookmark = RailBookmark(page, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset,
-                            pin, reading?.timelineTurn, railSearch)
+                            pin, reading?.timelineTurn, railSearch, track)
                         if (search != null && search.needle.isNotEmpty())
                             railSearch = RailSearch(search.needle, search.visit, preserved?.items ?: index)
                     }, seek = { id ->
@@ -292,7 +354,6 @@ internal fun TurnPageList(thread: String, read: suspend (RecordedPage?, Long, Re
                         }
                         bookmark = null
                     }, unavailable = { failed = true })
-                }
             }
         }
     }

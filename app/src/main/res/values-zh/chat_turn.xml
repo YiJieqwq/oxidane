@@ -5,6 +5,7 @@
     <string name="turn_code_label">代码</string>
     <string name="turn_copy_code">复制代码</string>
     <string name="turn_code_copied">代码已复制</string>
+    <string name="turn_timestamp_pattern">uuuu年M月d日 HH:mm:ss</string>
     <string name="turn_copy">复制消息</string>
     <string name="turn_copy_reply">复制回复</string>
     <string name="turn_more">消息操作</string>

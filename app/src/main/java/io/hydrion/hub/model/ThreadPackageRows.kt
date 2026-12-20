@@ -139,6 +139,10 @@ internal object ThreadPackageRows {
             }
             owner == "draft" -> {
                 require(source.length() == 1 && source.has(thread))
+                // A portable thread carries previews, never this installation's selections.
+                val draft = source.getJSONObject(thread)
+                if (exporting) draft.remove(DRAFT_STICKER_REGISTRATIONS)
+                else require(!draft.has(DRAFT_STICKER_REGISTRATIONS))
                 val drafts = decodeWorkspace(JSONObject().put("drafts", source)).drafts
                 encodeWorkspace(SavedWorkspace(drafts = drafts)).getJSONObject("drafts")
             }

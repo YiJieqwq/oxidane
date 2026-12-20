@@ -50,6 +50,7 @@ internal class ChatDispatch(private val store: ThreadChatStore, private val thre
     val socketTurn: ResponsesSocketSession.Turn? = null, private val flush: suspend () -> Boolean) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<ChatDispatch>
     var inputs: List<Message> = emptyList()
+    @Volatile var verifyStickers: (() -> Unit)? = null
     private val requests = mutableListOf<String>()
     private var instance = store.editorInstance(thread)
     private var closed = false
@@ -61,18 +62,36 @@ internal class ChatDispatch(private val store: ThreadChatStore, private val thre
     // A chat request may spend time preparing attachments or waiting for a handshake.
     // Recheck before opening a transport and when arming each actual request.
     suspend fun verifyTransportContext(armedRequest: String? = null) {
+        if (verifyStickers != null) withContext(Dispatchers.IO) { verifyStickerGrants(armedRequest) }
         if (scope == null) return
         if (!withContext(Dispatchers.IO) { store.contextIsCurrent(thread, scope.start, instance) })
             throw changedContext(armedRequest)
     }
 
     fun enqueueWebSocket(request: String, enqueue: () -> Boolean): Boolean {
-        val context = scope ?: return enqueue()
-        return store.enqueueWithContext(thread, context.start, instance, enqueue) ?: throw changedContext(request)
+        fun checked(): Boolean {
+            verifyStickerGrants(request)
+            return enqueue()
+        }
+        val context = scope ?: return checked()
+        return store.enqueueWithContext(thread, context.start, instance, ::checked) ?: throw changedContext(request)
     }
 
-    @Synchronized private fun changedContext(armedRequest: String? = null) =
-        ChangedChatContext(requests.isEmpty() || (armedRequest != null && requests.singleOrNull() == armedRequest))
+    // After a tool round trip the original prompt has left the device. Revocation
+    // must still stop this request, but must not put that sent prompt back in the draft.
+    private fun verifyStickerGrants(armedRequest: String? = null) {
+        try {
+            verifyStickers?.invoke()
+        } catch (revoked: StickerSendFailure) {
+            if (beforeFirstRequest(armedRequest)) throw revoked
+            throw StickerSendFailure(revoked.message.orEmpty(), beforeFirstRequest = false)
+        }
+    }
+
+    @Synchronized private fun beforeFirstRequest(armedRequest: String?) =
+        requests.isEmpty() || (armedRequest != null && requests.singleOrNull() == armedRequest)
+
+    private fun changedContext(armedRequest: String? = null) = ChangedChatContext(beforeFirstRequest(armedRequest))
 
     fun observeTerminal(outcome: Outcome): ChatTerminal? = seal(outcome, forHistory = true)
 
@@ -108,6 +127,7 @@ internal class ChatDispatch(private val store: ThreadChatStore, private val thre
         }
         val key = newId()
         withContext(Dispatchers.IO) {
+            verifyStickerGrants()
             store.thread(thread) { db ->
                 if (scope != null && !store.contextMatches(db, thread, expected, scope.start)) throw changedContext()
                 check(db.threadInstance(thread) == expected) { "Conversation instance changed" }

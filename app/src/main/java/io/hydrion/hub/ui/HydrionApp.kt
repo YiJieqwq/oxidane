@@ -17,6 +17,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -26,9 +28,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -81,6 +81,8 @@ import io.hydrion.hub.ui.composer.ComposerImePush
 import io.hydrion.hub.ui.composer.pushComposerOnContact
 import io.hydrion.hub.ui.composer.pushToolsOnContact
 import io.hydrion.hub.ui.composer.HubComposer
+import io.hydrion.hub.ui.stickers.rememberStickerDock
+import io.hydrion.hub.ui.stickers.StickerPreviewWindow
 import io.hydrion.hub.ui.composer.connectionInfo
 import io.hydrion.hub.ui.composer.HeaderStatus
 import io.hydrion.hub.ui.composer.HeaderStatusPanel
@@ -97,6 +99,7 @@ import io.hydrion.hub.ui.messages.MessageList
 import io.hydrion.hub.ui.messages.matchingMessages
 import androidx.compose.ui.res.stringResource
 import io.hydrion.hub.R
+import io.hydrion.hub.ui.messages.rememberPlainTextCopier
 import io.hydrion.hub.ui.sidebar.DrawerActions
 import io.hydrion.hub.ui.sidebar.DrawerHit
 import io.hydrion.hub.ui.sidebar.ConversationDrawer
@@ -106,6 +109,8 @@ import io.hydrion.hub.ui.theme.HubStyle
 import io.hydrion.hub.ui.theme.ProviderTheme
 import io.hydrion.hub.ui.theme.forChatText
 import io.hydrion.hub.ui.settings.rememberThreadExport
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -131,7 +136,9 @@ fun HydrionApp() {
     HydrionTheme {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground) {
-            ProvideMessageStyle { Workspace(viewModel()) }
+            ProvideTouchFeedback {
+                ProvideMessageStyle { StickerPreviewWindow { Workspace(viewModel()) } }
+            }
         }
     }
 }
@@ -178,6 +185,7 @@ private fun Workspace(vm: HubViewModel) {
     val selection = remember(catalog, current.mode) { catalog.selection(current.mode) }
     val chatPicker = remember(current.id, current.mode) { ChatModelPickerState() }
     val ime = WindowInsets.ime
+    val stickers = rememberStickerDock(current.id, current.mode)
     val imePush = remember(chatPicker, ime) { ComposerImePush(ime) }
     imePush.ObserveReturn()
     val toolsPage = if (current.mode == Mode.Chat) rememberToolsPageState(current.id) else null
@@ -216,7 +224,10 @@ private fun Workspace(vm: HubViewModel) {
     LaunchedEffect(current.id, drawerHit) {
         val hit = drawerHit ?: return@LaunchedEffect
         if (hit.id == current.id) {
-            find = find.openHit(current, hit)
+            val result = find.openHit(current, hit)
+            // A same-thread result reuses the pager. Its message and FindBar belong on the chat page.
+            if (result.open && pager.settledPage != 0) pager.scrollToPage(0)
+            find = result
             drawerHit = null
         } else if (vm.state.value.current.id != hit.id) {
             drawerHit = null
@@ -227,6 +238,13 @@ private fun Workspace(vm: HubViewModel) {
     var renameId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     val sendScope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    // The button and a completed edge swipe share one open event. Skip restored state.
+    LaunchedEffect(drawer, haptics) {
+        snapshotFlow { drawer.isOpen }.drop(1).collect { open ->
+            if (open) haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+        }
+    }
     val focus = LocalFocusManager.current
     val timelines = rememberSaveableStateHolder()
     val drawerActions = remember(vm, timelines) {
@@ -278,7 +296,10 @@ private fun Workspace(vm: HubViewModel) {
             mode = current.mode, drawer = drawer, onClose = ::closeDrawer, workspaceCovered = blockEditorFocus,
             modifier = if (current.mode == Mode.Chat) swipeOwner.observe else Modifier,
             gesturesEnabled = !profile.active && (current.mode != Mode.Chat ||
-                !workspaceActive && !toolsActive && !modelBrowse.active && !chatPicker.hasControls && swipeOwner.isChat),
+                // Timeline owns ordinary swipes, but a drawer opened from its header still needs
+                // Material's drag and scrim gestures to dismiss it without changing pages.
+                !workspaceActive && !toolsActive && !modelBrowse.active && !chatPicker.hasControls &&
+                    (swipeOwner.isChat || drawerOpening)),
             drawerContent = { width, visible ->
                 ConversationDrawer(
                     width = width,
@@ -340,7 +361,7 @@ private fun Workspace(vm: HubViewModel) {
             }
             val detailBackActive = pager.settledPage > 0 && !profile.active && !workspaceActive && !contextCovered && !contextWindow.open && !find.open
             val search = timelineSearch.takeIf { pager.settledPage == 1 }
-            Box(
+            ConversationSurface(
                 Modifier.fillMaxSize().then(workspaceInput)
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                     .contextWindowInput(contextWindow),
@@ -357,12 +378,17 @@ private fun Workspace(vm: HubViewModel) {
                 val allowSwipe = allowNavigation && !contextWindow.open && !workspaceActive
                 val changingPage by remember(pager) { derivedStateOf { pager.changingPage } }
                 val chatBackdrop = rememberChatBackdrop()
+                val stickerSpace = stickers.space(hostImeInsets, navigation)
                 ChatComposerLayers(
                     ime = imeInsets,
                     modifier = Modifier.fillMaxSize().behindToolsPage(profile.active)
                         .then(if (chatPicker.page == ChatModelPickerState.Page.Controls) chatPicker.effortTouches else Modifier)
                         .then(if (changingPage) Modifier.clearAndSetSemantics { } else Modifier),
-                    sharePageIme = current.mode == Mode.Chat, viewingProfile = profile.active,
+                    sharePageIme = current.mode == Mode.Chat,
+                    // A quick switch back can leave the old closing IME endpoint live for a few frames.
+                    // Keep the transcript on the dock until the keyboard actually takes over.
+                    replacingIme = stickers.visible || stickers.waitingForIme,
+                    viewingProfile = profile.active,
                     pickerEntryImePx = if (tuning || modelBrowse.active || chatPicker.drawingBubble || chatPicker.controlsVisible)
                         chatPicker.editorImePx else null,
                     panelEntryImePx = if (covered) panelClock?.entryImeHeight ?: 0 else null, dockKey = chatPicker,
@@ -418,7 +444,12 @@ private fun Workspace(vm: HubViewModel) {
                         val awayFromChat = search != null
                         val bottomBars = WindowInsets.safeDrawing
                         Box {
-                            Column(Modifier.windowInsetsPadding(hostImeInsets).windowInsetsPadding(bottomBars.only(WindowInsetsSides.Bottom))) {
+                            val dockPadding = if (stickerSpace > 0.dp) {
+                                val panel = WindowInsets(bottom = with(density) { stickerSpace.roundToPx() })
+                                val gap = hostImeInsets.union(bottomBars.only(WindowInsetsSides.Bottom)).exclude(panel)
+                                Modifier.windowInsetsPadding(gap)
+                            } else Modifier.windowInsetsPadding(hostImeInsets).windowInsetsPadding(bottomBars.only(WindowInsetsSides.Bottom))
+                            Column(dockPadding) {
                                 key(current.id) {
                                     errors[current.id]?.let { detail -> ComposerError(detail) { vm.clearError(current.id) } }
                                     // Keep the editor at the same composition position in both modes.
@@ -428,6 +459,7 @@ private fun Workspace(vm: HubViewModel) {
                                     HubComposer(vm, state, chipLabel, selection.available,
                                         backdrop = chatBackdrop,
                                         imePush = imePush,
+                                        stickers = stickers, stickerSpace = stickerSpace,
                                         modelHeaderBottom = contextWindow.anchor.bottom,
                                         workspacePanel = workspacePanel,
                                         viewingProfile = profile.active,
@@ -471,9 +503,11 @@ private fun Workspace(vm: HubViewModel) {
                                             // Dictation has already written the final transcript to the live draft.
                                             val submitted = vm.state.value
                                             if (submitted.current.id == current.id && submitted.current.mode == current.mode) {
-                                                sendScope.launch {
-                                                    sendDraft(vm, providers, submitted, composerCatalog, fromDictation)
-                                                        ?.let { vm.reportError(current.id, it) }
+                                                // After off-thread validation, observe and reserve the draft on the same UI turn.
+                                                sendScope.launch(Dispatchers.Main) {
+                                                    sendDraft(vm, providers, submitted, composerCatalog, fromDictation) {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                                                    }?.let { vm.reportError(current.id, it) }
                                                 }
                                             }
                                         })
@@ -493,7 +527,7 @@ private fun Workspace(vm: HubViewModel) {
                                     Header(
                                         mode = current.mode, locked = state.modeLocked, title = current.title, pinned = current.pinned,
                                         contextUsage = reading, contextWindow = contextWindow, page = pager.settledPage,
-                                        fraction = pager.chromeFraction, backdrop = chatBackdrop, profile = profile,
+                                        backdrop = chatBackdrop, profile = profile,
                                         onControls = if (toolsPage != null && pager.settledPage == 0 && allowNavigation) ({
                                             contextWindow.open = false
                                             toolsPage.open()
@@ -546,7 +580,7 @@ private fun Workspace(vm: HubViewModel) {
                             } else if (current.mode == Mode.Chat) {
                                 Spacer(chatTouch.fillMaxSize())
                             } else if (current.mode == Mode.Image && !state.modeLocked &&
-                                state.draft.text.isBlank() && state.draft.attachments.isEmpty()) {
+                                !state.draft.hasInput) {
                                 RecentImageConversations(
                                     history = state.history,
                                     onOpen = { id -> focus.clearFocus(); vm.openConversation(id) },
@@ -560,7 +594,7 @@ private fun Workspace(vm: HubViewModel) {
                 // while the IME is still visible, finish dismissing it without navigating.
                 val imeVisible = WindowInsets.isImeVisible
                 // This belongs to the screen, not the moving keyboard or editor.
-                if (current.mode == Mode.Chat && !imeVisible && imeInsets.getBottom(density) <= navigation.getBottom(density)
+                if (current.mode == Mode.Chat && stickerSpace == 0.dp && !imeVisible && imeInsets.getBottom(density) <= navigation.getBottom(density)
                     && panelClock == null && editVisit == null && !find.open && !profile.active) {
                     Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().height(28.dp)
                         .clipToBounds(), contentAlignment = Alignment.Center) {
@@ -672,7 +706,7 @@ private fun Workspace(vm: HubViewModel) {
 
 @Composable
 private fun ComposerError(detail: String, onDismiss: () -> Unit) {
-    val clipboard = LocalClipboardManager.current
+    val copyText = rememberPlainTextCopier()
     Surface(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).testTag("composer-error"),
         shape = MaterialTheme.shapes.medium, color = Color(0xFF9C1724), contentColor = Color.White
@@ -682,7 +716,7 @@ private fun ComposerError(detail: String, onDismiss: () -> Unit) {
                 Text("消息发送失败", style = MaterialTheme.typography.titleSmall)
                 Text(detail, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
-            IconButton(onClick = { clipboard.setText(AnnotatedString(detail)) }) {
+            IconButton(onClick = { copyText(detail) }) {
                 Icon(Icons.Outlined.ContentCopy, "复制错误", Modifier.size(18.dp))
             }
             IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "关闭错误提示", Modifier.size(18.dp)) }

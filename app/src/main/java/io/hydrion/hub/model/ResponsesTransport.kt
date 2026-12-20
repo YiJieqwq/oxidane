@@ -91,6 +91,8 @@ internal class ResponsesTransport(
                 throw cancelled
             } catch (changed: ChangedChatContext) {
                 close(changed)
+            } catch (revoked: StickerSendFailure) {
+                close(revoked)
             } catch (failure: Exception) {
                 wire?.end()
                 // A platform read can return EOF or an IOException when cancellation closes the socket.

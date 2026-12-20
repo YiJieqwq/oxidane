@@ -34,7 +34,8 @@ private class AndroidTimelineView(val store: ThreadChatStore, override val threa
         TimelineCardWindow(turns.map { turn ->
             val copies = fork?.copiedSourceIds(turn.id).orEmpty().mapNotNull { db.readOptionalJson("body:$it")?.let(::readMessage) }
             db.facts(turn, copies)
-        }, first?.id ?: reader.firstId, last?.id ?: reader.lastId, if (low != null && high != null) low..high else null)
+        }, first?.id ?: reader.firstId, last?.id ?: reader.lastId, if (low != null && high != null) low..high else null,
+            totalTurns = reader.visibleTurnCount(forked = fork != null))
     }
 
     private fun SQLiteDatabase.facts(turn: TimelineTurn, copies: List<Message>): TimelineCardFacts {
@@ -99,6 +100,14 @@ private class AndroidTimelineView(val store: ThreadChatStore, override val threa
         }
         return DisplayGeneration(ids.toList(), id, terminal)
     }
+}
+
+// Removed copies can leave holes in a fork's numbering. Count the same rows as the page reader.
+internal fun ThreadTurnSnapshot.visibleTurnCount(forked: Boolean): Int {
+    val sql = if (forked) """SELECT COUNT(*) FROM chat_fork_turn f
+        LEFT JOIN evt e ON e.eid=f.turn AND e.seq<=? WHERE $FORK_VISIBLE"""
+    else "SELECT COUNT(*) FROM evt WHERE kind='TURN' AND seq<=?"
+    return readConnection.query(sql, at).use { rows -> check(rows.moveToFirst()); rows.getInt(0) }
 }
 
 internal suspend fun ThreadTurnSnapshot.readRailPoints(numbers: List<Long>): List<RailPoint> = withContext(Dispatchers.IO) {

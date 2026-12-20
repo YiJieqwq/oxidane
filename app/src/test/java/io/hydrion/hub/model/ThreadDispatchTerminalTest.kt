@@ -63,6 +63,36 @@ class ThreadDispatchTerminalTest {
         db.query("SELECT count(*) FROM evt WHERE kind=?", kind).use { check(it.moveToFirst()); it.getInt(0) }
     }
 
+    @Test fun stickerRevocationRestoresOnlyAnUnsentPromptAtBothTransportBoundaries() = runBlocking {
+        val store = ThreadChatStore(temp.newFolder(), "recording")
+        val answer = reply("selected", Generation.Generating)
+        save(store, answer, emptyList())
+        val owner = dispatch(store, answer)
+        suspend fun rejected(first: Boolean, call: suspend () -> Unit) {
+            owner.verifyStickers = { throw StickerSendFailure("revoked") }
+            try {
+                call()
+                fail("Revoked request reached the wire")
+            } catch (revoked: StickerSendFailure) {
+                assertEquals(first, revoked.beforeFirstRequest)
+            } finally {
+                owner.verifyStickers = null
+            }
+        }
+        rejected(true) { owner.verifyTransportContext() }
+        rejected(true) { owner.beforeWrite() }
+        val prior = owner.beforeWrite()
+        rejected(true) { owner.verifyTransportContext(prior) }
+        rejected(true) { owner.enqueueWebSocket(prior) { error("Revoked") } }
+        // A successfully sent first request followed by a tool response.
+        owner.written(prior)
+        rejected(false) { owner.verifyTransportContext() }
+        rejected(false) { owner.beforeWrite() }
+        val next = owner.beforeWrite()
+        rejected(false) { owner.verifyTransportContext(next) }
+        rejected(false) { owner.enqueueWebSocket(next) { error("Revoked") } }
+    }
+
     @Test fun coldRecoveryFindsUnclosedVersionsWithoutInferringAStopOrToolResult() = runBlocking {
         val root = temp.newFolder()
         val old = ThreadChatStore(root, "previous-process")

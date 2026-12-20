@@ -1,0 +1,32 @@
+<resources>
+    <string name="sticker_library_favorites">收藏</string>
+    <string name="sticker_library_empty_favorites">在最近使用或贴纸包里长按贴纸，即可加入收藏。</string>
+    <string name="sticker_library_note_failed">未能保存贴纸更改。</string>
+    <string name="sticker_library_batch_start">按住滑选</string>
+    <string name="sticker_library_batch_select">多选</string>
+    <string name="sticker_library_batch_add">加入暂存区</string>
+    <string name="sticker_library_batch_failed">未能加入暂存区，请重试。</string>
+    <string name="sticker_library_batch_already_added">已在暂存区</string>
+    <plurals name="sticker_library_batch_added">
+        <item quantity="other">已将 %1$d 张贴纸加入暂存区</item>
+    </plurals>
+    <string name="sticker_staged_feedback">已添加至暂存区</string>
+    <string name="sticker_unstaged_feedback">已从暂存区移除</string>
+    <string name="sticker_staging_changed">暂存区已变化，请核对选择后重试。</string>
+    <string name="sticker_unstage_failed">未能移出暂存区，请重试。</string>
+    <string name="sticker_staging_hint">长按预览，多选后可跨包滑选。</string>
+    <string name="sticker_drag_hint">按住滑选，沿原路回划可撤销。</string>
+    <string name="sticker_staging_existing">已保存到图册，退出多选后可管理。</string>
+    <plurals name="sticker_staging_mixed">
+        <item quantity="other">只为 %1$d 张新贴纸排版，保留已有图册。</item>
+    </plurals>
+    <string name="sticker_select_all">全选</string>
+    <string name="sticker_deselect_all">取消全选</string>
+    <string name="sticker_select_pack">全选本包</string>
+    <string name="sticker_deselect_pack">取消全选本包</string>
+    <string name="sticker_staging_count">暂存区共 %1$d 张</string>
+    <string name="sticker_staging_selected">已选 %1$d 张，共 %2$d 张</string>
+    <plurals name="sticker_unstage_sheets">
+        <item quantity="other">将 %1$d 张贴纸移出暂存区？涉及的 %2$d 页本地图册也会移除，同页其他贴纸回到待选列表。贴纸库和历史消息保留。</item>
+    </plurals>
+</resources>

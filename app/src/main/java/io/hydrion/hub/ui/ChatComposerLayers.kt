@@ -110,6 +110,7 @@ internal fun ChatComposerLayers(
     aboveComposer: (@Composable () -> Unit)? = null,
     panelEntryImePx: Int? = null,
     sharePageIme: Boolean = false,
+    replacingIme: Boolean = false,
     viewingProfile: Boolean = false,
     pickerEntryImePx: Int? = null,
     dockKey: Any? = null,
@@ -160,7 +161,9 @@ internal fun ChatComposerLayers(
             height
         } else 0
         // Keep painting through the settling margin. Only the reading edge trails the IME.
-        val lag = if (keyboard == 0) 0 else readingEdgeLag(keyboard,
+        // When stickers take over the same space the editor isn't descending.
+        // A second, IME-only offset would lift the conversation and drop it back.
+        val lag = if (keyboard == 0 || replacingIme) 0 else readingEdgeLag(keyboard,
             source.exclude(consumed).getBottom(this), target.exclude(consumed).getBottom(this))
         val pageHeight = limits.maxHeight - keyboard
         val page = subcompose(WorkspaceLayer.Pages, pageSlot.content((timelineDock - keyboard + lag).toDp(), pages))

@@ -1,8 +1,12 @@
 package io.hydrion.hub.ui.chrome
 
 import android.os.Build
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -105,9 +109,10 @@ internal fun ProfileHero(
         val backdrop = if (assistant.hasAppMark) Color.White else colors.surfaceContainerHigh
         val shape = remember { Path() }
         val dark = LocalMessageStyle.current.tone == MessageTone.Dark
-        val wash = remember(assistant.hasAppMark, glass, dark, side, density) {
+        val coverColor = if (glass) Color.Unspecified else blend(colors.primary, colors.scrim, if (dark) .68f else .42f)
+        val wash = remember(assistant.hasAppMark, glass, dark, side, density, coverColor) {
             when {
-                !glass -> SolidColor(Color(0xFF37393E))
+                !glass -> SolidColor(coverColor)
                 assistant.hasAppMark -> Brush.radialGradient(
                     0f to Color(if (dark) 0xFF798693 else 0xFF8596BD),
                     .46f to Color(if (dark) 0xFF535F6B else 0xFF566896),
@@ -145,7 +150,9 @@ internal fun ProfileHero(
                     if (edge != null) drawRect(edge, alpha = p * crossing)
                 }
             }
-        }.profileFrost(glass, top, navigationOnCover && collapse.consumed == 0, showMore) { progress() * wide }.drawBehind {
+        }.profileFrost(glass, top, navigationOnCover && collapse.consumed == 0, showMore,
+            portraitBottom = with(density) { targetY.toDp() } + diameter + extra
+        ) { progress() * wide }.drawBehind {
             drawRect(backdrop)
             drawRect(wash, alpha = progress().interval(0f, .55f) * colorIn)
         } else Modifier.drawBehind {
@@ -205,7 +212,7 @@ internal fun ProfileHero(
         Column(Modifier.fillMaxWidth().then(caption)) {
             val clear = mix(inset + circle + 10.dp, top + 56.dp, wide)
             ProfileHeading(title, assistant.name, profile.title, progress, collapse, top, minimum, clear, wide, ink, widthPx, onRename)
-            ProfileActions(progress, collapse, wide, glass, ink, configureAgent, onSubagents)
+            ProfileActions(progress, collapse, wide, frostedBar, configureAgent, onSubagents)
         }
     }
 }
@@ -218,7 +225,8 @@ private fun ProfileHeading(
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val cover = wide > 0f
-    val sub = blend(colors.onSurfaceVariant, Color(0xD9FFFFFF), wide)
+    val subtitle = colors.primary
+    val sub = blend(subtitle, Color(0xD9FFFFFF), wide)
     val align = BiasAlignment.Horizontal(-wide)
     val bar = with(density) { collapse.barHeight.toDp() } - top
     val compact by remember(collapse) { derivedStateOf { collapse.pin > .68f } }
@@ -292,18 +300,29 @@ private fun ProfileHeading(
                     fontSize = 17.sp, lineHeight = 20.sp,
                     letterSpacing = 0.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurface)
-                Text(assistant, fontSize = 12.sp, lineHeight = 16.sp, color = colors.onSurfaceVariant,
+                Text(assistant, fontSize = 12.sp, lineHeight = 16.sp, color = subtitle,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ProfileActions(
-    progress: () -> Float, collapse: ProfileCollapse, wide: Float, glass: Boolean, ink: Color,
+    progress: () -> Float, collapse: ProfileCollapse, wide: Float, frosted: Boolean,
     configureAgent: ((AssistantTab) -> Unit)?, onSubagents: () -> Unit,
 ) {
+    // These three shortcuts keep their neutral colors in both finishes.
+    val dark = LocalMessageStyle.current.tone == MessageTone.Dark
+    val surface = if (dark) Color(0xFF2B333C) else Color(0xFFE6E0E9)
+    val ink = if (dark) Color(0xFFF1F4F7) else Color(0xFF202124)
+    val shape = RoundedCornerShape(16.dp)
+    // The outer shortcuts stay opaque until the expanding portrait reaches them.
+    // Without live blur, keep the same opaque controls as on the round portrait.
+    val coverage = if (frosted) ((wide - .72f) / .28f).coerceIn(0f, 1f) else 0f
+    val fill = blend(surface, Color(0x7506090D), coverage)
+    val content = blend(ink, Color.White, coverage)
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 12.dp)
         .onSizeChanged { collapse.shortcutHeight = it.height }
         .graphicsLayer {
@@ -317,16 +336,21 @@ private fun ProfileActions(
         val folded by remember(collapse, cutoff) { derivedStateOf { collapse.squeeze >= cutoff } }
         @Composable fun shortcut(id: String, label: Int, icon: Int, click: () -> Unit) {
             var labelHeight by remember { mutableIntStateOf(0) }
-            val tile = RoundedCornerShape(16.dp)
-            val fill = profileButtonSurface(wide, glass)
-            val text = ink.copy(alpha = if (enabled) 1f else .44f)
-            val action = if (folded) Modifier.clearAndSetSemantics {} else Modifier
-                .testTag("profile-action:$id").clickable(enabled = enabled, role = Role.Button, onClick = click)
-            Column(Modifier.weight(1f).clip(tile).drawBehind {
+            val text = content.copy(alpha = if (enabled) 1f else .44f)
+            val press = remember { MutableInteractionSource() }
+            val zoom = animateFloatAsState(
+                if (press.collectIsPressedAsState().value) .86f else 1f,
+                animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(), label = "Profile shortcut")
+            val action = if (folded) Modifier.clearAndSetSemantics {}
+                else Modifier.testTag("profile-action:$id")
+                    .clickable(interactionSource = press, indication = LocalIndication.current,
+                        enabled = enabled, role = Role.Button, onClick = click)
+            Column(Modifier.weight(1f).clip(shape).drawBehind {
                 val h = (size.height - collapse.squeeze).coerceAtLeast(0f)
-                val r = minOf(16.dp.toPx(), h / 2f)
-                drawRoundRect(fill, size = Size(size.width, h), cornerRadius = CornerRadius(r),
-                    alpha = (h / size.height).interval(0f, .65f))
+                // Draw only the remaining band. Measuring a shorter button would move the snap anchor.
+                val opacity = (h / size.height).interval(0f, .65f)
+                if (h > 0f) drawOutline(shape.createOutline(Size(size.width, h), layoutDirection, this), fill,
+                    alpha = opacity)
             }.then(action)
                 .heightIn(min = 54.dp).padding(vertical = 5.dp, horizontal = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -334,7 +358,7 @@ private fun ProfileActions(
                 Icon(painterResource(icon), null, Modifier.size(24.dp).graphicsLayer {
                     val fold = (collapse.squeeze.toFloat() / collapse.shortcutHeight.coerceAtLeast(1)).coerceAtMost(1f)
                     alpha = 1f - fold.interval(.24f, .72f)
-                    scaleX = 1f - .66f * fold
+                    scaleX = (1f - .66f * fold) * zoom.value
                     scaleY = scaleX
                     // Reclaim the caption's share of the centred stack as it fades.
                     val reclaimed = (labelHeight + spacing.roundToPx()) * (collapse.squeeze / cutoff).coerceAtMost(1f)
@@ -343,7 +367,7 @@ private fun ProfileActions(
                 Text(stringResource(label), Modifier.onSizeChanged { labelHeight = it.height }.graphicsLayer {
                     alpha = 1f - (collapse.squeeze / cutoff).coerceAtMost(1f)
                     translationY = -collapse.squeeze.toFloat() * .5f
-                }, color = text, fontSize = 11.sp, fontWeight = FontWeight.Medium, lineHeight = 14.sp,
+                }, color = text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, lineHeight = 14.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, letterSpacing = 0.sp)
             }
         }

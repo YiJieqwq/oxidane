@@ -12,6 +12,18 @@ class TimelineRailDatesTest {
     private fun marks(vararg times: String?) = railDateMarks(times.size,
         { i -> times[i]?.let { Instant.parse(it).toEpochMilli() } }, 3, zone, Locale.US)
 
+    @Test fun labelsRetainTheAppDateOrderAtTheirOwnPrecision() {
+        val first = Instant.parse("2026-11-18T08:12:35Z").toEpochMilli()
+        fun labels(locale: Locale, spacing: Long) =
+            railDateMarks(3, { first + it * spacing }, 3, zone, locale).first().label
+        assertEquals("2026年11月18日", labels(Locale.CHINA, 86_400_000L))
+        assertEquals("Nov 18, 2026", labels(Locale.US, 86_400_000L))
+        assertEquals("11月18日 08:12", labels(Locale.CHINA, 60_000L))
+        assertEquals("Nov 18, 08:12", labels(Locale.US, 60_000L))
+        assertEquals("2026年11月", labels(Locale.CHINA, 30 * 86_400_000L))
+        assertEquals("2026年", labels(Locale.CHINA, 365 * 86_400_000L))
+    }
+
     @Test fun usesRecordedDatesAtAnAppropriatePrecisionAndSkipsMissingTurns() {
         assertEquals(emptyList<RailDateMark>(), marks(null, null))
         assertEquals(listOf(RailDateMark(1, "00:00:00.047"), RailDateMark(3, "00:00:00.210")),

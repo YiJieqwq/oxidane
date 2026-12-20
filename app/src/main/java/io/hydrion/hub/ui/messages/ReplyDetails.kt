@@ -163,6 +163,7 @@ internal fun ReplyTimeline(msg: Message, query: String, chatId: String? = null, 
     val blocks = remember(msg.replySteps, msg.text, msg.thought, calls, msg.status.isActive, separateUnordered) {
         msg.displayBlocks(calls, separateUnordered)
     }
+    val stickers = rememberAssistantStickers(msg)
     val lastChain = blocks.lastOrNull() as? ReplyBlock.Chain
     // Legacy aggregates can place several tools at the same offset without any recorded order.
     val loneStep = calls.size + (if (msg.thought.isBlank()) 0 else 1) == 1
@@ -193,7 +194,7 @@ internal fun ReplyTimeline(msg: Message, query: String, chatId: String? = null, 
         }
     } else emptyMap()
     if (separateUnordered) {
-        if (msg.text.isNotBlank()) AssistantBody(msg.text, query, Mode.Chat, pageItem = "${msg.id}:body:0", proseWeight = proseWeight)
+        if (msg.text.isNotBlank()) AssistantBody(msg.text, query, Mode.Chat, pageItem = "${msg.id}:body:0", proseWeight = proseWeight, stickers = stickers)
         Text(stringResource(R.string.timeline_unordered), style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -222,11 +223,12 @@ internal fun ReplyTimeline(msg: Message, query: String, chatId: String? = null, 
         is ReplyBlock.Body -> {
             val fragments = plan?.bodies?.get(index)
             val target = "${msg.id}:body:${block.start}"
-            if (plan == null || graphics == null || fragments == null) AssistantBody(block.text, query, Mode.Chat, pageItem = target, proseWeight = proseWeight)
+            val marks = remember(stickers, block) { stickers.slice(block.start, block.text.length) }
+            if (plan == null || graphics == null || fragments == null) AssistantBody(block.text, query, Mode.Chat, pageItem = target, proseWeight = proseWeight, stickers = marks)
             else if (plan.items.isNotEmpty() && index == plan.bodies.keys.first()) BoxWithConstraints {
-                AssistantBody(block.text, query, Mode.Chat, fragments, graphics.entries, target, proseWeight)
+                AssistantBody(block.text, query, Mode.Chat, fragments, graphics.entries, target, proseWeight, marks)
                 RichRenderHost(plan, (maxWidth.value / LocalDensity.current.fontScale).toInt(), graphics)
-            } else AssistantBody(block.text, query, Mode.Chat, fragments, graphics.entries, target, proseWeight)
+            } else AssistantBody(block.text, query, Mode.Chat, fragments, graphics.entries, target, proseWeight, marks)
         }
         is ReplyBlock.Chain -> key(if (inlineSteps) msg.sourceId else msg.id, block.steps.first().slot, block.steps.first() is ReplyStep.Thought) {
             val followedByBody = inlineSteps && blocks.getOrNull(index + 1) is ReplyBlock.Body
@@ -536,7 +538,6 @@ private fun ThoughtDetail(value: String, query: String) {
 
 @Composable
 private fun ChainFoldControl(expanded: Boolean, hidden: Int, plain: Boolean, toggle: () -> Unit) {
-    val dark = LocalMessageStyle.current.tone == MessageTone.Dark
     val state = stringResource(if (expanded) R.string.turn_expanded else R.string.turn_collapsed)
     val label = if (expanded) stringResource(R.string.turn_collapse_steps)
         else pluralStringResource(R.plurals.turn_show_steps, hidden, hidden)
@@ -545,9 +546,12 @@ private fun ChainFoldControl(expanded: Boolean, hidden: Int, plain: Boolean, tog
         .semantics { stateDescription = state }
     if (plain) {
         Box(control.padding(vertical = 6.dp)) {
-            Text(label, color = chatStepColors(dark).primary, style = MaterialTheme.typography.labelLarge)
+            // Keep the original tap height and prose position with the smaller label.
+            Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium, lineHeight = MaterialTheme.typography.labelLarge.lineHeight)
         }
     } else {
+        val dark = LocalMessageStyle.current.tone == MessageTone.Dark
         val ink = if (dark) Color(0xFF91D0EE) else MaterialTheme.colorScheme.primary
         Row(control.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(stepColumnGap)) {

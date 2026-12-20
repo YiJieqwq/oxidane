@@ -41,6 +41,7 @@ data class MessageStyle(
     val material: CardMaterial = CardMaterial.Solid,
     val chosenUserPalettes: Set<MessageTone> = emptySet(),
     val colorCodeReasoningEffort: Boolean = false,
+    // Retain the original preference key for restored installs. It only chooses the finish.
     val blueGlassHeader: Boolean = true,
 ) {
     val palette: MessagePalette get() = when (tone) {

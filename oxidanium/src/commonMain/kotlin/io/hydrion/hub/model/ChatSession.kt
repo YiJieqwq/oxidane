@@ -46,6 +46,7 @@ abstract class ChatSession(
     private val stageFork: (Conversation) -> Unit = {},
 ) {
     protected abstract fun prepareTurn(request: SessionRequest): SessionExchange
+    protected open fun canAcceptStickerDraft(send: PreparedChatSend): Boolean = true
     protected open fun errorMessage(failure: Exception): String? = failure.message
     protected open fun describeFailure(failure: Exception) = SessionFailure(errorMessage(failure)?.takeIf { it.isNotBlank() } ?: "生成中断，请重新生成。")
     protected open fun permissionsChanged() {}
@@ -331,12 +332,13 @@ abstract class ChatSession(
     }
 
     fun newConversation() {
+        val discardStickerDraft = !screen.modeLocked && screen.draft.stickers.isNotEmpty()
         if (!screen.modeLocked) drafts.remove(screen.current.id)
         val discardRetained = !screen.modeLocked && screen.current.id == restoredUnsentId
         if (discardRetained) restoredUnsentId = null
         val pending = parked[owner]
         choose(pending ?: newChat(owner))
-        if (hasSeveral || discardRetained || pending != null) save()
+        if (hasSeveral || discardRetained || discardStickerDraft || pending != null) save()
     }
 
     fun openConversation(id: String) {
@@ -352,6 +354,7 @@ abstract class ChatSession(
     }
 
     fun setMode(mode: Mode) {
+        if (mode != Mode.Chat && screen.draft.stickers.isNotEmpty()) return
         if (!screen.modeLocked) {
             update(screen.current.copy(mode = mode))
             if (hasSeveral) save()
@@ -398,7 +401,7 @@ abstract class ChatSession(
         save()
     }
 
-    fun hasDraft(id: String): Boolean = drafts[id]?.let { it.text.isNotBlank() || it.attachments.isNotEmpty() } == true
+    fun hasDraft(id: String): Boolean = drafts[id]?.hasInput == true
 
     fun setPinned(ids: Set<String>, pinned: Boolean) {
         val history = screen.history.map { if (!it.archived && it.id in ids) it.copy(pinned = pinned) else it }
@@ -462,6 +465,10 @@ abstract class ChatSession(
 
     private fun changeDraft(draft: Draft) {
         if (draft == screen.draft) return
+        if (draft.stickers.isNotEmpty()) {
+            if (screen.current.mode != Mode.Chat) return
+            if (!durableThreads && !hasSeveral && !screen.modeLocked) restoredUnsentId = screen.current.id
+        }
         submittedDrafts.remove(screen.current.id)
         rememberDraft(screen.current.id, draft)
         mutable.value = screen.copy(draft = draft)
@@ -494,6 +501,16 @@ abstract class ChatSession(
             changeDraft(screen.draft.copy(attachments = screen.draft.attachments + attachment))
     }
     fun removeAttachment(id: String) = changeDraft(screen.draft.copy(attachments = screen.draft.attachments.filterNot { it.id == id }))
+    fun addSticker(sticker: MessageSticker) {
+        val draft = screen.draft
+        if (!closed && screen.current.mode == Mode.Chat && draft.stickers.none { it.id == sticker.id })
+            changeDraft(draft.copy(stickers = draft.stickers + sticker))
+    }
+    fun removeSticker(id: String) {
+        val draft = screen.draft
+        if (!closed && screen.current.mode == Mode.Chat && draft.stickers.any { it.id == id })
+            changeDraft(draft.copy(stickers = draft.stickers.filterNot { it.id == id }))
+    }
     fun referenceImage(key: String, width: Int? = null, height: Int? = null) {
         if (screen.draft.attachments.none { it.imageKey == key })
             addAttachment(Attachment(newId(), "参考图", imageKey = key, mimeType = "image/png",
@@ -508,19 +525,20 @@ abstract class ChatSession(
     fun prepareSend(model: String, parameters: Map<String, String>, search: String?, imageTool: String?,
                     image: ImageInvocation? = null, remoteModel: RemoteModel? = null, restoreDraftOnError: Boolean = false): PreparedChatSend? {
         val s = screen
-        if (closed || s.isGenerating) return null
+        if (closed || s.isGenerating || (s.current.mode != Mode.Chat && s.draft.stickers.isNotEmpty())) return null
         val draft = s.draft.copy(search = search ?: s.draft.search, imageTool = imageTool ?: s.draft.imageTool)
         val (user, response) = OutgoingTurn.prepare(draft, model, parameters, image, remoteModel, now) {
             selectedTool(s.current.mode, draft, allowSearch())
         } ?: return null
         val inHistory = s.modeLocked
         val nameFromInput = !inHistory && s.current.title == "新会话"
-        val title = if (nameFromInput)
-            user.text.ifBlank { draft.attachments.first().name }.lineSequence().first().take(32) else s.current.title
+        val title = if (nameFromInput) user.text.ifBlank {
+            user.attachments.firstOrNull()?.name ?: user.stickers.first().let { it.emoji.ifBlank { it.code } }
+        }.lineSequence().first().take(32) else s.current.title
         val chat = s.current.copy(title = title, titleSourceId = if (nameFromInput) user.sourceId else s.current.titleSourceId,
             messages = s.current.messages + user + response, updatedAt = now())
         return PreparedChatSend(sendIncarnations.getOrPut(chat.id, ::Any), s.current, s.draft, chat,
-            draft.copy(text = "", attachments = emptyList()), restoreDraftOnError, inHistory)
+            draft.copy(text = "", attachments = emptyList(), stickers = emptyList()), restoreDraftOnError, inHistory)
     }
 
     private fun sendTarget(before: Conversation): Conversation? =
@@ -571,6 +589,7 @@ abstract class ChatSession(
     /** Publish after the host accepts the two rows. A stopped send never creates an exchange. */
     fun acceptSend(prepared: PreparedChatSend, start: Boolean = true): Boolean {
         if (!owns(prepared)) return false
+        if (prepared.draft.stickers.isNotEmpty() && !canAcceptStickerDraft(prepared)) return false
         // New Chat can leave the first, just-committed turn off screen before the acknowledgement.
         // Explicit deletion or reimport invalidates the incarnation even when the texts match.
         val live = sendTarget(prepared.before) ?: if (!prepared.wasInHistory) prepared.before else return false
@@ -696,7 +715,8 @@ abstract class ChatSession(
                 return
             }
         }
-        if (attempt.checkpointTimer != null || (!toolsChanged && previous.text == reply.text && previous.thought == reply.thought)) return
+        if (attempt.checkpointTimer != null || (!toolsChanged && previous.text == reply.text &&
+            previous.thought == reply.thought && previous.stickers == reply.stickers)) return
         val replyId = reply.id
         attempt.checkpointTimer = scope.launch {
             delay(1_000)
@@ -732,9 +752,15 @@ abstract class ChatSession(
     }
 
     fun preparePrompt(id: String) {
-        val message = screen.current.messages.find { it.id == id } ?: return
+        val chat = screen.current
+        val message = chat.messages.find { it.id == id } ?: return
         val text = if (message.role == Role.User) message.text else message.prompt
-        changeDraft(screen.draft.copy(text = text, attachments = message.attachments))
+        // Stickers on an answer are its own output. Only reuse the exact question revision, if retained.
+        val question = if (message.role == Role.User) message else message.promptSourceId?.let { source ->
+            chat.allStoredMessages().firstOrNull { it.role == Role.User && it.id == message.replyTo && it.sourceId == source }
+        }
+        changeDraft(screen.draft.copy(text = text, attachments = message.attachments,
+            stickers = question?.stickers.orEmpty().map { it.copy(id = newId()) }))
     }
 
     fun forkMessage(id: String, title: String = screen.nextBranchTitle()): Boolean {
@@ -757,12 +783,12 @@ abstract class ChatSession(
         val end = source.messages.indexOfFirst { it.id == messageId && it.role == Role.User }
         if (end < 0 || end == source.messages.lastIndex) return false
         val target = source.messages[end]
-        if (text.isBlank() && target.attachments.isEmpty()) return false
+        if (text.isBlank() && target.attachments.isEmpty() && target.stickers.isEmpty()) return false
 
         val branch = source.copyThrough(end, title.trim(), now(), keepVersions = false)
         val question = branch.messages.last().copy(text = text, model = model, remoteModel = remoteModel,
             parameters = parameters.toMap(), imageInvocation = image?.copy(parameters = image.parameters.toMap()))
-        val draft = screen.draft.copy(text = text, attachments = question.attachments)
+        val draft = screen.draft.copy(text = text, attachments = question.attachments, stickers = question.stickers)
         val reply = question.pendingReply(now) { selectedTool(Mode.Chat, draft, allowSearch()) }
         val ready = branch.copy(messages = branch.messages.dropLast(1) + question + reply)
         generate(ready, reply, openBranch = true)
@@ -789,7 +815,8 @@ abstract class ChatSession(
         val target = item.messages.find { it.id == id } ?: return false
         val cleaned = if (item.mode == Mode.Chat) text else text.trim()
         if (target.status.isActive || (item.mode == Mode.Chat && screen.isGenerating) ||
-            (cleaned.isBlank() && (target.attachments.isEmpty() || (item.mode == Mode.Chat && target.role != Role.User)))) return false
+            (cleaned.isBlank() && ((target.attachments.isEmpty() && target.stickers.isEmpty()) ||
+                (item.mode == Mode.Chat && target.role != Role.User)))) return false
         if (cleaned == target.text) return true
         if (item.mode == Mode.Chat) touch(item.appendEdit(target, cleaned, now()))
         else touch(item.copy(messages = item.messages.map { if (it.id == id) it.copy(text = cleaned) else it }))

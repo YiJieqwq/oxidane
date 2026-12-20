@@ -1,0 +1,35 @@
+<resources>
+    <string name="sticker_library_favorites">Favorites</string>
+    <string name="sticker_library_empty_favorites">Press and hold a sticker in Recent or a pack to add it to Favorites.</string>
+    <string name="sticker_library_note_failed">Could not save sticker changes.</string>
+    <string name="sticker_library_batch_start">Hold and drag</string>
+    <string name="sticker_library_batch_select">Multi-select</string>
+    <string name="sticker_library_batch_add">Stage</string>
+    <string name="sticker_library_batch_failed">Could not add these stickers. Try again.</string>
+    <string name="sticker_library_batch_already_added">Already in Staging</string>
+    <plurals name="sticker_library_batch_added">
+        <item quantity="one">Added %1$d sticker to Staging</item>
+        <item quantity="other">Added %1$d stickers to Staging</item>
+    </plurals>
+    <string name="sticker_staged_feedback">Added to Staging</string>
+    <string name="sticker_unstaged_feedback">Removed from Staging</string>
+    <string name="sticker_staging_changed">Staging changed. Check your selection and try again.</string>
+    <string name="sticker_unstage_failed">Could not remove the selection from Staging. Try again.</string>
+    <string name="sticker_staging_hint">Hold to preview. Multi-select across packs.</string>
+    <string name="sticker_drag_hint">Hold and drag to select. Drag back to undo.</string>
+    <string name="sticker_staging_existing">Already on sheets. Exit to manage them.</string>
+    <plurals name="sticker_staging_mixed">
+        <item quantity="one">Only %1$d new sticker will be arranged.</item>
+        <item quantity="other">Only %1$d new stickers will be arranged.</item>
+    </plurals>
+    <string name="sticker_select_all">Select all</string>
+    <string name="sticker_deselect_all">Deselect all</string>
+    <string name="sticker_select_pack">Select pack</string>
+    <string name="sticker_deselect_pack">Deselect pack</string>
+    <string name="sticker_staging_count">Staged stickers, %1$d</string>
+    <string name="sticker_staging_selected">Selected %1$d of %2$d</string>
+    <plurals name="sticker_unstage_sheets">
+        <item quantity="one">Remove %1$d sticker from Staging? Affected local sheets (%2$d) will be removed. Other stickers on them return to Staging. Your library and past messages stay intact.</item>
+        <item quantity="other">Remove %1$d stickers from Staging? Affected local sheets (%2$d) will be removed. Other stickers on them return to Staging. Your library and past messages stay intact.</item>
+    </plurals>
+</resources>

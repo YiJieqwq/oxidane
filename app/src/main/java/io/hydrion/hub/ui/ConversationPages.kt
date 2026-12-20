@@ -38,7 +38,6 @@ import androidx.compose.ui.unit.dp
 import io.hydrion.hub.R
 import io.hydrion.hub.ui.messages.LocalMessageStyle
 import io.hydrion.hub.ui.messages.MessageTone
-import io.hydrion.hub.ui.messages.timelineScheme
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -174,10 +173,15 @@ private fun PageContents(pager: PagerState, pagerSwipeEnabled: Boolean, bars: Pa
                 val holder = rememberSaveableStateHolder()
                 if (visible) holder.SaveableStateProvider(index) {
                     val tone = LocalMessageStyle.current.tone
-                    val colors = timelineScheme(tone)
-                    MaterialTheme(colorScheme = colors) {
+                    // Keep the reading canvas and its edge fades on the same black or white
+                    // base. M3E elevation belongs to the cards and the controls above it.
+                    val colors = remember(tone) {
+                        val scheme = conversationColors(tone)
+                        if (tone == MessageTone.Dark) scheme else scheme.copy(background = scheme.surfaceContainerLowest)
+                    }
+                    TimelineTheme(colors) {
                         Surface(Modifier.fillMaxSize().testTag("thread-timeline"),
-                            color = if (tone == MessageTone.Dark) colors.background else colors.surface) {
+                            color = colors.background) {
                             CompositionLocalProvider(LocalTimelineBars provides bars) {
                                 timeline()
                             }

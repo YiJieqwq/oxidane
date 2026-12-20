@@ -7,7 +7,7 @@
     <string name="header_new_chat">New chat</string>
     <string name="header_image_mode">Create an image</string>
     <string name="header_find">Find in conversation</string>
-    <string name="header_style">Header and composer</string>
+    <string name="header_style">Chat surfaces</string>
     <string name="message_bubble_material">Message bubbles</string>
     <string name="header_gray">Solid</string>
     <string name="header_glass">Glass</string>

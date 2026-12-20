@@ -1,0 +1,18 @@
+<resources>
+    <string name="sticker_peek_menu">贴纸操作</string>
+    <string name="sticker_peek_details">查看详情与保存原件</string>
+    <string name="sticker_peek_stage">加入暂存区</string>
+    <string name="sticker_peek_unstage">移出暂存区</string>
+    <string name="sticker_peek_favorite">添加到收藏</string>
+    <string name="sticker_peek_unfavorite">取消收藏</string>
+    <string name="sticker_peek_set">查看贴纸包</string>
+    <string name="sticker_peek_add_caption">添加注释</string>
+    <string name="sticker_peek_edit">编辑注释</string>
+    <string name="sticker_peek_modify">编辑贴纸</string>
+    <string name="sticker_peek_remove">移除贴纸</string>
+    <string name="sticker_peek_optional">添加注释（可选）</string>
+    <string name="sticker_peek_clear">清空注释</string>
+    <string name="sticker_peek_count">%1$d / %2$d</string>
+    <string name="sticker_peek_disclosure">所有启用了这张贴纸的会话，都会在下次发送消息时把注释发给模型。</string>
+    <string name="sticker_peek_file">%1$s · %2$d × %3$d · %4$,d 字节</string>
+</resources>

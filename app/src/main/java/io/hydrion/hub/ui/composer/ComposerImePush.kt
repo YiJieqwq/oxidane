@@ -55,6 +55,9 @@ import kotlin.math.roundToInt
 internal class ComposerImePush(private val ime: WindowInsets) {
     var editorReady by mutableStateOf(false)
     var dragExpansion by mutableStateOf<Float?>(null)
+    // Null follows the IME immediately. A press animates toward compact (true) or back
+    // to normal (false), even before Android grants control of the IME.
+    var narrowOnContact by mutableStateOf<Boolean?>(null)
     val expansion: Float? get() = if (returning != null && editorReady) 1f else dragExpansion
 
     private class PendingLayout(val bottom: Int)
@@ -218,6 +221,8 @@ private class ImePress(
     val signal = CancellationSignal()
     private var control: WindowInsetsAnimationControllerCompat? = null
 
+    init { state.narrowOnContact = true }
+
     override fun onReady(controller: WindowInsetsAnimationControllerCompat, types: Int) {
         if (signal.isCanceled) {
             if (controller.isReady) controller.finish(true)
@@ -231,6 +236,7 @@ private class ImePress(
         if (controller != null && controller === control) {
             state.keepShown(shownBottom)
             state.dragExpansion = null
+            state.narrowOnContact = null
         }
     }
 
@@ -238,7 +244,9 @@ private class ImePress(
 
     fun move(depth: Float) {
         distance = depth
-        val owner = control?.takeIf { it.isReady } ?: return
+        if (control?.isReady == false) return
+        state.narrowOnContact = depth > 0f
+        val owner = control ?: return
         state.dragExpansion = 1f
         owner.position(owner.heldBottom())
     }
@@ -259,12 +267,13 @@ private class ImePress(
         val owner = control
         if (owner == null) {
             // Pre-Android 11, or a quick release before the system grants control.
-            signal.cancel()
+            cancel()
             if (hide) fallback()
             return
         }
         try {
             if (!owner.isReady) return
+            state.narrowOnContact = hide
             val start = owner.heldBottom()
             val end = if (hide) owner.hiddenStateInsets.bottom else owner.shownStateInsets.bottom
             if (start != end) animate(0f, 1f, animationSpec = tween(170, easing = LinearOutSlowInEasing)) { fraction, _ ->
@@ -288,5 +297,8 @@ private class ImePress(
             owner.finish(true)
         }
         state.dragExpansion = null
+        // A reversal can reach the edge and lift in one batch. Keep its return animation
+        // running even after the IME has finished, but drop an interrupted press at once.
+        if (state.narrowOnContact == true) state.narrowOnContact = null
     }
 }

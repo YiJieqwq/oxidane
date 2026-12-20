@@ -1,0 +1,18 @@
+<resources>
+    <string name="sticker_peek_menu">Sticker actions</string>
+    <string name="sticker_peek_details">View details and save original</string>
+    <string name="sticker_peek_stage">Add to staging</string>
+    <string name="sticker_peek_unstage">Remove from staging</string>
+    <string name="sticker_peek_favorite">Add to favorites</string>
+    <string name="sticker_peek_unfavorite">Remove from favorites</string>
+    <string name="sticker_peek_set">View sticker set</string>
+    <string name="sticker_peek_add_caption">Add a caption</string>
+    <string name="sticker_peek_edit">Edit caption</string>
+    <string name="sticker_peek_modify">Edit sticker</string>
+    <string name="sticker_peek_remove">Remove sticker</string>
+    <string name="sticker_peek_optional">Add a caption (optional)</string>
+    <string name="sticker_peek_clear">Clear caption</string>
+    <string name="sticker_peek_count">%1$d / %2$d</string>
+    <string name="sticker_peek_disclosure">Each chat with this sticker enabled shares its caption with the model on your next message.</string>
+    <string name="sticker_peek_file">%1$s · %2$d × %3$d · %4$,d B</string>
+</resources>

@@ -124,6 +124,44 @@ class NormalSocketContinuationTest : PlainChatFixture() {
         assertEquals(1000, sockets.single().closeCode)
     }
 
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun stickerPageTravelsOnceOnLiveContinuationAndDisablingItInvalidatesThePriorPrefix() {
+        start()
+        try {
+            val vision = model.copy(profile = model.profile.copy(input = setOf("image", "text")))
+            screen.runOnIdle { vm.providers.save(provider.copy(models = listOf(vision)), "synthetic-key", model.id) }
+            val (sheet, sticker) = vm.grantSampleSticker()
+            send("first")
+            val first = frames.single().getJSONArray("input").getJSONObject(0).getJSONArray("content")
+            assertEquals(3, first.length())
+            assertEquals("input_image", first.getJSONObject(1).getString("type"))
+            assertTrue(first.getJSONObject(2).getString("text").contains(sticker.code))
+            screen.runOnIdle { vm.addSticker(sticker) }
+            send("second")
+            checkFrame(1, "resp_1", "second\n[sticker:" + sticker.code + "]")
+            assertEquals(1, sockets.size)
+            val entry = vm.chatStickers.listEnabled(thread).single()
+            io.hydrion.hub.stickers.StickerNotes(vm.getApplication<android.app.Application>())
+                .setCaption(entry.key, "local change")
+            send("third")
+            val increment = frames[2]
+            assertEquals("resp_2", increment.getString("previous_response_id"))
+            assertEquals(1, increment.getJSONArray("input").length())
+            assertTrue("local change" in increment.toString())
+            assertFalse("input_image" in increment.toString())
+            vm.chatStickers.setEnabled(thread, sheet, false)
+            send("fourth")
+            assertEquals(2, sockets.size)
+            val reset = frames[3]
+            assertFalse(reset.has("previous_response_id"))
+            assertFalse("input_image" in reset.toString())
+            assertFalse("local change" in reset.toString())
+            assertTrue("remove_stickers" in reset.toString())
+        } finally {
+            screen.runOnIdle { owner.viewModelStore.clear() }
+        }
+    }
+
     @Test fun networkPanelFollowsTheLiveSocketAndDoesNotReconnectWhenOpened() {
         start()
         try {

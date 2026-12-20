@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.imeAnimationSource
 import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -50,6 +49,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,7 +71,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -83,9 +82,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -95,6 +94,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
@@ -109,7 +109,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -131,6 +130,8 @@ import io.hydrion.hub.provider.ChatModelPickerState
 import io.hydrion.hub.provider.pickerBubbleHighlight
 import io.hydrion.hub.provider.chatModelPickerPreImeBack
 import io.hydrion.hub.model.Attachment
+import io.hydrion.hub.model.MessageSticker
+import io.hydrion.hub.ui.messages.MessageStickerArt
 import io.hydrion.hub.model.HubState
 import io.hydrion.hub.model.HubViewModel
 import io.hydrion.hub.model.LocalAssistant
@@ -140,6 +141,9 @@ import io.hydrion.hub.ui.messages.BitmapPreview
 import io.hydrion.hub.ui.messages.PicturePreview
 import io.hydrion.hub.ui.messages.rememberAttachmentPreview
 import io.hydrion.hub.ui.messages.rememberGeneratedPreview
+import io.hydrion.hub.ui.stickers.StickerDock
+import io.hydrion.hub.ui.stickers.StickerPanel
+import io.hydrion.hub.ui.stickers.editEmoji
 import io.hydrion.hub.ui.theme.HubShapes
 import io.hydrion.hub.ui.theme.HubStyle
 import io.hydrion.hub.ui.theme.capsuleEdge
@@ -233,6 +237,8 @@ internal fun HubComposer(
     workspacePanel: WorkspacePanelState = rememberWorkspacePanel(state.current.id),
     viewingProfile: Boolean = false,
     imePush: ComposerImePush? = null,
+    stickers: StickerDock = remember(state.current.id) { StickerDock() },
+    stickerSpace: Dp = 0.dp,
     chatPicker: ChatModelPickerState? = null,
     modelEditorBridge: ModelEditorComposerBridge? = null,
     chatTools: ToolsPageState? = null,
@@ -306,6 +312,7 @@ internal fun HubComposer(
     }
 
     fun openActions(page: ComposerActionsPage) {
+        stickers.close()
         if (tools == null || tools.active) return
         imeReturn.cancel()
         chatPicker?.dismiss()
@@ -352,6 +359,7 @@ internal fun HubComposer(
         }
     }
     fun openEffort(picker: ChatModelPickerState) {
+        stickers.close()
         // Capture synchronously. The IME can reach zero before the next composition.
         val height = (current.getBottom(density) - nav).coerceAtLeast(0)
         if (focused && !hiding && (height > 0 || imeVisible || hasImeTarget)) {
@@ -420,6 +428,7 @@ internal fun HubComposer(
     val editorActive = if (pageSearch == null) focused else pageSearch.focused || transferFocus
     val editing = editorActive && !toolsRequested && !hiddenAfterEditing && (windowFocused || sawKeyboard && imeActive)
     // A delayed click or text callback must still belong to this draft-editing session.
+    val haptics = LocalHapticFeedback.current
     val draftSession = remember(imeReturn) { mutableStateOf(true) }
     DisposableEffect(draftSession) { onDispose { draftSession.value = false } }
     fun acceptsDraftInput(): Boolean {
@@ -427,6 +436,14 @@ internal fun HubComposer(
         val draftAccepting = !morphingEditor && tools?.active != true || returningToEditor && requestedDraftFocus
         return !viewingProfile && pageSearch == null && draftSession.value && draftAccepting && conversation.id == state.current.id &&
             conversation.mode == state.current.mode && chatPicker?.page == null
+    }
+    fun editDraftMedia(change: () -> Unit) {
+        val before = vm.state.value.draft
+        change()
+        val after = vm.state.value.draft
+        if (after.stickers != before.stickers || after.attachments != before.attachments) {
+            haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+        }
     }
     fun updateDraft(updated: TextFieldValue) {
         fieldValue = updated
@@ -436,7 +453,7 @@ internal fun HubComposer(
         }
     }
     // Attachments and tool settings belong to the same unsubmitted message as the recording.
-    val dictation = key(state.current.id, chat, draft.attachments, draft.search, draft.imageTool) {
+    val dictation = key(state.current.id, chat, draft.attachments, draft.stickers, draft.search, draft.imageTool) {
         rememberChatDictation(
             conversationId = state.current.id,
             enabled = chat && allowImeReturn && !viewingProfile && !morphingEditor && !toolsRequested,
@@ -452,13 +469,17 @@ internal fun HubComposer(
         )
     }
     val dictating = dictation.isActive
+    val stickerAllowed = chat && allowImeReturn && !viewingProfile && !morphingEditor && pageSearch == null &&
+        timelineFraction == 0f && !workspacePanel.active && !pickerOpen && !dictating && !toolsRequested
+    LaunchedEffect(stickers, stickerAllowed) { if (!stickerAllowed) stickers.close() }
+    val stickerOpen = stickerAllowed && stickers.visible
     SideEffect {
-        imePush?.editorReady = chat && focused && windowFocused && allowImeReturn && pageSearch == null &&
+        imePush?.editorReady = !stickerOpen && chat && focused && windowFocused && allowImeReturn && pageSearch == null &&
             !morphingEditor && !toolsRequested && !pickerOpen && !dictating
     }
     ComposerImeReturnEffect(
         controller = imeReturn,
-        enabled = allowImeReturn && !viewingProfile && !returningToEditor && !pickerOpen && !toolsRequested && !hardwareKeyboardOnly && !morphingEditor,
+        enabled = !stickerOpen && allowImeReturn && !viewingProfile && !returningToEditor && !pickerOpen && !toolsRequested && !hardwareKeyboardOnly && !morphingEditor,
         editorFocused = focused, windowFocused = windowFocused && !dictation.prompting,
         imeShown = imeVisible || hasImeHeight, dismissing = hiding && imePush?.expansion != 1f, opening = opening,
         clearAfterDismissal = hiddenAfterEditing && !toolsRequested && !morphingEditor,
@@ -482,8 +503,9 @@ internal fun HubComposer(
             if (toolsPanel == ToolsPanel.WaitingForIme) toolsPanel = if (present) ToolsPanel.Open else ToolsPanel.Closed
         }
     }
-    BackHandler(enabled = dictating || toolsPanel == ToolsPanel.WaitingForIme || (focused && !toolsRequested && !pickerOpen && !morphingEditor)) {
+    BackHandler(enabled = stickerOpen || dictating || toolsPanel == ToolsPanel.WaitingForIme || (focused && !toolsRequested && !pickerOpen && !morphingEditor)) {
         when {
+            stickerOpen -> stickers.close()
             dictating -> dictation.cancel()
             toolsPanel == ToolsPanel.WaitingForIme -> cancelPendingTools()
             else -> collapse()
@@ -498,7 +520,7 @@ internal fun HubComposer(
         )
     }
     // Legacy keyboards may jump straight to zero before the flow collector sees the final inset.
-    val expansion = imePush?.expansion ?: if (hasImeHeight || hasImeTarget || hardwareOnly) shapeProgress.value else 0f
+    val expansion = if (stickerOpen || stickers.waitingForIme) 1f else imePush?.expansion ?: if (hasImeHeight || hasImeTarget || hardwareOnly) shapeProgress.value else 0f
     if (chatPicker != null) {
         // The same picker owns the floating controls and the full model browser.
         DisposableEffect(chatPicker) {
@@ -510,10 +532,11 @@ internal fun HubComposer(
             }
         }
     }
-    val hasContent = draft.text.isNotEmpty() || draft.attachments.isNotEmpty()
+    val hasTray = draft.attachments.isNotEmpty() || draft.stickers.isNotEmpty()
+    val hasContent = draft.text.isNotEmpty() || hasTray
     val pickerEntryCount = if (attachmentsPanel != null) remember { draft.attachments.size } else null
     val returningWithAttachment = pickerEntryCount != null && !panelRequested && draft.attachments.size > pickerEntryCount
-    val attachmentTransition = updateTransition(chat && draft.attachments.isNotEmpty(), label = "Chat attachments")
+    val attachmentTransition = updateTransition(chat && hasTray, label = "Chat attachments")
     val trayPresence by attachmentTransition.animateFloat({
         tween(AttachmentToolbarMillis, delayMillis = if (targetState) 0 else 32)
     }, label = "Attachment toolbar") { if (it) 1f else 0f }
@@ -570,23 +593,34 @@ internal fun HubComposer(
         },
     )
     val canSend = (modelAvailable || state.current.mode == Mode.Image) &&
-        (draft.text.isNotBlank() || draft.attachments.isNotEmpty())
+        draft.hasInput
     val active = state.isGenerating
     val onAction: () -> Unit = {
         if (acceptsDraftInput() && vm.state.value.isGenerating == active && (active || !vm.awaitingSend(state.current.id))) {
-            if (active) vm.stop() else if (canSend) {
+            if (active) {
+                vm.stop()
+                if (!vm.state.value.isGenerating) haptics.performHapticFeedback(HapticFeedbackType.ToggleOff)
+            } else if (canSend) {
+                stickers.close()
                 collapse()
                 onSend(false)
             }
         }
     }
-    // Retain the short empty editor and its width transition while status details open.
-    // Widening an empty editor must not reveal a second row or move the footer.
-    val restingInset = if (chat) lerp(ChatFieldMetrics.restingInset(0f), HubStyle.PageMargin,
-        maxOf(rowGate, workspacePanel.progress)) else 35.dp
-    val expandedSide = if (chat) HubStyle.ExpandedChatComposerInset else 12.25.dp
-    val normalSide = lerp(restingInset, expandedSide, expansion)
+    // Share the parked width with Timeline search so a page swipe never resizes the dock.
+    // Opening the status panel widens it independently without moving the footer.
     val dockInset = if (chat) ChatFieldMetrics.restingInset(rowGate) else 35.dp
+    val restingInset = if (chat) lerp(dockInset, HubStyle.PageMargin, workspacePanel.progress) else dockInset
+    val expandedSide = if (chat) HubStyle.ExpandedChatComposerInset else 12.25.dp
+    // A single pixel past contact starts the whole animation. Keep the vertical layout
+    // following the IME, even when the finger is held still or pushed back to the edge.
+    val narrow = imePush?.narrowOnContact
+    val widthExpansion = if (narrow == null) expansion else {
+        val width = remember(imePush) { Animatable(1f) }
+        LaunchedEffect(width, narrow) { width.animateTo(if (narrow) 0f else 1f, tween(140)) }
+        minOf(expansion, width.value)
+    }
+    val normalSide = lerp(restingInset, expandedSide, widthExpansion)
     val compactGap = ChatFieldMetrics.dockGap(dockInset, with(density) { nav.toDp() })
     val restingGap = if (chat) maxOf(28.dp, compactGap + 6.dp) else compactGap
     val normalGap = lerp(restingGap, 12.25.dp, expansion)
@@ -599,8 +633,12 @@ internal fun HubComposer(
         if (morphingEditor) widthReturn.snapTo(0f)
         else if (widthReturn.value < 1f) widthReturn.animateTo(1f, tween(150))
     }
+    // The model browser opens out of its own label. Clear the list edges as before,
+    // without carrying the narrower draft into the provider list or its return target.
+    val panelSide = if (modelPanel) lerp(lastEditorSide, minOf(lastEditorSide, HubStyle.PageMargin),
+        compact * rowGate) else lastEditorSide
     val editorInset = when {
-        morphingEditor -> lerp(lastEditorSide, expandedSide, pageProgress)
+        morphingEditor -> lerp(panelSide, expandedSide, pageProgress)
         restoringDock -> lastEditorSide
         else -> lerp(entrySide, normalSide, widthReturn.value)
     }
@@ -644,15 +682,9 @@ internal fun HubComposer(
                 }
             }
         }
-        val shape = if (!morphingEditor && (dictating || toolbar == 0f || compact >= .9f)) CircleShape else HubShapes.Large
-        val editorFraction = if (chat) 1f - pageProgress.coerceIn(0f, 1f) else 0f
-        val fill = when {
-            !darkChat -> colors.surfaceContainerHigh
-            morphingEditor && !modelPanel && attachmentsPanel == null ->
-                lerpColor(HubStyle.DarkChatControl, HubStyle.DarkChatTools, pageProgress)
-            else -> HubStyle.DarkChatControl
-        }
-        val canDrag = chat && allowImeReturn && !viewingProfile && !morphingEditor && pageSearch == null && !workspacePanel.active &&
+        val rounded = !morphingEditor && (dictating || toolbar == 0f || compact >= .9f)
+        val shape = RoundedCornerShape(lerp(24.dp, 28.dp, if (rounded) 0f else toolbar))
+        val canDrag = !stickerOpen && chat && allowImeReturn && !viewingProfile && !morphingEditor && pageSearch == null && !workspacePanel.active &&
             !dictating && !pickerOpen && !toolsRequested && windowFocused
         val editorGestures = Modifier.pullUpToEdit(canDrag && !hasContent && !imeActive && toolbar == 0f) {
             if (acceptsDraftInput() && !workspacePanel.active && vm.state.value.draft == draft) {
@@ -669,9 +701,7 @@ internal fun HubComposer(
                 chatPicker.composerBounds = IntRect(it.positionInWindow().round(), it.size)
             },
             extraInset = sideInset - expandedSide,
-            darkChat = darkChat,
             shape = shape,
-            color = fill,
             backdrop = backdrop,
             panelProgress = pageProgress,
             fraction = timelineFraction,
@@ -679,7 +709,7 @@ internal fun HubComposer(
             hasSearch = timelineSearch != null,
             search = {
                 if (timelineSearch != null) TimelineSearchField(timelineSearch, R.string.timeline_search_hint,
-                    timelineSearch.items.size, expansion, if (hasImeHeight) (sideInset - expandedSide) * 2 else 0.dp,
+                    timelineSearch.items.size, expansion,
                     active = pageSearch != null, transferFocus = transferFocus)
             },
         ) {
@@ -709,14 +739,19 @@ internal fun HubComposer(
                             else Modifier
                         )
                         val remove: (String) -> Unit = { id ->
-                            if (!morphingEditor && tools?.active != true && chatPicker?.page == null && compact == 0f) vm.removeAttachment(id)
+                            if (!morphingEditor && tools?.active != true && chatPicker?.page == null && compact == 0f) {
+                                editDraftMedia { vm.removeAttachment(id) }
+                            }
                         }
                         if (chat) {
                             // Keep the measured slot as it closes, but only paint the live draft.
                             Box(tray.animateContentSize(tween(AttachmentResizeMillis), Alignment.CenterStart)) {
-                                if (draft.attachments.isNotEmpty()) {
+                                if (hasTray) {
                                     DraftAttachmentTray(draft.attachments, chat = true, hasText = draft.text.isNotEmpty(),
-                                        modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = trayAlpha }, onRemove = remove)
+                                        modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = trayAlpha }, onRemove = remove,
+                                        stickers = draft.stickers, removeSticker = { id ->
+                                            if (acceptsDraftInput() && compact == 0f) editDraftMedia { vm.removeSticker(id) }
+                                        })
                                 }
                             }
                         } else if (draft.attachments.isNotEmpty()) {
@@ -737,6 +772,7 @@ internal fun HubComposer(
                                 dismissForModelEditor = ::collapse,
                                 onEditorFocusChanged = { nowFocused ->
                                     if (nowFocused && !focused) {
+                                        if (stickers.visible) stickers.close(keyboard = true)
                                         sawKeyboard = false
                                         sawHideAnimation = false
                                     }
@@ -756,7 +792,7 @@ internal fun HubComposer(
                                     value = editorValue,
                                     enabled = pageSearch == null,
                                     readOnly = !writableDraft,
-                                    onValueChange = { if (!dictation.isActive && acceptsDraftInput()) updateDraft(it) },
+                                    onValueChange = { if (!stickers.visible && !dictation.isActive && acceptsDraftInput()) updateDraft(it) },
                                     modifier = Modifier.fillMaxWidth().padding(
                                         start = lerp(FoldedTextStart, OpenTextStart, toolbar), end = lerp(FoldedTextStart, OpenTextEnd, toolbar)
                                     ).chatModelPickerPreImeBack(pickerOpen && !browsing && !morphingEditor) { chatPicker?.systemBack() }
@@ -783,13 +819,11 @@ internal fun HubComposer(
                                                 .then(visibleTextLine).offset(x = (FoldedTextStart - OpenTextStart) * timelineFraction * toolbar,
                                                     y = 3.dp * timelineFraction * toolbar), contentAlignment = Alignment.CenterStart) {
                                                 if (editorValue.text.isEmpty()) {
-                                                    val hintStyle = if (chat) editorTextStyle.copy(fontWeight = FontWeight.Normal)
+                                                    val hintStyle = if (chat) ChatFieldMetrics.hintStyle()
                                                         else editorTextStyle.copy(fontSize = 17.sp)
-                                                    val hintColor = if (chat && !darkComposer)
-                                                        lerpColor(HubStyle.ComposerHint, colors.onSurfaceVariant, editorFraction)
-                                                    else HubStyle.ComposerHint
+                                                    val hintColor = if (chat || !darkChat) composerHintColor() else HubStyle.ComposerHint
                                                     PanelPromptText(inputHint, color = hintColor, style = hintStyle,
-                                                        modifier = Modifier.align(BiasAlignment(-toolbar, 0f)).panelPromptOrigin(), fromEditor = true)
+                                                        modifier = Modifier.align(ChatFieldMetrics.hintAlignment(toolbar)).panelPromptOrigin(), fromEditor = true)
                                                 }
                                                 editor()
                                             }
@@ -814,7 +848,6 @@ internal fun HubComposer(
                         } else ToolsToolbarMorph(
                             progress = 0f, toolsOpen = false, trackModel = chatPicker != null,
                             hasClearableTools = false, generating = active, canSend = canSend && !waitingForSave, chat = chat,
-                            hasStickerSlot = chat && toolbarInteractive,
                             onAttach = {
                                 if (acceptsDraftInput()) {
                                     if (tools != null && onFindInPage != null) openActions(ComposerActionsPage.Attachments) else pick()
@@ -840,15 +873,24 @@ internal fun HubComposer(
                                 Row(leading.then(reveal), verticalAlignment = Alignment.CenterVertically) {
                                     val glyph = Modifier.offset(x = -ToolbarGlyphGapReduction)
                                     if (chat) {
-                                        // Reserve the second slot without a tap or long-press action.
-                                        val label = stringResource(R.string.chat_stickers)
-                                        Box(Modifier.width(ToolbarActionSlot).height(48.dp).clearAndSetSemantics {
-                                            contentDescription = label
-                                            role = Role.Button
-                                            disabled()
-                                        }, contentAlignment = Alignment.Center) {
-                                            Icon(painterResource(R.drawable.ic_chat_stickers), null, glyph,
-                                                tint = if (darkChat) Color(0xFF919CAB) else colors.onSurface.copy(alpha = .5f))
+                                        val label = stringResource(if (stickerOpen) R.string.sticker_keyboard else R.string.chat_stickers)
+                                        ComposerIconButton(label, onClick = {
+                                            if (acceptsDraftInput() && stickerAllowed && vm.state.value.draft == draft) {
+                                                if (stickers.visible) {
+                                                    stickers.close(keyboard = true)
+                                                    editorFocus.requestFocus()
+                                                    if (!hardwareKeyboardOnly) keyboard?.show()
+                                                } else {
+                                                    val height = (current.getBottom(density) - nav).coerceAtLeast(0)
+                                                    stickers.open(with(density) { height.toDp() })
+                                                    collapse()
+                                                    fieldValue = editorValue.copy(composition = null)
+                                                }
+                                                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                            }
+                                        }, enabled = toolbarInteractive && stickerAllowed, modifier = Modifier.testTag("chat-sticker-button")) {
+                                            if (stickerOpen) Icon(Icons.Outlined.Keyboard, null, glyph.size(22.dp), tint = glyphAccent)
+                                            else Icon(painterResource(R.drawable.ic_chat_stickers), null, glyph, tint = glyphAccent)
                                         }
                                     } else {
                                         ComposerIconButton(stringResource(R.string.panel_open_image_tools), onClick = {
@@ -989,6 +1031,27 @@ internal fun HubComposer(
             }
         }
     }
+    if (stickerSpace > 0.dp) {
+        if (stickerOpen) {
+            StickerPanel(stickers, backdrop, Modifier.fillMaxWidth().height(stickerSpace),
+                edit = { emoji ->
+                    if (stickers.visible && acceptsDraftInput() && fieldValue.text == vm.state.value.draft.text) {
+                        val edited = fieldValue.editEmoji(emoji)
+                        if (edited != fieldValue) {
+                            updateDraft(edited)
+                            haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                        }
+                    }
+                },
+                thread = state.current.id, catalog = vm.chatStickers,
+                insertSticker = { item ->
+                    if (stickers.visible && acceptsDraftInput() && !vm.awaitingSend(state.current.id)) {
+                        editDraftMedia { vm.addSticker(item) }
+                    }
+                },
+                isCurrent = { stickers.visible && acceptsDraftInput() })
+        } else Spacer(Modifier.height(stickerSpace))
+    }
     if (state.current.mode == Mode.Image && toolsPanel == ToolsPanel.Open) {
         ImageComposerTools(
             draft = draft,
@@ -1076,6 +1139,7 @@ private val Attachment.hasImagePreview: Boolean
 private fun DraftAttachmentTray(
     attachments: List<Attachment>, chat: Boolean, hasText: Boolean, modifier: Modifier,
     onRemove: (String) -> Unit,
+    stickers: List<MessageSticker> = emptyList(), removeSticker: (String) -> Unit = {},
 ) {
     val bottom = if (chat || hasText && attachments.any { it.hasImagePreview }) 0.dp else 3.dp
     BoxWithConstraints(modifier.padding(start = 8.dp, end = 8.dp, top = if (chat) 8.dp else 3.dp, bottom = bottom)) {
@@ -1089,6 +1153,17 @@ private fun DraftAttachmentTray(
                     placementSpec = tween(AttachmentToolbarMillis), fadeOutSpec = null,
                 ) else Modifier
                 DraftAttachment(attachment, previewWidth, previewHeight, chat, itemMotion) { onRemove(attachment.id) }
+            }
+            items(stickers, key = { "sticker:" + it.id }) { sticker ->
+                Box(Modifier.size(minOf(previewHeight, 84.dp)).testTag("draft-sticker-" + sticker.code)) {
+                    MessageStickerArt(sticker, Modifier.matchParentSize().padding(4.dp))
+                    IconButton({ removeSticker(sticker.id) }, Modifier.align(Alignment.TopEnd).size(32.dp)
+                        .testTag("remove-draft-sticker-" + sticker.code)) {
+                        Icon(Icons.Rounded.Close, stringResource(R.string.sticker_draft_remove, sticker.code),
+                            Modifier.size(24.dp).background(Color.Black.copy(.75f), CircleShape).padding(2.dp),
+                            tint = Color.White)
+                    }
+                }
             }
         }
     }

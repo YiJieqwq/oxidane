@@ -33,7 +33,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
@@ -67,6 +66,7 @@ import io.hydrion.hub.ui.profile.LocalProfileStore
 import io.hydrion.hub.ui.sidebar.AssistantAvatar
 import io.hydrion.hub.ui.profile.ProfileAvatar
 import io.hydrion.hub.ui.theme.HubShapes
+import io.hydrion.hub.ui.theme.HubStyle
 import io.hydrion.hub.ui.theme.IonMark
 import io.hydrion.hub.ui.theme.ChatMessageWeight
 import io.hydrion.hub.ui.theme.forChatText
@@ -181,8 +181,8 @@ fun MessageList(
     // Read Scaffold's measured bars during LazyColumn measurement, including every IME frame.
     val padding = remember(floatingBars) {
         object : PaddingValues {
-            override fun calculateLeftPadding(layoutDirection: LayoutDirection) = 16.dp
-            override fun calculateRightPadding(layoutDirection: LayoutDirection) = 16.dp
+            override fun calculateLeftPadding(layoutDirection: LayoutDirection) = HubStyle.PageMargin
+            override fun calculateRightPadding(layoutDirection: LayoutDirection) = HubStyle.PageMargin
             override fun calculateTopPadding() = floatingBars.calculateTopPadding() + 12.dp
             override fun calculateBottomPadding() = floatingBars.calculateBottomPadding() + 12.dp
         }
@@ -296,6 +296,9 @@ internal fun UserTurn(msg: Message, chat: Conversation, query: String, vm: HubVi
                     msg.attachments.forEach { MessageAttachment(it, query, chat = true, onMore = more) }
                 }
             }
+            msg.stickers.forEach { sticker ->
+                MessageStickerArt(sticker, Modifier.size(156.dp).combinedClickable(onClick = more, onLongClick = more))
+            }
             if (msg.text.isNotEmpty()) {
                 UserBubble(msg, query, mode, Modifier.combinedClickable(
                     onClickLabel = stringResource(if (busy) R.string.turn_more else R.string.turn_edit),
@@ -388,8 +391,13 @@ internal fun ReplyAvatar(msg: Message, assistant: LocalAssistant?, size: Dp, mod
 
 @Composable
 private fun MessageHeader(msg: Message, assistant: LocalAssistant?) {
-    val align = if (msg.role == Role.User) Alignment.End else Alignment.Start
-    Row(Modifier.fillMaxWidth().testTag("turn-header-" + msg.id), verticalAlignment = Alignment.CenterVertically,
+    val user = msg.role == Role.User
+    val align = if (user) Alignment.End else Alignment.Start
+    // Align both authors with the top bar, leaving the bubble and prose columns untouched.
+    val outset = HubStyle.PageMargin - HubStyle.ExpandedChatComposerInset
+    val shift = if (user) outset else -outset - assistantTextInset
+    Row(Modifier.fillMaxWidth().offset(x = shift).testTag("turn-header-" + msg.id),
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, align)) {
         TurnAuthor(msg, assistant, inChat = true)
     }
@@ -397,7 +405,7 @@ private fun MessageHeader(msg: Message, assistant: LocalAssistant?) {
 
 @Composable
 internal fun RowScope.TurnAuthor(msg: Message, assistant: LocalAssistant?, inChat: Boolean = false) {
-    // In the transcript the names hug their avatars. Keep time readable when a name is long.
+    // In the transcript the names hug their avatars. The sheet reserves space for its clock.
     val byline = Modifier.weight(1f, fill = !inChat)
     if (msg.role == Role.User) {
         val context = LocalContext.current
@@ -408,14 +416,14 @@ internal fun RowScope.TurnAuthor(msg: Message, assistant: LocalAssistant?, inCha
                 Icon(painterResource(R.drawable.lucide_user), null, Modifier.size(14.dp), tint = primary)
             }
         }
-        if (inChat) TurnTimestamp(msg) else avatar()
+        if (!inChat) avatar()
         TurnByline(profile.name.ifBlank { stringResource(R.string.drawer_you) }, byline)
-        if (inChat) avatar() else TurnTimestamp(msg)
+        if (inChat) avatar()
     } else {
         ReplyAvatar(msg, assistant, 24.dp, Modifier.testTag("turn-assistant-avatar"))
         TurnByline(assistant.personalized()?.name ?: msg.model.ifBlank { "HydrionHub" }, byline)
-        TurnTimestamp(msg)
     }
+    if (!inChat) TurnTimestamp(msg, inSheet = true)
 }
 
 @Composable
@@ -478,7 +486,9 @@ internal fun AssistantTurn(msg: Message, chat: Conversation, query: String, vm: 
             }
             Generation.Completed -> Unit
         }
-        if (mode == Mode.Chat && !msg.status.isActive) ChatTurnActions(msg, chat, vm, busy, open)
+        if (mode == Mode.Chat) {
+            if (msg.status.isActive) TurnTimestamp(msg) else ChatTurnActions(msg, chat, vm, busy, open)
+        }
     }
 }
 
@@ -519,10 +529,10 @@ private fun ImageMessageActions(msg: Message, vm: HubViewModel, busy: Boolean) {
     var menu by remember { mutableStateOf(false) }
     var dialog by rememberSaveable { mutableStateOf<String?>(null) }
     var edit by rememberSaveable { mutableStateOf("") }
-    val clipboard = LocalClipboardManager.current
+    val copyText = rememberPlainTextCopier()
     val colors = MaterialTheme.colorScheme
     val copy = msg.text.ifEmpty { msg.prompt }
-    val copyMessage = { clipboard.setText(AnnotatedString(copy)) }
+    val copyMessage = { copyText(copy) }
     val openEditor = { edit = msg.text; dialog = "edit" }
 
     Box {
@@ -547,7 +557,7 @@ private fun ImageMessageActions(msg: Message, vm: HubViewModel, busy: Boolean) {
             dismissButton = { TextButton(onClick = { dialog = null }) { Text("取消") } })
         "edit" -> AlertDialog(onDismissRequest = { dialog = null }, title = { Text("编辑消息") },
             text = { OutlinedTextField(value = edit, onValueChange = { edit = it }, minLines = 2, maxLines = 6, label = { Text("消息内容") }) },
-            confirmButton = { TextButton(enabled = !busy && (edit.isNotBlank() || msg.attachments.isNotEmpty()), onClick = {
+            confirmButton = { TextButton(enabled = !busy && (edit.isNotBlank() || msg.attachments.isNotEmpty() || msg.stickers.isNotEmpty()), onClick = {
                 vm.editMessage(msg.id, edit); dialog = null
             }) { Text("保存") } },
             dismissButton = { TextButton(onClick = { dialog = null }) { Text("取消") } })

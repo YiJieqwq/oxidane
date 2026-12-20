@@ -2,15 +2,14 @@ package io.hydrion.hub.timeline.preview
 
 import android.content.res.Resources
 import io.hydrion.hub.R
+import io.hydrion.hub.model.visibleTurnCount
 import io.hydrion.hub.timeline.*
+import io.hydrion.hub.ui.TurnTimeFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
-import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 private const val visibleKinds = "'INPUT','GENERATION','ATTEMPT','ITEM_BEGIN','TOOL_PROPOSED'"
 
@@ -23,6 +22,7 @@ internal class StoredTurnPreview private constructor(
     val at get() = snapshot.at
     val firstId get() = snapshot.firstId
     val lastId get() = snapshot.lastId
+    fun turnCount() = snapshot.visibleTurnCount(forked = false)
 
     companion object {
         suspend fun open(root: File, connectionTrace: List<RecordedPhase> = emptyList(), expectedThread: String? = null,
@@ -86,12 +86,12 @@ internal class StoredTurnPreview private constructor(
         AND parent=? AND subject=? AND seq<=? ORDER BY CASE origin WHEN 'PROVIDER' THEN 0 WHEN 'CLIENT' THEN 1 ELSE 2 END,
         seq DESC LIMIT 1""", begin.head.parent!!, begin.subject!!, at).use { if (it.moveToFirst()) it.stored() else null }
 
-    private fun project(head: EventHead, resources: Resources, zone: ZoneId): StoredTurnCard {
+    private fun project(head: EventHead, resources: Resources, timestamps: TurnTimeFormatter): StoredTurnCard {
         val rows = visibleRows(head.id)
         val firstInput = rows.firstOrNull { it.head.kind == FactKind.INPUT && !it.data.getBoolean("steer") }
             ?: rows.firstOrNull { it.head.kind == FactKind.INPUT }
         val title = displayText(firstInput?.data?.optional("text")).ifBlank { resources.getString(R.string.timeline_preview_untitled) }
-        val stamp = head.startStamp(zone)
+        val stamp = head.startStamp(timestamps)
         val generations = rows.filter { it.head.kind == FactKind.GENERATION }.map { it.head.id }
         val sharedInputs = if (generations.size > 1) reusedInputs(head.id) else emptyMap()
         val selected = db.query("""SELECT gen FROM evt WHERE turn=? AND kind IN ('GENERATION','GENERATION_SELECTED')
@@ -172,12 +172,14 @@ internal class StoredTurnPreview private constructor(
     suspend fun page(edge: Long, older: Boolean, limit: Int, resources: Resources, zone: ZoneId): List<StoredTurnCard> =
         withContext(Dispatchers.IO) {
             val window = if (older) snapshot.older(edge, limit) else snapshot.newer(edge, limit)
-            window.map { project(it, resources, zone) }
+            val timestamps = TurnTimeFormatter.from(resources, zone)
+            window.map { project(it, resources, timestamps) }
         }
 
     suspend fun windowAt(turnId: String, limit: Int, resources: Resources, zone: ZoneId): List<StoredTurnCard> =
         withContext(Dispatchers.IO) {
-            snapshot.windowAt(turnId, limit).map { project(it, resources, zone) }
+            val timestamps = TurnTimeFormatter.from(resources, zone)
+            snapshot.windowAt(turnId, limit).map { project(it, resources, timestamps) }
         }
 }
 

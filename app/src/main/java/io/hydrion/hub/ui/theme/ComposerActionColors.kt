@@ -14,3 +14,7 @@ internal fun ColorScheme.composerActionInk(accented: Boolean, darkChat: Boolean)
     accented -> onPrimary
     else -> onSurfaceVariant
 }
+
+// The accent used as text is too bright to put a white arrow on.
+internal fun sendButtonFill(darkChat: Boolean): Color =
+    if (darkChat) Color(0xFF367EBE) else Color(0xFF246CA8)

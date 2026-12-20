@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -26,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import io.hydrion.hub.R
 import io.hydrion.hub.model.Draft
 import io.hydrion.hub.model.Conversation
+import io.hydrion.hub.ui.messages.MessageStickerArt
 import kotlinx.coroutines.launch
 
 @Composable
@@ -53,6 +56,11 @@ internal fun ReplacedWorkspace(drafts: List<Pair<Conversation, Draft>>) {
                 }
                 if (draft.text.isNotEmpty()) SelectionContainer {
                     Text(draft.text, Modifier.testTag("recovery-draft-text:${thread.id}"))
+                }
+                if (draft.stickers.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(draft.stickers) { MessageStickerArt(it, Modifier.size(64.dp)) }
+                    }
                 }
                 if (draft.attachments.isNotEmpty()) {
                     Text(stringResource(R.string.workspace_replaced_attachments), style = MaterialTheme.typography.labelLarge)

@@ -1,6 +1,7 @@
 package io.hydrion.hub.ui.chrome
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -10,11 +11,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -36,31 +41,55 @@ import kotlin.math.roundToInt
 /** The regular chat history provides ordered phases, without comparable start/end pairs for every phase. */
 internal data class TurnAxisBands(val colors: List<Color>, val completed: Boolean)
 
-private fun DrawScope.drawTurnBands(bands: TurnAxisBands, x: Float, top: Float, bottom: Float, gap: Float = 0f) {
-    val width = 4.dp.toPx()
-    var y = top
-    for ((i, ink) in bands.colors.withIndex()) {
-        val end = if (i == bands.colors.lastIndex) bottom + gap else
-            (top + (bottom - top) * (i + 1) / bands.colors.size).roundToInt().toFloat().coerceIn(top, bottom)
-        if (end > y) drawRect(ink, Offset(x - width / 2, y), Size(width, end - y))
-        y = end
+/** Both timelines use the same phase colours. The original pastels need darker ink on light surfaces. */
+internal class RailInk(private val node: Color) {
+    private val onLight = node.luminance() < .5f
+    fun phase(color: Color): Color = if (onLight) lerp(color, node, .43f) else color
+}
+
+// Each segment stays within its interval. Shrink the split before sacrificing a short observation.
+internal fun DrawScope.railSegment(x: Float, start: Float, end: Float, color: Color,
+    insetStart: Boolean = false, insetEnd: Boolean = false, width: Dp = 4.dp) {
+    if (end <= start) return
+    val gap = minOf(1.dp.toPx(), ((end - start - 1f) / 2).coerceAtLeast(0f))
+    val top = if (insetStart) start + gap else start
+    val bottom = if (insetEnd) end - gap else end
+    val px = width.toPx()
+    val radius = minOf(px, bottom - top) / 2
+    drawRoundRect(color, Offset(x - px / 2, top), Size(px, bottom - top), CornerRadius(radius))
+}
+
+internal fun DrawScope.railNode(point: Offset, radius: Float, ink: Color, complete: Boolean) {
+    if (radius <= 0f) return
+    if (complete) drawCircle(ink, radius, point)
+    else {
+        val stroke = radius * .5f
+        drawCircle(ink, radius - stroke / 2, point, style = Stroke(stroke))
     }
 }
 
-private fun DrawScope.tick(x: Float, y: Float, solid: Boolean, ink: Color) {
-    val left = x - 6.dp.toPx()
-    val unit = 1.dp.toPx()
-    if (solid) drawRect(ink, Offset(left, y), Size(12 * unit, unit))
-    else for (i in 0..2) drawRect(ink, Offset(left + 4.5f * i * unit, y), Size(3 * unit, unit))
+private fun DrawScope.drawTurnBands(bands: TurnAxisBands, x: Float, top: Float, bottom: Float, colors: RailInk) {
+    if (bottom <= top) return
+    var y = top
+    for ((i, ink) in bands.colors.withIndex()) {
+        val end = if (i == bands.colors.lastIndex) bottom else
+            (top + (bottom - top) * (i + 1) / bands.colors.size).roundToInt().toFloat().coerceIn(top, bottom)
+        railSegment(x, y, end, colors.phase(ink), insetStart = i > 0, insetEnd = i < bands.colors.lastIndex)
+        y = end
+    }
 }
 
 internal fun Modifier.localTurnAxis(bands: TurnAxisBands, first: Boolean, last: Boolean, ink: Color) = drawBehind {
     val x = if (layoutDirection == LayoutDirection.Ltr) 8.dp.toPx() else size.width - 8.dp.toPx()
     val gap = if (last) 0f else 12.dp.roundToPx().toFloat()
     val bottom = (size.height - gap).coerceAtLeast(0f)
-    drawTurnBands(bands, x, 0f, bottom, gap)
-    if (first) tick(x, 0f, true, ink)
-    tick(x, if (last) (bottom - 1.dp.toPx()).coerceAtLeast(0f) else bottom + gap / 2, bands.completed, ink)
+    val radius = minOf(4.dp.toPx(), bottom / 5)
+    val start = if (first) radius * 2.5f else 0f
+    val end = if (last) bottom - radius * 2.5f else bottom
+    drawTurnBands(bands, x, start, end, RailInk(ink))
+    if (first) railNode(Offset(x, radius), radius, ink, complete = true)
+    val close = if (last) bottom - radius else bottom + gap / 2
+    railNode(Offset(x, close), if (last) radius else 3.dp.toPx(), ink, bands.completed)
 }
 
 /** Preview on down. Only a committed tap or an intentional vertical drag moves the list. */
@@ -133,6 +162,9 @@ internal data class RailHold(val index: Int, val fraction: Float)
 
 @Composable
 private fun WholeThreadRail(count: Int, at: (Int) -> TurnAxisBands, list: LazyListState, ink: Color, modifier: Modifier) {
+    val palette = remember(ink) { RailInk(ink) }
+    val page = heldRailBackground
+    val positionInk = MaterialTheme.colorScheme.onPrimaryContainer
     Box(modifier) {
         Canvas(Modifier.matchParentSize().graphicsLayer()) {
             if (count == 0 || size.height < 1f) return@Canvas
@@ -147,19 +179,42 @@ private fun WholeThreadRail(count: Int, at: (Int) -> TurnAxisBands, list: LazyLi
                     val index = position.toInt().coerceIn(0, count - 1)
                     val colors = at(index).colors
                     val phase = ((position - index) * colors.size).toInt().coerceIn(colors.indices)
-                    drawRect(colors[phase], Offset(x - 2.dp.toPx(), pixel.toFloat()), Size(4.dp.toPx(), 1f))
+                    drawRect(palette.phase(colors[phase]), Offset(x - 2.dp.toPx(), pixel.toFloat()), Size(4.dp.toPx(), 1f))
                 }
             } else {
                 for (i in 0 until count) {
                     val top = (height * i / count).roundToInt().toFloat()
                     val end = (height * (i + 1) / count).roundToInt().toFloat()
-                    val band = at(i)
-                    drawTurnBands(band, x, top, end)
-                    if (i < count - 1 && slot >= 2.dp.toPx()) tick(x, end - 1.dp.toPx(), band.completed, ink)
+                    drawTurnBands(at(i), x, top, end, palette)
                 }
             }
-            tick(x, 0f, true, ink)
-            tick(x, height - 1.dp.toPx(), at(count - 1).completed, ink)
+            fun stop(y: Float, radius: Float, complete: Boolean) {
+                val point = Offset(x, y)
+                drawCircle(page, radius * 1.5f, point)
+                railNode(point, radius, ink, complete)
+            }
+            if (slot >= 6.dp.toPx()) {
+                val inner = minOf(3.dp.toPx(), slot * .22f)
+                for (i in 1 until count) stop(height * i / count, inner, at(i - 1).completed)
+            }
+            // Match the existing 1 dp edge snap if a turn is too short for a round terminal.
+            val radius = minOf(4.dp.toPx(), height / 4, maxOf(1.dp.toPx(), slot / 3))
+            if (radius <= 1.dp.toPx()) {
+                val cap = radius * 2
+                val edge = 4.dp.toPx()
+                drawRoundRect(ink, Offset(x - edge, 0f), Size(edge * 2, cap), CornerRadius(radius))
+                if (at(count - 1).completed) {
+                    drawRoundRect(ink, Offset(x - edge, height - cap), Size(edge * 2, cap), CornerRadius(radius))
+                } else {
+                    drawRect(page, Offset(x - edge, height - cap), Size(edge * 2, cap))
+                    for (left in listOf(x - edge, x + radius)) {
+                        drawRoundRect(ink, Offset(left, height - cap), Size(edge - radius, cap), CornerRadius(radius))
+                    }
+                }
+            } else {
+                stop(radius, radius, complete = true)
+                stop(height - radius, radius, at(count - 1).completed)
+            }
         }
         Canvas(Modifier.matchParentSize()) {
             if (count == 0 || size.height < 1f) return@Canvas
@@ -171,8 +226,9 @@ private fun WholeThreadRail(count: Int, at: (Int) -> TurnAxisBands, list: LazyLi
             fun fraction(px: Int, start: Int, length: Int) = ((px - start).toFloat() / length.coerceAtLeast(1)).coerceIn(0f, 1f)
             val from = slot * (first.index + fraction(layout.viewportStartOffset, first.offset, first.size))
             val to = slot * (last.index + fraction(layout.viewportEndOffset, last.offset, last.size))
-            val markerX = center.x + (if (layoutDirection == LayoutDirection.Ltr) 8 else -10).dp.toPx()
-            drawRect(ink, Offset(markerX, from.coerceIn(0f, (height - 1f))), Size(2.dp.toPx(), (to - from).coerceAtLeast(1f)))
+            val markerX = center.x + (if (layoutDirection == LayoutDirection.Ltr) 9 else -9).dp.toPx()
+            val top = from.coerceIn(0f, height - 1f)
+            railSegment(markerX, top, to.coerceIn(top + 1f, height), positionInk, width = 2.dp)
         }
     }
 }
@@ -186,7 +242,10 @@ internal fun TimelineAxisLayout(threadId: String, list: LazyListState, count: In
         if (count > 0) {
             val strip = Modifier.align(Alignment.CenterStart).padding(start = 8.dp).width(32.dp).fillMaxHeight()
             // Keep the input node mounted while the representation underneath the finger changes.
-            if (held != null) WholeThreadRail(count, at, list, MaterialTheme.colorScheme.onSurface, strip)
+            if (held != null) {
+                Spacer(Modifier.matchParentSize().background(railScrim))
+                WholeThreadRail(count, at, list, MaterialTheme.colorScheme.onSurface, strip)
+            }
             RailDateOverlay(held, count, timeAt, zone, Modifier.matchParentSize())
             Spacer(strip.testTag("timeline-rail").railNavigation(list, count).seekRail(threadId, list, count) { held = it })
         }

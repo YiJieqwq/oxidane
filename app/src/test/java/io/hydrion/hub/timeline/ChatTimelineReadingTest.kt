@@ -2,8 +2,6 @@ package io.hydrion.hub.timeline
 
 import android.graphics.Bitmap
 import android.os.Looper
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.TextLayoutResult
@@ -13,6 +11,7 @@ import io.hydrion.hub.model.*
 import io.hydrion.hub.timeline.preview.StepMeasure
 import io.hydrion.hub.timeline.preview.timelinePage
 import io.hydrion.hub.ui.openConversationTimeline
+import io.hydrion.hub.ui.returnFromTimeline
 import io.hydrion.hub.ui.messages.MessageStyleStore
 import io.hydrion.hub.ui.messages.MessageTone
 import java.io.File
@@ -32,7 +31,8 @@ class ChatTimelineReadingTest : PlainChatFixture() {
         val app = isolatedApp()
         val store = ThreadChatStore(AppRestoreStore.current(app).threads(app.filesDir))
         val rows = listOf("Basil", "Parsley", "Rosemary").flatMap { herb ->
-            val question = Message(role = Role.User, text = "Check the $herb bed")
+            val detail = if (herb == "Parsley") " before deciding how much to water this afternoon" else ""
+            val question = Message(role = Role.User, text = "Check the $herb bed$detail")
             listOf(question, Message(role = Role.Assistant, text = "$herb is ready to water.", replyTo = question.id))
         }
         val chat = Conversation(title = "Greenhouse journal", messages = rows)
@@ -80,19 +80,75 @@ class ChatTimelineReadingTest : PlainChatFixture() {
                 shadowOf(Looper.getMainLooper()).idle()
                 turns.all { screen.onAllNodesWithTag("preview-card:$it", true).fetchSemanticsNodes().isNotEmpty() }
             }
-            verify("dark-collapsed", 0xff1b2023.toInt(), android.graphics.Color.BLACK)
+            verify("dark-collapsed", 0xff1c2025.toInt(), android.graphics.Color.BLACK)
             screen.onNodeWithTag("preview-toggle:${turns[1]}").performClick()
             screen.onNode(hasText("Parsley is ready to water.", substring = true) and
                 hasAnyAncestor(hasTestTag("preview-card:${turns[1]}")), useUnmergedTree = true).assertIsDisplayed()
-            verify("dark-expanded", 0xff1b2023.toInt(), android.graphics.Color.BLACK)
+            verify("dark-expanded", 0xff1c2025.toInt(), android.graphics.Color.BLACK)
+            verifyExpandedCardAndHeldRail(turns, rows[2].text)
             screen.runOnIdle { styles.update { it.copy(tone = MessageTone.Light) } }
-            verify("light-expanded", lightColorScheme().surfaceContainerHigh.toArgb(), android.graphics.Color.WHITE)
+            verify("light-expanded", android.graphics.Color.WHITE, android.graphics.Color.WHITE)
         } finally {
             screen.runOnUiThread {
                 styles.update { original }
                 owner.viewModelStore.clear()
             }
         }
+    }
+
+    private fun verifyExpandedCardAndHeldRail(turns: List<String>, question: String) {
+        val id = turns[1]
+        val layouts = mutableListOf<TextLayoutResult>()
+        screen.onNode(hasText(question) and hasAnyAncestor(hasTestTag("preview-card:$id")), true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(1, layouts.single().lineCount)
+        assertTrue(layouts.single().isLineEllipsized(0))
+
+        fun node(tag: String) = screen.onNodeWithTag(tag, true)
+        fun bounds(tag: String) = node(tag).fetchSemanticsNode().boundsInWindow
+        val density = screen.activity.resources.displayMetrics.density
+        fun px(dp: Int) = (dp * density).roundToInt()
+        val card = bounds("preview-card:$id")
+        val top = bounds("preview-toggle:$id").bottom.roundToInt()
+        val bottom = card.bottom.roundToInt() - px(6)
+        val left = card.left.roundToInt() + px(6)
+        val right = card.right.roundToInt() - px(6)
+        val axis = bounds("timeline-rail")
+        val x = axis.center.x.roundToInt()
+        // Measure the spine away from the finger, stops and date markers at slot centers.
+        fun Bitmap.stroke(y: Float) = (x - px(5) until x + px(5)).count {
+            getPixel(it, y.roundToInt()) != android.graphics.Color.BLACK
+        }
+        val rows = turns.map { bounds("preview-rail:$it") }
+        val normal = screen.runOnIdle { screen.activity.window.decorView.drawToBitmap() }
+        val widths = try {
+            // Three dp into each corner lies outside a 14 dp arc but inside the old 6 dp arc.
+            for (y in listOf(top + px(3), bottom - px(3) - 1)) {
+                assertNotEquals(0xff1c2025.toInt(), normal.getPixel(left + px(24), y))
+                for (edge in listOf(left + px(3), right - px(3) - 1)) {
+                    assertEquals(0xff1c2025.toInt(), normal.getPixel(edge, y))
+                }
+            }
+            rows.map { normal.stroke(it.top + it.height * .25f) }
+        } finally {
+            normal.recycle()
+        }
+        assertEquals(listOf(px(4), px(6), px(4)), widths)
+        val rail = node("timeline-rail")
+        rail.performTouchInput { down(center) }
+        try {
+            node("timeline-full-rail").assertIsDisplayed()
+            node("timeline-rail-time").assertIsDisplayed()
+            val held = screen.runOnIdle { screen.activity.window.decorView.drawToBitmap() }
+            try {
+                assertEquals(widths, turns.indices.map { held.stroke(axis.top + axis.height * (it + .25f) / turns.size) })
+            } finally {
+                held.recycle()
+            }
+        } finally {
+            rail.performTouchInput { cancel() }
+        }
+        node("timeline-full-rail").assertDoesNotExist()
     }
 
     @Test fun regularPagesShareTheVisibleTurnAcrossPageWindowsAndForks() {
@@ -196,7 +252,7 @@ class ChatTimelineReadingTest : PlainChatFixture() {
             waitFor(hit)
             screen.onNodeWithTag(hit, true).assertIsDisplayed()
             // The match remains reachable even though its text is beyond the displayed summary.
-            screen.onNodeWithTag("header-previous-page").performTouchInput { click() }
+            screen.returnFromTimeline()
             screen.waitUntil(10_000) {
                 shadowOf(Looper.getMainLooper()).idle()
                 screen.onAllNodesWithTag("thread-timeline", true).fetchSemanticsNodes().isEmpty()

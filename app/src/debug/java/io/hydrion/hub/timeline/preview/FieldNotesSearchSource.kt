@@ -8,6 +8,7 @@ import io.hydrion.hub.timeline.RailTime
 import io.hydrion.hub.timeline.TimelineFact as Fact
 import io.hydrion.hub.timeline.search.SearchRecord
 import io.hydrion.hub.timeline.search.TimelineSearchSource
+import io.hydrion.hub.ui.TurnTimeFormatter
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -21,7 +22,8 @@ internal class FieldNotesSearchSource(events: List<Observation>, resources: Reso
     override fun read(thread: UUID): List<SearchRecord> = if (thread == fieldNotesThread) rows else emptyList()
 }
 
-private class FieldNotesProjection(events: List<Observation>, private val res: Resources, private val zone: ZoneId) {
+private class FieldNotesProjection(events: List<Observation>, private val res: Resources, zone: ZoneId) {
+    private val timestamps = TurnTimeFormatter.from(res, zone)
     private val observations = events.associateBy { it.id }
     private val ends = events.filter { it.fact is Fact.EntityEnd }.associateBy { (it.fact as Fact.EntityEnd).entity }
     private val selectedVersions = buildMap {
@@ -88,7 +90,7 @@ private class FieldNotesProjection(events: List<Observation>, private val res: R
         val start = observation(id)
         val outcome = (ends[id]?.fact as? Fact.EntityEnd)?.outcome
         val label = listOf(res.getString(R.string.timeline_preview_turn_number, number), "#$number",
-            startStamp(start.observedAtMs, start.origin, zone))
+            startStamp(start.observedAtMs, start.origin, timestamps))
             .joinToString(" ")
         val body = input(inputId)
         val row = SearchRecord(fieldNotesThread, id, id, "turn", number, number,

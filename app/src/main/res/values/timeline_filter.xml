@@ -1,0 +1,34 @@
+<resources>
+    <string name="timeline_filter">Filters</string>
+    <string name="timeline_filter_from">Author</string>
+    <string name="timeline_filter_object">Object</string>
+    <string name="timeline_filter_type">Item or event</string>
+    <string name="timeline_filter_state">Status</string>
+    <string name="timeline_filter_turn">Turn number</string>
+    <string name="timeline_filter_generation">Reply version</string>
+    <string name="timeline_filter_boundary">Start or end</string>
+    <string name="timeline_filter_id">Object number</string>
+    <string name="timeline_filter_exit">Exit code</string>
+    <string name="timeline_filter_after">After date</string>
+    <string name="timeline_filter_before">Before date</string>
+    <string name="timeline_filter_date">Local date</string>
+    <string name="timeline_filter_text">Text</string>
+    <string name="timeline_filter_sort">Sort by time</string>
+    <string name="timeline_filter_read_error">Could not search this snapshot. Try again.</string>
+    <string name="timeline_filter_incomplete">Finish the filter or close the quote.</string>
+    <string name="timeline_filter_syntax">Check the operators and parentheses.</string>
+    <string name="timeline_filter_unknown">Unknown filter. Use quotes to search as text.</string>
+    <string name="timeline_filter_value">Check the value. Use is: with id:.</string>
+    <string name="timeline_filter_range">Use positive numbers or a range like 1..4.</string>
+    <string name="timeline_filter_date_error">Use YYYY-MM-DD or a timestamp with offset.</string>
+    <string name="timeline_filter_scope">Timeline searches this conversation only.</string>
+    <string name="timeline_filter_order">Use one sort option outside groups.</string>
+    <string name="timeline_filter_limit">Shorten the query or use fewer groups.</string>
+    <string name="timeline_filter_no_transport">This history has no structured API status or error codes.</string>
+    <string name="timeline_filter_pending">Searching the conversation</string>
+    <string name="timeline_filter_every_turn">Search includes all turns in this chat.</string>
+    <string name="timeline_filter_day_range">The start date can’t be later than the end date. Try %1$s.</string>
+    <string name="timeline_filter_no_metadata">This chat has no separate record for that filter.</string>
+    <string name="timeline_filter_attempt">Attempt number</string>
+    <string name="timeline_filter_date_format">Enter a day or range, such as %1$s or %2$s.</string>
+</resources>

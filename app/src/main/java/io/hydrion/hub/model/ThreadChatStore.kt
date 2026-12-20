@@ -97,6 +97,62 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
     internal fun editorInstance(id: String): String? =
         if (!editorIsReplaced) (bindings ?: publication.instances)[id] else null
 
+    // A draft can own local previews before it has a row, and briefly lose that row
+    // when its last text is cleared. Only this editor can carry it into a normal first save.
+    private val draftStickerScopes = mutableMapOf<String, String>()
+    // An actual history deletion grants one cleanup, never a draft to reopen.
+    private val deletedStickerScopes = mutableMapOf<String, String>()
+
+    // A standalone shelf must not create a workspace just to read local choices.
+    private fun stickerRegistry(): SQLiteDatabase? {
+        if (publication.storage == null && !File(root, sharedStoreFolder).exists()) return null
+        recoverReplacement()
+        return shared.admin()
+    }
+
+    // Unbound catalog readers follow the published row. An editor must still own
+    // the observed instance, including when a peer has since removed the row.
+    private fun ownsStickerScope(id: String, current: StickerOwner?): Boolean =
+        bindings == null || (!editorIsReplaced && editorInstance(id) == current?.instance)
+
+    // Always acquire publication before the private sticker DB, never in reverse order.
+    internal fun <T> withStickerScope(id: String, use: (String) -> T): T = synchronized(publication) {
+        val current = stickerRegistry()?.use { it.stickerOwner(id) }
+        check(ownsStickerScope(id, current)) { "This conversation is no longer current" }
+        val scope = current?.scope ?: if (bindings == null) "unbound"
+            else draftStickerScopes.getOrPut(id) { java.util.UUID.randomUUID().toString() }
+        use(scope)
+    }
+
+    // A conflicting clear can detach us before another window empties its draft.
+    // Two missing instances say nothing about who owns the parked preview.
+    internal fun cleanStickerScopes(ids: Set<String>, purge: (Map<String, StickerCleanup>) -> Unit) = synchronized(publication) {
+        if (editorIsReplaced) return@synchronized
+        if (bindings == null) return@synchronized purge(ids.associateWith { StickerCleanup.Only("unbound") })
+        val db = stickerRegistry() ?: return@synchronized
+        db.use {
+            db.transaction {
+                val eligible = buildMap {
+                    for (id in ids) {
+                        val current = db.stickerOwner(id)
+                        val local = deletedStickerScopes[id] ?: draftStickerScopes[id]
+                        when {
+                            current != null && current.instance == editorInstance(id) ->
+                                put(id, StickerCleanup.ExceptLive(current.scope))
+                            local != null && local != current?.scope ->
+                                put(id, StickerCleanup.Only(local))
+                        }
+                    }
+                }
+                if (eligible.isNotEmpty()) {
+                    draftStickerScopes.keys.removeAll(eligible.keys)
+                    deletedStickerScopes.keys.removeAll(eligible.keys)
+                    purge(eligible)
+                }
+            }
+        }
+    }
+
     fun contextMatches(db: SQLiteDatabase, id: String, instance: String?, start: String?): Boolean =
         !editorIsReplaced && instance != null && db.threadInstance(id) == instance && shared.threadMetadata(db, id).contextStart == start
 
@@ -129,7 +185,10 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
     }
 
     val revision get() = publication.revision
-    private val storage get() = publication.storage ?: openSharedGeneration(root,SavedWorkspace().index()).also { publication.storage = it }
+    private val storage get() = publication.storage ?: openSharedGeneration(root, SavedWorkspace().index()).also {
+        it.shared.ensureStickerAliases()
+        publication.storage = it
+    }
     private val shared get() = storage.shared
     private val decision get() = File(storage.folder,"replacement.json")
 
@@ -239,6 +298,12 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                 }
                 seenPrompts = seen
             }
+            for ((id, scope) in it.removedStickers) {
+                if (id == previous.unsent?.id || previous.otherUnsent.any { it.id == id }) draftStickerScopes[id] = scope
+                else deletedStickerScopes[id] = scope
+            }
+            draftStickerScopes.keys.removeAll { id -> id in it.bound }
+            deletedStickerScopes.keys.removeAll { id -> id in it.bound }
             bindings = it.bound
             // A first send can create its thread in this commit. Bind the original lease once.
             val active = publication.activeReplies
@@ -261,7 +326,8 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         ChatWriteResult.Committed(draftConflicts.keys.toSet(), receipt)
     }
 
-    private data class EditorRegistry(val bound: Map<String, String>, val live: Map<String, String>, val observedOrder: List<String>?)
+    private data class EditorRegistry(val bound: Map<String, String>, val live: Map<String, String>,
+        val observedOrder: List<String>?, val removedStickers: Map<String, String>)
 
     private fun applyEditorBase(db: SQLiteDatabase, before: SavedWorkspace, after: SavedWorkspace, fromChat: Boolean,
         allowDraftConflict: Boolean, unresolved: MutableMap<String, Set<DraftField>>, prepared: PreparedChatSend?,
@@ -269,6 +335,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         val bound = bindings.orEmpty().toMutableMap()
         val live = db.threadInstances().toMutableMap()
         val editable = mutableSetOf<String>()
+        val removedStickers = mutableMapOf<String, String>()
         val old = before.threads().associateBy { it.id }
         val next = after.threads().associateBy { it.id }
         val target = prepared?.before?.id
@@ -324,6 +391,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                     }
                     check(draft == before.drafts[id]) { "Pending draft changed in another editor" }
                 }
+                removedStickers[id] = checkNotNull(db.stickerOwner(id)).scope
                 shared.removeThread(db, id)
                 changedPrompts += id
                 bound.remove(id)
@@ -359,6 +427,10 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         for ((id, chat) in additions) {
             storage.register(db, id, storage.prepare(chat))
             val instance = checkNotNull(db.threadInstance(id))
+            draftStickerScopes[id]?.let { scope ->
+                db.execSQL("INSERT INTO hub.sticker_alias(thread_id,instance,scope) VALUES(?,?,?)",
+                    arrayOf(id, instance, scope))
+            }
             bound[id] = instance
             live[id] = instance
             shared.scope(db, id)
@@ -372,7 +444,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                 if (current.historyOrder() == known) merged.historyOrder() else null
             }
         }
-        return EditorRegistry(bound, live, observedOrder)
+        return EditorRegistry(bound, live, observedOrder, removedStickers)
     }
 
     private fun JSONObject.historyOrder() = getJSONArray("threads").rows()
@@ -423,11 +495,15 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         val old = before.threads().associateBy { it.id }
         val current = next.threads()
         val changes = current.filter { it != old[it.id] || before.drafts[it.id] != next.drafts[it.id] }
+        val removed = old.keys - current.map { it.id }.toSet()
+        val released = if (removed.isEmpty()) emptyMap() else shared.admin().use { db ->
+            removed.associateWith { checkNotNull(db.stickerOwner(it)).scope }
+        }
         val pending = File.createTempFile(".restore-", ".pending", storage.folder)
         try {
             val plan = JSONObject().put("id", java.util.UUID.randomUUID().toString()).put("index",next.index()).put("writes",JSONArray(changes.map {
                 delta(old[it.id],it,next.drafts[it.id])
-            })).put("removed",JSONArray((old.keys - current.map { it.id }.toSet()).toList()))
+            })).put("removed",JSONArray(removed.toList()))
             pending.writeSynced(plan.toString().toByteArray(Charsets.UTF_8))
         } catch (failure: Throwable) { pending.delete(); throw failure }
         val revision = publication.revision.value
@@ -444,6 +520,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                 hasWorkspaceSnapshot = false
                 observedHistoryOrder = null
                 bindings = null
+                deletedStickerScopes.putAll(released)
                 publication.replacementEpoch.value = editorEpoch
                 publication.revision.value++
             }
@@ -547,10 +624,15 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         if (!published.contains(id)) return@synchronized null
         val db = published.database(id, readOnly = true)
         try {
-            val reader = ThreadTurnSnapshot.fromConnection(db, at)
             val instance = checkNotNull(db.threadInstance(id))
+            // A revision refresh drops the old reader. Check the editor binding even
+            // on the first page, before reading counts or bodies from a reused ID.
+            check((bindings == null || editorInstance(id) == instance) &&
+                (previous == null || previous.thread == id && previous.instance == instance)) {
+                "Timeline thread changed"
+            }
+            val reader = ThreadTurnSnapshot.fromConnection(db, at)
             val selection = previous ?: TimelinePageSelection(id, instance, db.selectedRevisionsByTurn())
-            check(selection.thread == id && selection.instance == instance) { "Timeline thread changed" }
             reader to selection
         } catch (failure: Throwable) {
             db.close()
@@ -686,6 +768,8 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         seenPrompts = seenPrompts - id
         draftConflicts = draftConflicts - id
         observedHistoryOrder = observedHistoryOrder?.let { it.filterNot { prior -> prior == id } + id }
+        draftStickerScopes.remove(id)
+        deletedStickerScopes.remove(id)
         bindings = bindings.orEmpty() + (id to instance)
         publication.instances = publication.instances + (id to instance)
         publication.revision.value++
@@ -728,6 +812,35 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         return data.put("changes", changes).put("removed", removed).put("observed", System.currentTimeMillis())
     }
 }
+
+// The original sticker DB used a hash of the portable ID. Snapshot the owners of
+// those addresses once, in the main DB, before any catalog edits. Never infer a
+// legacy owner from leftover image rows after a delete or a crash.
+private fun SharedThreadDatabase.ensureStickerAliases() = admin().use { db ->
+    db.transaction {
+        if (!db.query("SELECT 1 FROM hub.sqlite_master WHERE type='table' AND name='sticker_alias'")
+                .use { it.moveToFirst() }) {
+            db.execSQL("""CREATE TABLE hub.sticker_alias(
+                thread_id TEXT PRIMARY KEY NOT NULL REFERENCES thread_registry(thread_id) ON DELETE CASCADE,
+                instance TEXT NOT NULL, scope TEXT NOT NULL)""")
+            db.execSQL("""INSERT INTO hub.sticker_alias(thread_id,instance,scope)
+                SELECT thread_id,instance,'' FROM hub.thread_registry""")
+        }
+    }
+}
+
+internal sealed interface StickerCleanup {
+    data class Only(val scope: String) : StickerCleanup
+    data class ExceptLive(val scope: String) : StickerCleanup
+}
+
+// The usual owner is the registry UUID. An alias can only name that exact instance.
+private data class StickerOwner(val instance: String, val scope: String)
+
+private fun SQLiteDatabase.stickerOwner(id: String): StickerOwner? =
+    query("""SELECT r.instance, coalesce(a.scope,r.instance) FROM hub.thread_registry r
+        LEFT JOIN hub.sticker_alias a ON a.thread_id=r.thread_id AND a.instance=r.instance
+        WHERE r.thread_id=?""", id).use { if (it.moveToFirst()) StickerOwner(it.getString(0), it.getString(1)) else null }
 
 internal fun SQLiteDatabase.threadInstance(id: String): String? =
     query("SELECT instance FROM hub.thread_registry WHERE thread_id=?", id).use { if (it.moveToFirst()) it.getString(0) else null }

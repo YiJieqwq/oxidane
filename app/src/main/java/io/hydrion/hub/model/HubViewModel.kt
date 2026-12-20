@@ -3,6 +3,7 @@ package io.hydrion.hub.model
 import android.app.Application
 import java.io.File
 import io.hydrion.hub.R
+import io.hydrion.hub.stickers.ChatStickerStore
 import io.hydrion.hub.timeline.PlainChatTimeline
 import io.hydrion.hub.ui.messages.MessageStyleStore
 import androidx.lifecycle.AndroidViewModel
@@ -43,6 +44,9 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
 
     private val historyFile = if (timeline != null) HistoryFile(app) else null
     internal val threadStore = if (timeline == null) ThreadChatStore(AppRestoreStore.current(app).threads(app.filesDir)) else null
+    internal val chatStickers by lazy {
+        ChatStickerStore(app, legacy = timeline != null, editor = threadStore)
+    }
     private val threadDocuments: ThreadDocumentTransfer? by lazy { threadStore?.let { ThreadTransfer(app, it) } }
     // Guarded by historyLock. A scoped import keeps live generations and their receipt waiters intact.
     private var earliestMergedWrite = 0L
@@ -54,7 +58,9 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     // its own draft. A whole-workspace operation requires every draft to be committed.
     private fun writeHistory(batch: HistoryWrite, requiredThread: String? = null): Boolean {
         if (batch.order < earliestMergedWrite) return false
-        val store = threadStore ?: return requireNotNull(historyFile).write(batch)
+        val store = threadStore ?: return requireNotNull(historyFile).write(batch).also {
+            if (it) clearCommittedSheets(batch.baseOrder)
+        }
         return when (val result = store.writeChat(batch)) {
             ChatWriteResult.Superseded -> false
             ChatWriteResult.Replaced -> {
@@ -62,6 +68,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
                 false
             }
             is ChatWriteResult.Committed -> {
+                clearCommittedSheets(batch.baseOrder)
                 val prior = conflictingDrafts
                 conflictingDrafts = result.conflictingDrafts
                 val current = state.value.current.id
@@ -102,6 +109,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     internal val appRestores = AppRestoreStore.current(app)
     private val images = GeneratedImageStore(app)
     internal val backups by lazy { LocalChatBackup(getApplication(), images) }
+    private val stickerMessenger by lazy { StickerMessenger(app, chatStickers) }
     private val chatGeneration = ChatGenerationRepository({ providers.catalog.value }, providers::sessionKey, app::responsesImageSources, stream)
     private val generation = ImageGenerationRepository(
         chatGeneration,
@@ -119,7 +127,8 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
             else changes.checkpoint(chat, reply)?.let { writes.trySend(storageEpoch to it) }
         }, commitAnswers = ::commitAnswerHistory, textTimeline = timeline, threadStore = threadStore, recordTerminal = changes::recordTerminal,
         timelineSaveFailedMessage = { app.getString(io.hydrion.hub.R.string.chat_timeline_save_failed) },
-        contextChangedMessage = { app.getString(io.hydrion.hub.R.string.chat_context_changed) })
+        contextChangedMessage = { app.getString(io.hydrion.hub.R.string.chat_context_changed) },
+        stickers = { stickerMessenger })
     internal val translations = ReplyTranslations(viewModelScope, session, chatGeneration)
     internal val questions get() = session.questions
     val state = session.state
@@ -233,7 +242,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
                 if (draft != base[thread.id] || thread.id in conflictingDrafts) add(thread to draft)
             }
         }
-    }.filter { (_, draft) -> draft.text.isNotEmpty() || draft.attachments.isNotEmpty() }
+    }.filter { (_, draft) -> draft.text.isNotEmpty() || draft.attachments.isNotEmpty() || draft.stickers.isNotEmpty() }
 
     internal fun backupSnapshot(): SavedWorkspace {
         check(loaded)
@@ -269,6 +278,9 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
                         check(writeHistory(pending))
                         documents.importThread(file, reserved) { staged ->
                             if (state.value.assistants.none { it.id == staged.assistantId }) throw MissingThreadAssistant()
+                        }.also { (imported, _) ->
+                            // A portable thread must never acquire a local sheet through a reused ID.
+                            clearLocalSheets(setOf(imported.id))
                         }
                     }
                     translations.retain(chat.id, emptyList())
@@ -355,6 +367,10 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     private suspend fun commitBackup(before: SavedWorkspace, after: SavedWorkspace, rollback: java.io.File?) {
         historyLock.withLock {
             val store = threadStore
+            val previousIds = (before.history + before.pending).mapTo(hashSetOf()) { it.id }
+            val nextIds = (after.history + after.pending).mapTo(hashSetOf()) { it.id }
+            // A merge can reuse an ID from an old local chat, just like a single-thread import.
+            val incoming = nextIds - previousIds
             if (store != null) {
                 val pending = withContext(Dispatchers.Main.immediate) {
                     check(backupSnapshot() == before)
@@ -377,6 +393,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
                 val path = requireNotNull(historyFile).path
                 val staged = stageBackupHistory(path, after)
                 try {
+                    chatStickers.forgetThreads(incoming)
                     withContext(Dispatchers.Main.immediate) {
                         check(loaded && backupSnapshot() == before)
                         rollback?.let(backups::publishRollback)
@@ -386,12 +403,56 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
                     }
                 } finally { staged.delete() }
             }
+            val removed = previousIds - nextIds
+            clearLocalSheets(if (store == null) removed else removed + incoming)
         }
     }
 
     fun clearNotice() { mutableNotice.value = null }
     internal fun reportError(id: String, error: String) { mutableErrors.update { it + (id to error) } }
     internal fun clearError(id: String) { mutableErrors.update { it - id } }
+    // Sticker choices and local sheets are never serialized in the conversation.
+    // A failure in this auxiliary store cannot roll back a committed history change.
+    private fun clearLocalSheets(ids: Set<String>) {
+        try {
+            chatStickers.forgetThreads(ids)
+        } catch (_: Exception) {
+            mutableNotice.value = getApplication<Application>().getString(R.string.sticker_cleanup_failed)
+        }
+    }
+
+    // A drawer change is optimistic. Wait for its base (or a conflated successor)
+    // to commit, whether the writer or the close notification gets historyLock first.
+    private var committedHistoryOrder = 0L
+    private val closedSheets = mutableMapOf<String, Long>()
+
+    private fun clearCommittedSheets(order: Long = 0L) {
+        committedHistoryOrder = maxOf(committedHistoryOrder, order)
+        if (closedSheets.isEmpty()) return
+        val ready = closedSheets.filterValues { it <= committedHistoryOrder }.keys
+        if (ready.isNotEmpty()) {
+            closedSheets.keys.removeAll(ready)
+            clearLocalSheets(ready)
+        }
+    }
+
+    private fun discardClosedSheets(ids: Set<String>) {
+        val removed = ids - session.editorThreadIds()
+        if (removed.isEmpty()) return
+        val orphaned = removed.toMutableSet()
+        state.value.history.forEach { orphaned.remove(it.id) }
+        val order = changes.latest?.baseOrder ?: 0L
+        if (orphaned.isNotEmpty()) viewModelScope.launch(Dispatchers.IO) {
+            historyLock.withLock {
+                val current = state.value
+                orphaned.remove(current.current.id)
+                current.history.forEach { orphaned.remove(it.id) }
+                for (id in orphaned) closedSheets[id] = maxOf(order, closedSheets[id] ?: 0L)
+                clearCommittedSheets()
+            }
+        }
+    }
+
     fun newConversation() {
         if (!state.value.modeLocked) {
             val id = state.value.current.id
@@ -400,15 +461,23 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
             pendingSends.value[id]?.let { it.newChatAfterCommit = true; return }
             clearError(id)
         }
+        val previous = state.value.current.id.takeUnless { state.value.modeLocked }
         session.newConversation()
+        if (previous != null) discardClosedSheets(setOf(previous))
     }
     fun openConversation(id: String) {
         val previous = state.value.current.id
+        val unsent = !state.value.modeLocked
         session.openConversation(id)
+        if (unsent) discardClosedSheets(setOf(previous))
         if (state.value.current.id != previous) pendingSends.value[previous]?.newChatAfterCommit = false
         if (state.value.current.id == id && id in conflictingDrafts) showDraftConflict()
     }
-    fun setMode(mode: Mode) = session.setMode(mode)
+    fun setMode(mode: Mode) {
+        if (mode != Mode.Chat && state.value.draft.stickers.isNotEmpty()) {
+            mutableNotice.value = getApplication<Application>().getString(R.string.sticker_chat_only)
+        } else session.setMode(mode)
+    }
     internal fun setPanelActionsDenied(chatId: String, denied: Boolean) {
         if (loaded) session.setPanelActionsDenied(chatId, denied)
     }
@@ -430,17 +499,21 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     internal fun deleteConversations(ids: Set<String>) {
         if (!loaded) return
         session.deleteConversations(ids)
+        discardClosedSheets(ids)
         mutableErrors.update { it - ids }
     }
     fun togglePin(id: String) = session.togglePin(id)
     fun deleteConversation(id: String) {
         session.deleteConversation(id)
+        discardClosedSheets(setOf(id))
         clearError(id)
     }
     fun setDraft(text: String) = session.setDraft(text)
     internal fun restoreModelPickerDraft(id: String, draft: Draft) = session.restoreModelPickerDraft(id, draft)
     fun setSearch(value: String) = session.setSearch(value)
     fun setImageTool(value: String) = session.setImageTool(value)
+    internal fun addSticker(sticker: MessageSticker) = session.addSticker(sticker)
+    internal fun removeSticker(id: String) = session.removeSticker(id)
     fun addAttachment(attachment: Attachment) = session.addAttachment(attachment)
     fun removeAttachment(id: String) = session.removeAttachment(id)
     fun referenceImage(imageKey: String, width: Int? = null, height: Int? = null) =
@@ -450,18 +523,18 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
              restoreDraftOnError: Boolean = false) {
         val id = state.value.current.id
         val store = threadStore
-        if (store == null) {
+        if (store == null && state.value.draft.stickers.isEmpty()) {
             clearError(id)
             session.send(model, parameters, search, imageTool, image, remoteModel, restoreDraftOnError)
             return
         }
-        if (!loaded || store.editorIsReplaced || awaitingSend(id)) return
+        if (!loaded || store?.editorIsReplaced == true || awaitingSend(id)) return
         if (id in conflictingDrafts) {
             showDraftConflict()
             return
         }
         val prepared = session.prepareSend(model, parameters, search, imageTool, image, remoteModel, restoreDraftOnError) ?: return
-        val reservation = SendReservation(store.observedPromptOrder(id))
+        val reservation = SendReservation(store?.observedPromptOrder(id) ?: 0L)
         pendingSends.value += id to reservation
         val epoch = storageEpoch
         viewModelScope.launch {
@@ -477,6 +550,9 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
             } catch (_: ChangedChatContext) {
                 val message = getApplication<Application>().getString(io.hydrion.hub.R.string.chat_context_changed)
                 if (state.value.current.id == id) mutableNotice.value = message else reportError(id, message)
+            } catch (rejected: StickerSendFailure) {
+                val message = rejected.message.orEmpty()
+                if (state.value.current.id == id) mutableNotice.value = message else reportError(id, message)
             } catch (rejected: FreshSendRejected) {
                 reportSendFailure(id, rejected.draftConflict)
             } catch (_: Exception) {
@@ -489,10 +565,23 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
 
     // Called under historyLock. Keep queued snapshots behind this decision, including
     // when the owner closes while SQLite is committing.
-    private suspend fun commitPreparedSend(store: ThreadChatStore, prepared: PreparedChatSend,
+    private suspend fun commitPreparedSend(store: ThreadChatStore?, prepared: PreparedChatSend,
         reservation: SendReservation, epoch: Long) {
         val id = prepared.before.id
+        val grants = if (prepared.reply.remoteModel == null && prepared.user.stickers.isEmpty()) emptyMap()
+            else withContext(Dispatchers.IO) { stickerMessenger.checkDraft(prepared, providers.catalog.value) }
+        if (epoch != storageEpoch || reservation.stopped) return
         val snapshot = session.projectSend(prepared) ?: return
+        fun accept() {
+            clearError(id)
+            val screen = state.value
+            val openNew = reservation.newChatAfterCommit && !reservation.stopped &&
+                screen.current.id == id && screen.draft === prepared.draft
+            if (session.acceptChecked(prepared, start = !reservation.stopped, grants = grants) && openNew &&
+                state.value.current.id == id) session.newConversation()
+        }
+        // The file-backed editor also validates sticker drafts before accepting a turn.
+        if (store == null) return accept()
         val proposal = changes.proposal(snapshot)
         store.registerActiveReply(id, prepared.reply.sourceId).use {
             withContext(NonCancellable) {
@@ -502,12 +591,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
                     is ChatWriteResult.Committed -> {
                         conflictingDrafts = result.conflictingDrafts
                         if (store.isCurrent(checkNotNull(result.acceptedSend))) {
-                            clearError(id)
-                            val screen = state.value
-                            val openNew = reservation.newChatAfterCommit && !reservation.stopped &&
-                                screen.current.id == id && screen.draft === prepared.draft
-                            if (session.acceptSend(prepared, start = !reservation.stopped) && openNew &&
-                                state.value.current.id == id) session.newConversation()
+                            accept()
                         } else {
                             reportSendFailure(id)
                         }

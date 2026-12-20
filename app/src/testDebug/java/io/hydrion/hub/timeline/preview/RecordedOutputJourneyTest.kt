@@ -8,6 +8,7 @@ import io.hydrion.hub.R
 import io.hydrion.hub.model.*
 import io.hydrion.hub.provider.*
 import io.hydrion.hub.timeline.*
+import io.hydrion.hub.ui.returnFromTimeline
 import java.io.File
 import java.io.IOException
 import java.io.UncheckedIOException
@@ -132,7 +133,7 @@ class RecordedOutputJourneyTest : PlainChatFixture() {
             assertPrivate(follow.toString())
             checkDatabase(File(root, first.id))
 
-            tag("header-previous-page").performClick()
+            screen.returnFromTimeline()
             newChatFromHeader()
             send("sample-output-hold")
             until { paused.get() == 3 }

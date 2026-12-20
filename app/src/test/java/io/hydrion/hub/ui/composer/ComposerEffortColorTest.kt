@@ -152,7 +152,7 @@ class ComposerEffortColorTest {
         val white = List(levels.size) { Color.White }
         val original = checkLevels(white)
         toggleInAppearance(true)
-        assertEquals(original, checkLevels(listOf(gray, gray, peak)))
+        assertEquals(original, checkLevels(listOf(gray, gray, Color(0xFFC7C4D9))))
         toggleInAppearance(false)
         assertEquals(original, checkLevels(white))
     }
@@ -201,11 +201,12 @@ class ComposerEffortColorTest {
 
     @Test fun lightComposerRestoresItsOriginalSecondaryInkWhenEnabled() {
         val enabled = mutableStateOf(false)
+        val glass = mutableStateOf(true)
         val scheme = lightColorScheme()
         screen.activityRule.scenario.onActivity { activity ->
             activity.setContent {
                 MaterialTheme(colorScheme = scheme) {
-                    CompositionLocalProvider(LocalMessageStyle provides MessageStyle(colorCodeReasoningEffort = enabled.value)) {
+                    CompositionLocalProvider(LocalMessageStyle provides MessageStyle(colorCodeReasoningEffort = enabled.value, blueGlassHeader = glass.value)) {
                         ChatTriggerText(ChatTriggerLabel("Atlas", "Default"), dark = false,
                             style = MaterialTheme.typography.labelLarge, gapPx = 4, modifier = Modifier)
                     }
@@ -214,10 +215,16 @@ class ComposerEffortColorTest {
         }
         val suffix = screen.onNodeWithText("Default")
         val name = screen.onNodeWithText("Atlas")
-        assertEquals(Color.White, suffix.style().color)
+        assertEquals(scheme.onSurface, suffix.style().color)
         assertEquals(scheme.onSurface, name.style().color)
         screen.runOnIdle { enabled.value = true }
         assertEquals(scheme.onSurfaceVariant, suffix.style().color)
         assertEquals(scheme.onSurface, name.style().color)
+        screen.runOnIdle { glass.value = false }
+        assertEquals(scheme.onSurfaceVariant, suffix.style().color)
+        screen.runOnIdle { enabled.value = false }
+        assertEquals(scheme.onSurface, suffix.style().color)
+        screen.runOnIdle { glass.value = true }
+        assertEquals(scheme.onSurface, suffix.style().color)
     }
 }

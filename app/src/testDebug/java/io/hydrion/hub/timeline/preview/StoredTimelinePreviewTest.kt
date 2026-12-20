@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.roundToIntRect
 import androidx.core.view.drawToBitmap
 import io.hydrion.hub.R
 import io.hydrion.hub.timeline.*
+import io.hydrion.hub.ui.TurnTimeFormatter
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.*
@@ -160,8 +161,8 @@ class StoredTimelinePreviewTest {
 
     private fun fieldHeader(): List<Int> {
         val header = hasAnyAncestor(hasTestTag("preview-toggle:field"))
-        val date = SimpleDateFormat("yy-MM-dd HH:mm:ss 'UTC'XXX", Locale.US)
-            .format(Date.from(Instant.parse("2025-11-29T19:24:47Z"))).replace("UTCZ", "UTC+00:00")
+        val date = SimpleDateFormat("MMM d, yyyy, HH:mm:ss", Locale.US)
+            .format(Date.from(Instant.parse("2025-11-29T19:24:47Z")))
         fun textBounds(text: String) = screen.onNode(header and hasText(text), useUnmergedTree = true)
             .assertIsDisplayed().fetchSemanticsNode().boundsInWindow.roundToIntRect()
         val number = textBounds("Turn 2")
@@ -169,7 +170,8 @@ class StoredTimelinePreviewTest {
         val prompt = textBounds("Survey the tidal pools")
         val facts = textBounds("Elapsed 20.00s 4 steps — tokens")
         val selector = textBounds("1/2")
-        assertEquals(number.top, stamp.top)
+        // The turn badge has 2dp vertical padding. Compare centers without rounding half pixels.
+        assertEquals(number.top + number.bottom, stamp.top + stamp.bottom)
         assertTrue(number.right <= stamp.left && number.bottom < prompt.top && prompt.bottom < facts.top)
         assertTrue(facts.right <= selector.left && facts.bottom > selector.top && selector.bottom > facts.top)
         return listOf(stamp.left, prompt.top - number.top, facts.top - number.top)
@@ -228,16 +230,20 @@ class StoredTimelinePreviewTest {
             val zh = screen.activity.createConfigurationContext(config).resources
             StoredTurnPreview.open(directory, fieldNotesConnectionTrace()).use { recorded ->
                 val turn = recorded.windowAt("field", 1, zh, ZoneOffset.UTC).single()
-                assertEquals("25-11-29 19:24:47 UTC+00:00", turn.labels.stamp)
+                assertEquals("2025年11月29日 19:24:47", turn.labels.stamp)
+                val english = recorded.windowAt("field", 1, res, ZoneOffset.UTC).single()
+                assertEquals("Nov 29, 2025, 19:24:47", english.labels.stamp)
                 fun stamp(iso: String, zone: String) =
-                    turn.turn.copy(observedAtMs = Instant.parse(iso).toEpochMilli()).startStamp(ZoneId.of(zone))
-                assertEquals("26-12-02 09:10:28 UTC+08:00", stamp("2026-12-02T01:10:28Z", "Asia/Shanghai"))
-                // Both instants have the same wall time on the fall-back morning.
-                assertEquals("25-11-02 01:10:28 UTC-04:00", stamp("2025-11-02T05:10:28Z", "America/New_York"))
-                assertEquals("25-11-02 01:10:28 UTC-05:00", stamp("2025-11-02T06:10:28Z", "America/New_York"))
-                assertEquals("—", turn.turn.copy(origin = Origin.RECOVERY).startStamp(ZoneOffset.UTC))
-                assertEquals("—", turn.turn.copy(observedAtMs = -1).startStamp(ZoneOffset.UTC))
-                assertEquals("70-01-01 00:00:00 UTC+00:00", turn.turn.copy(observedAtMs = 0).startStamp(ZoneOffset.UTC))
+                    turn.turn.copy(observedAtMs = Instant.parse(iso).toEpochMilli())
+                        .startStamp(TurnTimeFormatter.from(zh, ZoneId.of(zone)))
+                assertEquals("2026年12月2日 09:10:28", stamp("2026-12-02T01:10:28Z", "Asia/Shanghai"))
+                // Like message timestamps, both folds of the clock show the same local wall time.
+                assertEquals("2025年11月2日 01:10:28", stamp("2025-11-02T05:10:28Z", "America/New_York"))
+                assertEquals("2025年11月2日 01:10:28", stamp("2025-11-02T06:10:28Z", "America/New_York"))
+                val utc = TurnTimeFormatter.from(zh, ZoneOffset.UTC)
+                assertEquals("—", turn.turn.copy(origin = Origin.RECOVERY).startStamp(utc))
+                assertEquals("—", turn.turn.copy(observedAtMs = -1).startStamp(utc))
+                assertEquals("1970年1月1日 00:00:00", turn.turn.copy(observedAtMs = 0).startStamp(utc))
                 assertEquals("第 2 轮", turn.title(zh))
                 assertEquals("用时 20.00秒 4 步 — 词元", turn.metrics(zh))
                 assertEquals("首次连接尝试 1", turn.labels.lines.single { it.id == "field-attempt1" }.label)

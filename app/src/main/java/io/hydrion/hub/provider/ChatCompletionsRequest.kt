@@ -14,6 +14,7 @@ internal fun ModelCatalog.chatCompletionsRequest(
     selected: Map<String, String> = parameters(model, provider),
     systemPrompt: String = "",
     allowAssistantTail: Boolean = false,
+    stickerParts: Map<String, List<StickerPart>> = emptyMap(),
     attachmentData: (Attachment) -> String = { it.uri.orEmpty() }
 ): LocalModelRequest {
     val protocol = ChatProtocol.ChatCompletionsHttp
@@ -47,6 +48,6 @@ internal fun ModelCatalog.chatCompletionsRequest(
     body.put("model", model.externalModelId).put("stream", true)
     val streamOptions = body.optJSONObject("stream_options") ?: JSONObject()
     body.put("stream_options", streamOptions.put("include_usage", true))
-    body.put("messages", chatTranscript(history.chatRequestHistory(allowAssistantTail), model, provider, protocol, attachmentData, systemPrompt))
+    body.put("messages", chatTranscript(history.chatRequestHistory(allowAssistantTail), model, provider, protocol, attachmentData, systemPrompt, stickerParts))
     return LocalModelRequest(model.name, headers, body, options, url)
 }
