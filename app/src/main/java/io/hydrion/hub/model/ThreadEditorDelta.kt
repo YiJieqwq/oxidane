@@ -18,7 +18,7 @@ internal fun Conversation.slots(): Map<String, RevisionSlot> = buildMap {
     }
 }
 
-internal enum class DraftField { Entry, Text, Attachments, Search, ImageTool }
+internal enum class DraftField { Entry, Text, Attachments, Search, ImageTool, Stickers }
 
 /** Apply only this editor's changes inside the caller's scoped transaction. A conflicting layout
  * aborts the transaction. Only an independent draft may be skipped, returning its unresolved fields. */
@@ -103,8 +103,7 @@ internal fun SQLiteDatabase.applyEditorDelta(delta: JSONObject, before: Conversa
     val consumesDraft = preparedDraft != null || (allowDraftConflict && appendsUserInput)
     if (!consumesDraft && beforeDraft == afterDraft && previousConflicts.isEmpty()) return emptySet()
     val current = readOptionalJson("draft")?.let { decodeWorkspace(JSONObject().put("drafts", it)).drafts.getValue(after.id) }
-    // A send consumes text and attachments as one prompt. A concurrent attachment edit
-    // must not leave the peer's new attachment behind while clearing the text it belonged to.
+    // Text, attachments and stickers are consumed as one prompt. Never clear only part of a peer's input.
     if (preparedDraft != null) {
         val accepted = acceptedSendDraft(beforeDraft, preparedDraft, afterDraft, current, previousConflicts)
         if (!samePrompt(current, accepted)) promptChanged()
@@ -135,7 +134,8 @@ internal fun SQLiteDatabase.applyEditorDelta(delta: JSONObject, before: Conversa
         Draft(mergeField(DraftField.Text, baseline.text, desired.text, current.text),
             mergeField(DraftField.Attachments, baseline.attachments, desired.attachments, current.attachments),
             mergeField(DraftField.Search, baseline.search, desired.search, current.search),
-            mergeField(DraftField.ImageTool, baseline.imageTool, desired.imageTool, current.imageTool))
+            mergeField(DraftField.ImageTool, baseline.imageTool, desired.imageTool, current.imageTool),
+            mergeField(DraftField.Stickers, baseline.stickers, desired.stickers, current.stickers))
             .takeUnless { afterDraft == null && it == Draft() }
     }
     if (conflicts.isNotEmpty()) {
@@ -151,7 +151,8 @@ internal fun SQLiteDatabase.applyEditorDelta(delta: JSONObject, before: Conversa
 }
 
 internal fun samePrompt(a: Draft?, b: Draft?) =
-    a?.text.orEmpty() == b?.text.orEmpty() && a?.attachments.orEmpty() == b?.attachments.orEmpty()
+    a?.text.orEmpty() == b?.text.orEmpty() && a?.attachments.orEmpty() == b?.attachments.orEmpty() &&
+        a?.stickers.orEmpty() == b?.stickers.orEmpty()
 
 private fun SQLiteDatabase.replaceDraft(id: String, draft: Draft?) {
     replaceRecord("draft", draft?.let { encodeWorkspace(SavedWorkspace(drafts = mapOf(id to it))).getJSONObject("drafts") })

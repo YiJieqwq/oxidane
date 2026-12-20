@@ -28,6 +28,7 @@ internal class ConversationSession(
     private val timelineSaveFailedMessage: () -> String = { "The timeline update could not be saved." },
     private val contextChangedMessage: () -> String = { "Reload the conversation to use its current context." },
     private val sockets: ResponsesSocketSession = ResponsesSocketSession(scope),
+    private val stickers: (() -> StickerMessenger)? = null,
 ) : ChatSession(scope, persist, now, newRoutes, { routes, model ->
     sockets.reset()
     showRoutes(routes, model)
@@ -46,6 +47,8 @@ internal class ConversationSession(
     fun closeIdleSocket() = sockets.reset()
     override fun errorMessage(failure: Exception) = failure.localizedMessage
     override fun describeFailure(failure: Exception): SessionFailure {
+        if (failure is StickerSendFailure) return SessionFailure(failure.message.orEmpty(),
+            restoreUnsentInput = failure.beforeFirstRequest)
         if (failure is ChangedChatContext) return SessionFailure(contextChangedMessage(), restoreUnsentInput = failure.beforeFirstRequest)
         if (failure is ResponseEndSaveFailure) {
             val detail = listOfNotNull(timelineSaveFailedMessage(), failure.end.reason).joinToString(" · ")
@@ -55,10 +58,24 @@ internal class ConversationSession(
         return SessionFailure(detail, reported = failure is ReportedResponseFailure)
     }
 
+    // acceptSend prepares the exchange synchronously. Do not keep the grant snapshot
+    // on the conversation, where it might be inherited by a retry or a second user turn.
+    private var accepting: Pair<String, Map<String, Long>>? = null
+
+    // Direct send() has no registration check. Never let it consume a sticker draft.
+    override fun canAcceptStickerDraft(send: PreparedChatSend): Boolean =
+        accepting?.let { (source, grants) -> source == send.reply.sourceId && grants.isNotEmpty() } == true
+
+    fun acceptChecked(send: PreparedChatSend, start: Boolean, grants: Map<String, Long>): Boolean {
+        accepting = send.reply.sourceId to grants
+        return try { acceptSend(send, start) } finally { accepting = null }
+    }
+
     override fun prepareTurn(request: SessionRequest): SessionExchange {
         val chat = request.chat
         val reply = request.reply
         val profile = request.profile
+        val stickerTurn = stickers?.invoke()?.turn(request, accepting?.takeIf { it.first == reply.sourceId }?.second)
         val measure = chat.mode == Mode.Chat && reply.remoteModel != null && reply.imageInvocation == null
         val meter = if (measure) RequestInputMeter(reply, monotonicMs) else null
         if (meter != null) inputMeters[chat.id] = meter else inputMeters.remove(chat.id)
@@ -86,7 +103,7 @@ internal class ConversationSession(
             }
 
             override val context = (dispatch ?: EmptyCoroutineContext) + (meter ?: EmptyCoroutineContext) +
-                (capture ?: EmptyCoroutineContext)
+                (capture ?: EmptyCoroutineContext) + (stickerTurn ?: EmptyCoroutineContext)
 
             override suspend fun stream(recordAnswer: (Message) -> Unit): Flow<Message> {
                 capture?.begin()

@@ -26,10 +26,10 @@ class MessageClipboardTest {
             copyPlainTextToClipboard(block.value, sdk, setText = {
                 written += it
                 events += "write"
-            }, confirm = { events += "confirm" })
+            }, onCopied = { events += "touch" }, confirm = { events += "confirm" })
 
             assertEquals("SDK $sdk", listOf(AnnotatedString(body)), written)
-            val expected = if (sdk == 32) listOf("write", "confirm") else listOf("write")
+            val expected = if (sdk == 32) listOf("write", "touch", "confirm") else listOf("write", "touch")
             assertEquals("SDK $sdk", expected, events)
         }
     }
@@ -39,7 +39,8 @@ class MessageClipboardTest {
         val failure = IllegalStateException("clipboard unavailable")
         var confirmations = 0
         val thrown = assertThrows(IllegalStateException::class.java) {
-            copyPlainTextToClipboard(block.value, 32, setText = { throw failure }, confirm = { confirmations++ })
+            copyPlainTextToClipboard(block.value, 32, setText = { throw failure },
+                onCopied = { confirmations++ }, confirm = { confirmations++ })
         }
         assertSame(failure, thrown)
         assertEquals(0, confirmations)

@@ -21,16 +21,17 @@ import androidx.compose.ui.unit.dp
 import io.hydrion.hub.R
 import io.hydrion.hub.model.*
 
-private fun shareableText(messages: List<Message>, user: String, assistant: String): String? {
+internal fun shareableText(messages: List<Message>, user: String, assistant: String): String? {
     // ACTION_SEND transports the text in one Binder transaction.
     val limit = 64 * 1024
     val text = StringBuilder()
     for (message in messages) {
-        if (message.text.isBlank()) continue
+        val content = message.stickerInputText()
+        if (content.isBlank()) continue
         val name = if (message.role == Role.User) user else message.model.ifBlank { assistant }
-        if (text.length.toLong() + name.length + message.text.length + 3 > limit) return null
+        if (text.length.toLong() + name.length + content.length + 3 > limit) return null
         if (text.isNotEmpty()) text.append("\n\n")
-        text.append(name).append('\n').append(message.text)
+        text.append(name).append('\n').append(content)
     }
     return text.toString().takeIf { it.toByteArray().size <= limit }
 }
@@ -83,6 +84,7 @@ internal fun ChatMessageSelection(chat: Conversation, anchor: Message, close: ()
                                 m.text.isNotBlank() -> m.text
                                 error != null -> error
                                 m.role == Role.User && m.attachments.isNotEmpty() -> m.attachments.first().name
+                                m.role == Role.User && m.stickers.isNotEmpty() -> m.stickers.first().let { it.emoji.ifBlank { it.code } }
                                 m.imageKeys.isNotEmpty() -> stringResource(R.string.turn_media)
                                 else -> stringResource(R.string.turn_no_text)
                             }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -31,10 +32,11 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.unit.roundToIntRect
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.SoftwareKeyboardController
@@ -61,17 +63,20 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import io.hydrion.hub.MainActivity
+import io.hydrion.hub.ui.TouchRecorder
 import io.hydrion.hub.R
 import io.hydrion.hub.localtools.NoteType
 import io.hydrion.hub.localtools.memoryFile
 import io.hydrion.hub.model.*
 import io.hydrion.hub.provider.*
 import io.hydrion.hub.ui.assertChatTextStyle
-import io.hydrion.hub.ui.assertFaintGlassTint
+import io.hydrion.hub.ui.assertComposerGlassTint
+import io.hydrion.hub.ui.assertFlatChatEdges
+import io.hydrion.hub.ui.assertHeaderGlassTint
 import io.hydrion.hub.ui.assertGlassEditor
-import io.hydrion.hub.ui.assertTwoPixelChatRim
 import io.hydrion.hub.ui.withChatFinish
 import io.hydrion.hub.ui.openConversationTimeline
+import io.hydrion.hub.ui.returnFromTimeline
 import io.hydrion.hub.ui.HydrionApp
 import io.hydrion.hub.ui.chrome.ContextUsage
 import io.hydrion.hub.ui.chrome.ContextWindowState
@@ -86,6 +91,8 @@ import io.hydrion.hub.ui.messages.MessageTone
 import io.hydrion.hub.ui.settings.StyleEditorState
 import io.hydrion.hub.ui.settings.assistantFeatureDirectory
 import java.io.File
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.After
@@ -114,6 +121,10 @@ class ComposerPanelJourneyTest {
     private lateinit var host: View
     private var hides = 0
     private var shows = 0
+    private val haptics = TouchRecorder()
+    private val pulses get() = haptics.pulses
+    private val keyboardTaps get() = pulses.count { it == HapticFeedbackType.KeyboardTap }
+    private val ticks get() = pulses.count { it == HapticFeedbackType.SegmentTick }
     private val ime = object : SoftwareKeyboardController {
         override fun hide() { hides++ }
         override fun show() { shows++ }
@@ -175,6 +186,7 @@ class ComposerPanelJourneyTest {
             ui.activity.setContent {
                 host = LocalView.current
                 CompositionLocalProvider(LocalViewModelStoreOwner provides fixtureOwner,
+                    LocalHapticFeedback provides haptics,
                     LocalSoftwareKeyboardController provides ime) { HydrionApp() }
             }
         }
@@ -236,15 +248,14 @@ class ComposerPanelJourneyTest {
     private fun backingPixel(box: Rect, frame: Bitmap = windowFrame()): Int = frame.getPixel(
         (box.left + 4 * ui.density.density).roundToInt(), box.center.y.roundToInt())
 
-    private val editorBacking = 0xFF303030.toInt()
-    private val controlBacking = 0xFF303030.toInt()
     private val workspaceBacking = 0xFF1B1B1B.toInt()
-    private val toolsBacking = 0xFF353535.toInt()
-    private val lightMessageBacking = 0xFF303030.toInt()
-    private val editorRim = 0xFF414141.toInt()
+    private val lightMessageBacking = 0xFFE9ECEF.toInt()
+    private val expressiveBacking = 0xFF282C31.toInt()
+    private val darkGlassOutline = 0xFF393E44.toInt()
+    private val lightGlassOutline = 0xFFC5CAD1.toInt()
+    private val expressiveAction = 0xFF2B3037.toInt()
     private val controlRim = 0xFF414141.toInt()
-    private val editorHint = 0xFFAFAFAF.toInt()
-    private val lightMessageRim = 0xFF4F4F4F.toInt()
+    private val editorHint = 0xFFC1C6CC.toInt()
 
     private fun textLayout(node: SemanticsNodeInteraction): TextLayoutResult {
         val layouts = mutableListOf<TextLayoutResult>()
@@ -326,7 +337,7 @@ class ComposerPanelJourneyTest {
             assertTrue("File icon, name and remove action stay on one row",
                 filename.left > fileBox.left && filename.right <= removeFile.left && filename.center.y in removeFile.top..removeFile.bottom)
             val fileFrame = windowFrame()
-            // Compare to the bare glass beside the file, at the same height in the sheen.
+            // Compare to the bare glass beside the file at the same height.
             val row = (fileBox.top + 3f * dp).roundToInt()
             val backing = fileFrame.getPixel((fileBox.right + 3f * dp).roundToInt(), row)
             assertEquals("File name sits directly on the composer", backing,
@@ -731,8 +742,8 @@ class ComposerPanelJourneyTest {
         tag("chat-composer-attach").performTouchInput { click() }
         tag("chat-attachments-handle").assertIsDisplayed()
         val attachmentFrame = windowFrame()
-        assertEquals("Attachments use the chat fill", controlBacking, backingPixel(shell, attachmentFrame))
-        assertEquals("Attachments use the chat outline", controlRim,
+        assertEquals("Attachments use the chat fill", expressiveBacking, backingPixel(shell, attachmentFrame))
+        assertEquals("Attachment tray is opaque all the way to its edge", expressiveBacking,
             attachmentFrame.getPixel(shell.center.x.roundToInt(), shell.top.roundToInt()))
         val clock = ui.mainClock
         val heights = mutableListOf(shell.height)
@@ -875,8 +886,10 @@ class ComposerPanelJourneyTest {
             tag("chat-composer-send").assertIsNotDisplayed()
             tag("composer-environment").assertDoesNotExist()
         }
+        pulses.clear()
         tag("status-environment").performTouchInput { longClick() }
         tag("workspace-page").assertIsDisplayed()
+        assertEquals(listOf(HapticFeedbackType.LongPress), pulses)
         val hideBefore = hides
         trigger.performSemanticsAction(SemanticsActions.OnClick) { it() }
         rail.assertIsDisplayed()
@@ -912,26 +925,38 @@ class ComposerPanelJourneyTest {
         keyboard(0, 24)
         tag("workspace-page").assertDoesNotExist()
         assertEquals(track, bounds("chat-model-effort"))
+        pulses.clear()
         rail.performTouchInput { down(bottomCenter - Offset(0f, 3f)); moveTo(center) }
         checkLevel("中", "Low")
         rail.performTouchInput { moveTo(topCenter + Offset(0f, 3f)) }
         checkLevel("高", "Low")
         rail.performTouchInput { cancel() }
         checkLevel("低", "Low")
+        assertEquals(0, ticks)
         rail.performTouchInput { swipe(bottomCenter - Offset(0f, 3f), topCenter + Offset(0f, 3f), 380) }
         checkLevel("高", "High")
+        assertEquals(1, ticks)
         rail.performTouchInput { down(center); moveTo(bottomCenter); down(1, topCenter); up(1); up() }
         checkLevel("高", "High")
+        assertEquals(1, ticks)
         rail.performTouchInput { click(center) }
         checkLevel("中", "Medium")
+        assertEquals(2, ticks)
+        rail.performTouchInput { click(center) }
+        checkLevel("中", "Medium")
+        assertEquals(2, ticks)
         rail.performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }
         checkLevel("低", "Low")
         tag("chat-model-fast").performTouchInput { click() }
         ui.runOnIdle { assertEquals("Fast", vm.providers.selection(Mode.Chat).parameters["speed"]) }
         checkLevel("低", "Low")
+        assertEquals(4, ticks)
         capture("effort-fast", directory = "OXIDANE_STATUS_PREVIEW_DIR")
         tag("chat-model-reset").performTouchInput { click() }
         checkLevel("中", "Medium")
+        assertEquals(5, ticks)
+        tag("chat-model-reset").performTouchInput { click() }
+        assertEquals(5, ticks)
         tag("chat-model-fast").assertIsOff()
         back()
         tag("chat-picker-bubble").assertDoesNotExist()
@@ -1458,7 +1483,7 @@ class ComposerPanelJourneyTest {
         val x = shell.left.roundToInt() + if (small) (10 * ui.density.density).roundToInt() else 1
         val bitmap = windowFrame()
         val color = bitmap.getPixel(x, shell.center.y.roundToInt())
-        // The 2.6% vertical sheen can move a color channel by up to 7 levels.
+        // Allow for the moving shell's antialiased corners. Check flat, stationary edges separately.
         fun sameSurface(pixel: Int) = abs(Color.red(pixel) - Color.red(color)) <= 7 &&
             abs(Color.green(pixel) - Color.green(color)) <= 7 && abs(Color.blue(pixel) - Color.blue(color)) <= 7
         var run = 0
@@ -1672,6 +1697,9 @@ class ComposerPanelJourneyTest {
         val titleY = modelText(R.string.model_edit).fetchSemanticsNode().boundsInRoot.top
         capture("model-editor-basic")
         modelField(R.string.model_id).performTextReplacement("orchard-v2")
+        pulses.clear()
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.model_copy_id)).performClick()
+        haptics.expect(HapticFeedbackType.Confirm)
         modelField(R.string.model_name).performTextReplacement("Orchard notes")
         val video = modelOption(R.string.model_io_video, UiRole.Checkbox)
         val pdf = ui.onNode(hasText("PDF") and SemanticsMatcher.expectValue(SemanticsProperties.Role, UiRole.Checkbox))
@@ -1828,10 +1856,10 @@ class ComposerPanelJourneyTest {
         assertTrue(followBounds.top >= search.bottom && kotlin.math.abs(followBounds.width - search.width) <= 9f * dp)
         assertTrue(rowHeight >= 48f && bounds("$rowTag:favorite").height / dp >= 48f)
         assertTrue(if (narrow) tagDelta > 12f else kotlin.math.abs(tagDelta) < 2f)
-        assertEquals("Models shell", controlBacking, surface)
-        val darkerFill = lerp(ComposeColor(controlBacking), ComposeColor.Black, .16f).toArgb()
+        assertEquals("Models shell", expressiveBacking, surface)
+        val darkerFill = 0xFF1C2025.toInt()
         assertEquals("Recessed model search", darkerFill, fill)
-        assertEquals("Unfocused search edge", controlRim, edge)
+        assertEquals("Unfocused search edge", 0xFF393E44.toInt(), edge)
         val row = bounds(rowTag)
         tag(rowTag).assertIsSelected()
         assertEquals("Selected chat model", 0xFF1B1B1B.toInt(),
@@ -1883,7 +1911,7 @@ class ComposerPanelJourneyTest {
     @Test @Config(qualifiers = "en-rUS-w320dp-h740dp-night-xhdpi", fontScale = 1.5f)
     fun modelPanelWrapsRichTagsAtLargeFontWithoutLosingActions() = checkModelPanelDensity(true, "model-density-narrow")
 
-    @Test fun modelsKeepTheirOriginalLightMessagePaletteAndSelection() {
+    @Test fun modelsUseTheLightContainerPaletteAndKeepSelection() {
         val styles = MessageStyleStore.shared(ui.activity)
         val original = styles.style.value
         try {
@@ -1899,8 +1927,8 @@ class ComposerPanelJourneyTest {
             val frame = windowFrame()
             val x = (field.right - 54f * dp).roundToInt()
             assertEquals(lightMessageBacking, backingPixel(box, frame))
-            assertEquals(0xFF242424.toInt(), frame.getPixel(x, (field.bottom - 6f * dp).roundToInt()))
-            assertEquals(0xFF38393A.toInt(), frame.getPixel(x, field.top.roundToInt()))
+            assertEquals(Color.WHITE, frame.getPixel(x, (field.bottom - 6f * dp).roundToInt()))
+            assertEquals(0xFFC5CAD1.toInt(), frame.getPixel(x, field.top.roundToInt()))
             fun rowFill(row: Rect) = frame.getPixel((row.left + 3f * dp).roundToInt(), row.center.y.roundToInt())
             assertEquals(lightMessageBacking, rowFill(other))
             assertNotEquals(rowFill(other), rowFill(selected))
@@ -2162,10 +2190,13 @@ class ComposerPanelJourneyTest {
         tag("page-search-icon").performTouchInput { click() }
         field.assertIsFocused()
         keyboard(250)
+        val opened = shell
+        assertEquals("Empty search opens an editor and a control row", 94.25f * ui.density.density, opened.height, 1f)
+        tag("timeline-filter").assertIsDisplayed().assertIsEnabled()
         field.performTextReplacement("xy")
         val single = shell
         assertTrue("Opened wider than the parked editor", single.width > docked.width)
-        assertEquals("Typing a short search stays in one row", docked.height, single.height, 1f)
+        assertEquals("A short search fits the existing editor row", opened.height, single.height, 1f)
         val compactEditor = bounds("page-search-editor")
         val icon = bounds("page-search-icon")
         val counter = bounds("page-search-count")
@@ -2187,12 +2218,13 @@ class ComposerPanelJourneyTest {
         tag(page).assertIsDisplayed()
         keyboard(0)
         field.assertTextContains(longQuery + longQuery)
-        assertTrue("Query docks above navigation after IME hide", shell.bottom > single.bottom &&
-            shell.width < single.width && shell.height < capped.height)
+        assertTrue("Query docks above navigation after IME hide", shell.bottom > single.bottom && shell.width < single.width)
+        assertEquals("A five-line query stays readable when docked", capped.height, shell.height, 1f)
+        tag("timeline-filter").assertIsDisplayed().assertIsEnabled()
         println("$page search geometry (px), single=$single, wrapped=$stacked, at limit=$capped, parked=$shell")
         ui.runOnIdle { assertEquals(draft, vm.state.value.draft.text) }
         val beforeHome = shows
-        tag("header-previous-page").performTouchInput { click() }
+        ui.returnFromTimeline()
         tag(page).assertDoesNotExist()
         editor.assertIsNotFocused().assertTextContains(draft)
         assertEquals(beforeHome, shows)
@@ -2366,6 +2398,117 @@ class ComposerPanelJourneyTest {
 
     private enum class PushEnd { Release, Cancel, SecondPointer, LostControl, Fling }
     private enum class ShownLayout { Immediate, Delayed, Missing, AfterBack }
+
+    @Test @Config(shadows = [InteractiveKeyboard::class], qualifiers = "en-rUS-w407dp-h900dp-night-xxhdpi")
+    fun chatPushAnimatesAtFirstContactAndAtOriginWithoutAnotherMoveOrRelease() {
+        val system = interactiveKeyboard()
+        editor.performTextInputSelection(selection)
+        val original = vm.state.value.draft
+        val raised = shell
+        val dp = ui.density.density
+        val root = chatRoot
+        val edge = Offset(raised.center.x, raised.top)
+        val compact = raised.width - 2 * (35 - 12) * dp
+        val clock = ui.mainClock
+        fun heldWidths(depth: Float) = List(14) {
+            clock.advanceTimeByFrame()
+            val current = shell
+            assertEquals(raised.center.x, current.center.x, 1f)
+            assertEquals(raised.bottom + depth, current.bottom, 1f)
+            assertEquals(raised.height, current.height, 1f)
+            current.width
+        }
+        clock.autoAdvance = false
+        try {
+            root.performTouchInput { down(edge - Offset(0f, 90 * dp)); moveTo(edge, 140) }
+            assertTrue(heldWidths(0f).all { it == raised.width })
+            assertEquals(0, system.requests)
+            root.performTouchInput { moveTo(edge + Offset(0f, 1f), 30) }
+            val shrinking = heldWidths(1f)
+            assertTrue("First pixel starts an animation: $shrinking", shrinking.take(5).any { it in (compact + 1)..(raised.width - 1) })
+            assertTrue(shrinking.zipWithNext().all { (a, b) -> b <= a })
+            assertEquals(compact, shrinking.last(), 1f)
+            root.performTouchInput { moveTo(edge + Offset(0f, 48 * dp), 120) }
+            assertTrue(heldWidths(48 * dp).all { abs(it - compact) <= 1f })
+            root.performTouchInput { moveTo(edge, 120) }
+            val opening = heldWidths(0f)
+            assertTrue("Return while still pressed: $opening", opening.take(5).any { it in (compact + 1)..(raised.width - 1) })
+            assertTrue(opening.zipWithNext().all { (a, b) -> b >= a })
+            assertEquals(raised, shell)
+            assertTrue(system.finishes.isEmpty())
+            root.performTouchInput { advanceEventTime(200); up() }
+        } finally {
+            clock.autoAdvance = true
+        }
+        editor.assertIsFocused().assertTextEquals(draft)
+        assertEquals(selection, editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        assertEquals(original, vm.state.value.draft)
+        assertEquals(listOf(true), system.finishes)
+        assertEquals(raised, shell)
+    }
+
+    @Test @Config(shadows = [InteractiveKeyboard::class], qualifiers = "en-rUS-w407dp-h900dp-night-xxhdpi")
+    fun chatPushReturningToTheEdgeAndReleasingInOneFrameFinishesWidening() {
+        val system = interactiveKeyboard()
+        val raised = shell
+        val edge = Offset(raised.center.x, raised.top)
+        val root = chatRoot
+        root.performTouchInput {
+            down(edge - Offset(0f, 170f))
+            moveTo(edge + Offset(0f, 80f), 160)
+        }
+        val compact = shell.width
+        assertEquals(35 * ui.density.density, shell.left, 1f)
+        val clock = ui.mainClock
+        clock.autoAdvance = false
+        try {
+            root.performTouchInput { moveTo(edge, 160); up() }
+            val widths = List(14) {
+                clock.advanceTimeByFrame()
+                assertEquals(raised.bottom, shell.bottom, 1f)
+                shell.width
+            }
+            assertTrue("No jump on release at the edge: $widths", widths.any { it > compact + 1 && it < raised.width - 1 })
+            assertTrue(widths.zipWithNext().all { (a, b) -> a <= b })
+            assertEquals(raised, shell)
+        } finally { clock.autoAdvance = true }
+        assertEquals(listOf(true), system.finishes)
+        editor.assertIsFocused().assertTextEquals(draft)
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w407dp-h900dp-night-xxhdpi")
+    fun parkedComposerNarrowsAfterKeyboardDismissalAndKeepsTextFilesAndActions() {
+        val file = Attachment("held-file", "Notes.zip", mimeType = "application/zip")
+        val dp = ui.density.density
+        val messages = vm.state.value.current.messages
+        for ((text, attach) in listOf("1" to false, "1" to true, "" to true)) {
+            ui.runOnIdle {
+                vm.setDraft(text)
+                if (attach && vm.state.value.draft.attachments.isEmpty()) vm.addAttachment(file)
+            }
+            val before = vm.state.value.draft
+            editor.performClick()
+            keyboard(300, 24)
+            editor.assertIsFocused()
+            val raised = shell
+            assertEquals(12 * dp, raised.left, 1f)
+            keyboard(0, 24)
+            editor.assertIsNotFocused()
+            val parked = shell
+            assertEquals(35 * dp, parked.left, 1f)
+            assertEquals(raised.center.x, parked.center.x, 1f)
+            assertEquals(raised.height, parked.height, 1f)
+            assertEquals(before, vm.state.value.draft)
+            if (attach) tag("draft-attachments").assertIsDisplayed()
+            for (key in listOf("chat-composer-attach", "chat-model-trigger", "chat-composer-dictate", "chat-composer-send")) {
+                val action = tag(key).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertTrue(key, action.left >= parked.left && action.right <= parked.right)
+            }
+            stickerButton.assertIsDisplayed()
+            tag("chat-composer-send").assertIsEnabled()
+            assertEquals(messages, vm.state.value.current.messages)
+        }
+    }
 
     @Test @Config(shadows = [InteractiveKeyboard::class], qualifiers = "en-rUS-w407dp-h900dp-night-xxhdpi")
     fun chatPushLateInsetsAtNineteenPercent() = checkLateInsetsPush(189)
@@ -2557,6 +2700,7 @@ class ComposerPanelJourneyTest {
         }
         assertEquals(strip.top + 276 * dp, checkComposerEdge().top, 1f)
         assertEquals(raised.height, shell.height, 1f)
+        assertEquals(folded.width, shell.width, 1f)
         editor.assertIsFocused()
         assertTrue(system.finishes.isEmpty())
         val heights = mutableListOf<Float>()
@@ -2675,7 +2819,19 @@ class ComposerPanelJourneyTest {
                 moveTo(edge + Offset(0f, half + extra), 240)
             }
             assertEquals(strip.top + half + extra, checkComposerEdge().top, .01f)
-            root.performTouchInput { advanceEventTime(200); up() }
+            assertEquals(35 * dp, shell.left, 1f)
+            val clock = ui.mainClock
+            clock.autoAdvance = false
+            try {
+                root.performTouchInput { advanceEventTime(200); up() }
+                val insets = List(18) { clock.advanceTimeByFrame(); shell.left }
+                if (extra <= 0) {
+                    assertTrue("Rebound widens in place: $insets", insets.zipWithNext().all { (a, b) -> b <= a + 1f })
+                    assertTrue(insets.any { it > strip.left + 1 && it < 35 * dp - 1 })
+                } else {
+                    assertTrue("No flash of the wide editor on dismissal: $insets", insets.all { abs(it - 35 * dp) <= 1f })
+                }
+            } finally { clock.autoAdvance = true }
             ui.waitForIdle()
             assertEquals("Released at half plus $extra px", extra <= 0, system.finishes.last())
             if (extra <= 0) {
@@ -2701,7 +2857,10 @@ class ComposerPanelJourneyTest {
                 down(edge - Offset(0f, 60 * dp))
                 moveTo(edge + Offset(0f, depth * dp), 120)
             }
-            assertEquals(strip, checkComposerEdge())
+            val held = checkComposerEdge()
+            assertEquals(strip.center, held.center)
+            assertEquals(strip.height, held.height, 1f)
+            assertEquals(35 * dp, held.left, 1f)
             assertEquals(original, hides)
             assertFalse(requireNotNull(system.pending).isCanceled)
             root.performTouchInput { advanceEventTime(200); up() }
@@ -2881,7 +3040,7 @@ class ComposerPanelJourneyTest {
         tag("status-back").performTouchInput { click() }
         assertEquals(dock, checkHeaderStatus())
         tag("page-search-editor").assertTextContains("models")
-        tag("header-previous-page").performTouchInput { click() }
+        ui.returnFromTimeline()
         tag("thread-timeline").assertDoesNotExist()
         editor.assertTextEquals(draft)
 
@@ -2950,18 +3109,65 @@ class ComposerPanelJourneyTest {
         return shell
     }
 
-    private fun checkSendColors(enabled: Boolean) {
+    private fun checkSendColors(enabled: Boolean, light: Boolean = false) {
         val send = tag("chat-composer-send")
         if (enabled) send.assertIsEnabled() else send.assertIsNotEnabled()
         val face = bounds("chat-composer-action-face").roundToIntRect()
         val button = bounds("chat-composer-send")
-        assertEquals(30f * ui.density.density, face.width.toFloat(), 1f)
+        assertEquals((if (light) 32f else 30f) * ui.density.density, face.width.toFloat(), 1f)
         assertTrue("Tap area surrounds the painted face", button.width > face.width && button.height > face.height)
         val bitmap = windowFrame()
-        val fill = if (enabled) 0xFF2B67C5.toInt() else 0xFF234170.toInt()
-        val ink = if (enabled) 0xFFF8FAFC.toInt() else 0xFF8D8D8D.toInt()
+        if (vm.state.value.current.mode == Mode.Image) {
+            assertEquals(if (enabled) 0xFF2B67C5.toInt() else 0xFF234170.toInt(),
+                bitmap.getPixel(face.left + face.width / 5, face.center.y))
+            assertEquals(if (enabled) 0xFFF8FAFC.toInt() else 0xFF8D8D8D.toInt(),
+                bitmap.getPixel(face.center.x, face.center.y))
+            return
+        }
+        val fill = when {
+            enabled -> if (light) 0xFF246CA8.toInt() else 0xFF367EBE.toInt()
+            light -> 0xFFE1E5EA.toInt()
+            else -> 0xFF3F444A.toInt()
+        }
+        val disabledInk = if (light) Color.argb(143, 0x25, 0x2A, 0x31) else Color.argb(143, 0xE6, 0xEB, 0xF2)
+        val ink = if (enabled) Color.WHITE else ColorUtils.compositeColors(disabledInk, fill)
         assertEquals(fill, bitmap.getPixel(face.left + face.width / 5, face.center.y))
-        assertEquals(ink, bitmap.getPixel(face.center.x, face.center.y))
+        val pixel = bitmap.getPixel(face.center.x, face.center.y)
+        for (shift in listOf(16, 8, 0)) {
+            assertEquals("M3 send glyph", ((ink ushr shift) and 255).toFloat(),
+                ((pixel ushr shift) and 255).toFloat(), if (enabled) 0f else 1f)
+        }
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
+    fun profileFrostContinuesTheBottomColoursWithoutReflectingThePortrait() {
+        ui.runOnIdle {
+            ui.activity.setContent {
+                androidx.compose.foundation.Canvas(Modifier.size(400.dp, 474.dp).testTag("cover-ramp")
+                    .profileFrost(true, 48.dp, overPhoto = true) { 1f }) {
+                    // Blue fades to red at the lower edge. Green is outside the photo.
+                    drawRect(ComposeColor.Green)
+                    val bottom = 400.dp.toPx()
+                    drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(ComposeColor.Blue, ComposeColor.Red), startY = 300.dp.toPx(), endY = bottom),
+                        size = Size(size.width, bottom))
+                }
+            }
+        }
+        val area = bounds("cover-ramp")
+        val dp = ui.density.density
+        val frame = windowFrame()
+        val samples = (300..470 step 5).map { y ->
+            frame.getPixel(area.center.x.roundToInt(), (area.top + y * dp).roundToInt())
+        }
+        capture("cover-ramp", frame)
+        val red = samples.map(Color::red)
+        val blue = samples.map(Color::blue)
+        println("Footer red=$red blue=$blue")
+        assertTrue("Only the photo may tint the shortcuts", samples.all { Color.green(it) < 4 })
+        assertTrue("Continue the lower edge into the shortcuts: $red", red.last() > 230 && red.first() < 12)
+        assertTrue("No reflected colours: $blue", blue.zipWithNext().all { (a, b) -> b <= a + 2 })
+        assertTrue("No sharp seam: $red", red.zipWithNext().all { (a, b) -> b in (a - 2)..(a + 21) })
     }
 
     @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
@@ -2982,7 +3188,7 @@ class ComposerPanelJourneyTest {
                     drawRect(second, topLeft = Offset(x, 0f), size = Size(90.dp.toPx(), size.height))
                     drawRect(second, topLeft = Offset(size.width / 2, 0f))
                     drawRect(first, topLeft = Offset(371.dp.toPx(), 0f), size = Size(29.dp.toPx(), 140.dp.toPx()))
-                    // This sentinel below the picture must not tint the reflected button strip.
+                    // This sentinel below the picture must not tint the button strip.
                     drawRect(first, topLeft = Offset(260.dp.toPx(), 400.dp.toPx()))
                 }
             }
@@ -2998,7 +3204,7 @@ class ComposerPanelJourneyTest {
             // At 400 dp, the mask starts at 296 and has full strength by 352.
             if (glass.value && reveal.floatValue == 1f) {
                 val expected = if (reversed.value) 0 else 255
-                assertTrue("Shortcut band reflects the photo", abs(expected - red(310, 442)) < 5)
+                assertTrue("Shortcut band samples the photo", abs(expected - red(310, 442)) < 5)
             }
             return listOf(step(200, 280), step(200, 324), step(200, 373), step(200, 438),
                 step(29, 76), step(29, 120), -step(371, 76))
@@ -3271,6 +3477,64 @@ class ComposerPanelJourneyTest {
         option(R.string.thread_export_current).assertIsEnabled()
         option(R.string.header_gray).assertDoesNotExist()
         option(R.string.header_glass).assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
+    fun profileShortcutsAndThreadIdStaySeparateInBothFinishes() {
+        val store = MessageStyleStore.shared(ui.activity)
+        val previous = store.style.value
+        val dp = ui.density.density
+        try {
+            for (tone in MessageTone.entries) for (glass in listOf(false, true)) {
+                ui.runOnIdle { store.update { it.copy(tone = tone, blueGlassHeader = glass) } }
+                tag("conversation-chip").performTouchInput { click() }
+                val colors = io.hydrion.hub.ui.conversationColors(tone)
+                val fill = if (tone == MessageTone.Dark) 0xFF2B333C.toInt() else 0xFFE6E0E9.toInt()
+                val ink = if (tone == MessageTone.Dark) 0xFFF1F4F7.toInt() else 0xFF202124.toInt()
+                val actions = listOf("Prompt", "Memory", "Subagents").map { key ->
+                    val id = "profile-action:$key"
+                    tag(id).assertIsEnabled()
+                    val label = ui.onNode(hasAnyAncestor(hasTestTag(id)) and
+                        SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true)
+                    assertEquals("$key label, $tone glass=$glass", ink, textColor(label))
+                    bounds(id)
+                }
+                tag("thread-copy").assertHasClickAction()
+                val idCard = bounds("thread-copy")
+                val overview = bounds("profile-thread")
+                val frame = windowFrame()
+                fun pixel(x: Float, y: Float) = frame.getPixel(x.roundToInt(), y.roundToInt())
+                fun corners(box: Rect, inset: Float, expected: Int) {
+                    for (x in listOf(box.left + inset * dp, box.right - inset * dp)) {
+                        for (y in listOf(box.top + inset * dp, box.bottom - inset * dp)) {
+                            assertEquals("Corner $x,$y of $box, $tone glass=$glass", expected, pixel(x, y))
+                        }
+                    }
+                }
+                // A 16 dp radius crosses the diagonal at 4.69 dp, including the inner corners.
+                for (action in actions) {
+                    corners(action, 4f, colors.background.toArgb())
+                    corners(action, 16f / 3f, fill)
+                    assertEquals(fill, backingPixel(action, frame))
+                }
+                val surface = colors.surfaceContainer.toArgb()
+                for (card in listOf(idCard, overview)) {
+                    corners(card, 3f, colors.background.toArgb())
+                    assertEquals(surface, backingPixel(card, frame))
+                }
+                // Probe the former circular badge above and below the copy glyph.
+                for (side in listOf(-1, 1)) {
+                    assertEquals(surface, pixel(idCard.right - 34 * dp, idCard.center.y + side * 13 * dp))
+                }
+                assertTrue("Keep the copy icon without a badge", (19..44).any { inset ->
+                    ColorUtils.calculateContrast(pixel(idCard.right - inset * dp, idCard.center.y), surface) > 2.0
+                })
+                assertEquals(12f, (overview.top - idCard.bottom) / dp, .5f)
+                actions.zipWithNext().forEach { (a, b) -> assertEquals(7f, (b.left - a.right) / dp, .5f) }
+                back()
+                tag("thread-profile").assertDoesNotExist()
+            }
+        } finally { ui.runOnIdle { store.update { previous } } }
     }
 
     @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
@@ -3686,7 +3950,9 @@ class ComposerPanelJourneyTest {
                 val bottom = box.bottom - squeeze * dp
                 val x = box.center.x.roundToInt()
                 val rows = (box.top.roundToInt() until bottom.roundToInt()).filter { y ->
-                    (x - reach..x + reach).any { Color.red(frame.getPixel(it, y)) > 66 }
+                    // Compare with the same fading shortcut just outside its 24 dp icon.
+                    val background = Color.red(frame.getPixel(x - 2 * reach, y))
+                    (x - reach..x + reach).any { Color.red(frame.getPixel(it, y)) > background + 18 }
                 }
                 assertTrue("Icon missing at $squeeze dp", rows.isNotEmpty())
                 ((rows.first() + rows.last() + 1) - (box.top + bottom)) / (2 * dp)
@@ -3803,7 +4069,11 @@ class ComposerPanelJourneyTest {
 
     @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
     fun profileDrawsTheBridgeOnlyBelowACentredCutout() {
-        ui.runOnIdle { profileInsets(false) }
+        // Black over the black M3 dark canvas is invisible. Light mode exposes both edges of the bridge.
+        ui.runOnIdle {
+            MessageStyleStore.shared(ui.activity).update { it.copy(tone = MessageTone.Light) }
+            profileInsets(false)
+        }
         tag("conversation-chip").performTouchInput { click() }
         val dp = ui.density.density
         val page = tag("thread-profile")
@@ -3998,6 +4268,16 @@ class ComposerPanelJourneyTest {
             moveBy(Offset(0f, -66f * dp), 120)
         }
         assertTrue("Photo follows an upward drag", height() in 405f..434f)
+        val dragged = windowFrame()
+        capture("profile-cover-drag", dragged, "OXIDANE_STATUS_PREVIEW_DIR")
+        // The blue mark fades above the shortcuts. Sample the gaps above and below
+        // their surfaces, away from glyphs and the title.
+        val bottom = drawn("profile-hero").bottom
+        fun blue(at: Int): Int {
+            val color = dragged.getPixel((145 * dp).roundToInt(), (bottom - at * dp).roundToInt())
+            return Color.blue(color) - Color.red(color)
+        }
+        assertTrue("No second blue mark under shortcuts: ${blue(70)} to ${blue(6)}", blue(6) <= blue(70) + 6)
         release()
         assertEquals(474f, height(), 1f)
         page.performTouchInput {
@@ -4151,8 +4431,9 @@ class ComposerPanelJourneyTest {
                 tag("profile-action:Controls").assertDoesNotExist()
                 val sections = listOf("thread-copy", "profile-thread", "profile-environment",
                     "profile-connection", "profile-permissions").map { tag(it).getUnclippedBoundsInRoot() }
-                sections.zipWithNext().forEach { (a, b) ->
-                    assertEquals("One list with consistent gaps", 12f, (b.top - a.bottom).value, .5f)
+                val gaps = listOf(12f, 12f, 2f, 12f)
+                sections.zipWithNext().forEachIndexed { i, (a, b) ->
+                    assertEquals("Only environment and connection are paired", gaps[i], (b.top - a.bottom).value, .5f)
                 }
                 assertTrue(drawn("thread-created").bottom <= drawn("thread-active").top)
                 assertTrue(drawn("thread-active").bottom < drawn("thread-context-bar").top)
@@ -4295,7 +4576,9 @@ class ComposerPanelJourneyTest {
         val text = layouts.single()
         assertEquals(saved.current.id.length, text.getLineEnd(text.lineCount - 1, visibleEnd = true))
         assertFalse(text.hasVisualOverflow)
+        pulses.clear()
         tag("thread-copy").performTouchInput { click() }
+        haptics.expect(HapticFeedbackType.Confirm)
         val clipboard = ui.activity.getSystemService(android.content.ClipboardManager::class.java)
         assertEquals(saved.current.id, clipboard.primaryClip!!.getItemAt(0).text.toString())
         tag("thread-active").performScrollTo().assertIsDisplayed()
@@ -4615,8 +4898,8 @@ class ComposerPanelJourneyTest {
         assertEquals(0xFFFF7474.toInt(), windowFrame().getPixel(dot.x.roundToInt(), dot.y.roundToInt()))
         capture("workspace-bound")
         val page = bounds("workspace-page")
-        assertEquals("Expanded workspace uses the blue surface around the options",
-            0xFF1B2B3E.toInt(), windowFrame().getPixel((page.left + 3 * ui.density.density).roundToInt(),
+        assertEquals("Expanded workspace uses the M3 surface around the options",
+            0xFF333840.toInt(), windowFrame().getPixel((page.left + 3 * ui.density.density).roundToInt(),
                 page.center.y.roundToInt()))
         val terminal = bounds("panel-action:Terminal").center
         ui.onRoot().performTouchInput {
@@ -4675,38 +4958,52 @@ class ComposerPanelJourneyTest {
         editor.assertTextEquals(draft)
     }
 
-    @Test fun darkChatComposerUsesTwoPhysicalPixelsAtXhdpi() = checkChatOutline("xhdpi")
+    @Test fun chatComposerKeepsFlatSolidAndGlassEdgesAtXhdpi() = checkChatFinish("xhdpi")
 
     @Test @Config(qualifiers = "en-rUS-w393dp-h851dp-night-mdpi")
-    fun darkChatComposerUsesTwoPhysicalPixelsAtMdpi() = checkChatOutline("mdpi")
+    fun chatComposerKeepsFlatSolidAndGlassEdgesAtMdpi() = checkChatFinish("mdpi")
 
-    private fun checkChatOutline(density: String) = ui.withChatFinish(blue = true) {
+    private fun checkChatFinish(density: String) = ui.withChatFinish(blue = true) {
         val hint = ui.activity.getString(R.string.chat_message_hint, vm.state.value.composerAssistantName)
         val styles = MessageStyleStore.shared(ui.activity)
+        fun assertFlatFace(frame: Bitmap, bounds: Rect) {
+            val x = bounds.center.x.roundToInt()
+            val inset = (5 * ui.density.density).roundToInt()
+            assertEquals("$density a blank backdrop must not paint a height gradient",
+                frame.getPixel(x, bounds.top.roundToInt() + inset),
+                frame.getPixel(x, bounds.bottom.roundToInt() - inset))
+        }
         fun checkDock(name: String, empty: Boolean): Rect {
             val bounds = shell
             checkHeaderStatus()
             ui.runOnIdle { styles.update { it.copy(blueGlassHeader = false) } }
             assertEquals(bounds, shell)
-            val neutral = windowFrame()
+            val solid = windowFrame()
             assertEquals("$density $name clear above editor", Color.BLACK,
-                neutral.getPixel(bounds.center.x.roundToInt(), bounds.top.roundToInt() - 6))
-            assertTwoPixelChatRim(neutral, bounds.roundToIntRect(), "$density $name editor", editorRim, editorBacking)
+                solid.getPixel(bounds.center.x.roundToInt(), bounds.top.roundToInt() - 6))
+            // Inspect the entire former stroke and feather at both densities. The M3E
+            // surface meets the canvas directly, with the same tone all the way in.
+            val box = bounds.roundToIntRect()
+            for (dy in 0..4) assertEquals("$density $name solid editor depth $dy", expressiveBacking,
+                solid.getPixel(box.center.x, box.top + dy))
+            assertEquals("$density $name solid editor face", expressiveBacking, backingPixel(bounds, solid))
             ui.runOnIdle { styles.update { it.copy(blueGlassHeader = true) } }
             assertEquals(bounds, shell)
             val frame = windowFrame()
             assertGlassEditor(frame, bounds.roundToIntRect(), "$density $name")
             if (name == "folded") {
+                assertFlatFace(frame, bounds)
+                assertFlatChatEdges(frame, box, "$density folded editor", density = ui.density.density)
                 for (id in listOf("header-drawer-capsule", "header-actions-capsule")) {
                     val capsule = tag(id).fetchSemanticsNode().boundsInWindow.roundToIntRect()
                     val face = frame.getPixel(capsule.left + 3, capsule.center.y)
-                    assertFaintGlassTint(face, "$density $id")
-                    assertTrue("$density $id has a lit edge", Color.blue(frame.getPixel(capsule.center.x, capsule.top)) > 0)
+                    assertHeaderGlassTint(face, "$density $id")
+                    assertFlatChatEdges(frame, capsule, "$density $id", density = ui.density.density)
                 }
             }
             if (empty) {
                 val label = ui.onNodeWithText(hint, useUnmergedTree = true).assertIsDisplayed()
-                assertEquals("$name placeholder ink", editorHint, textColor(label))
+                assertEquals("$name placeholder ink", 0xFFAFAFAF.toInt(), textColor(label))
                 val text = label.fetchSemanticsNode().boundsInRoot
                 if (name == "folded") assertEquals("Horizontal prompt centre", bounds.center.x, text.center.x, ui.density.density)
                 else assertEquals("Expanded prompt starts at the text inset", bounds.left + 15f * ui.density.density, text.left, 1f)
@@ -4736,11 +5033,16 @@ class ComposerPanelJourneyTest {
             val frame = windowFrame()
             val x = current.center.x.roundToInt()
             val y = current.top.roundToInt()
-            val standardWidth = ceil(.66f * ui.density.density).toInt()
-            for (dy in 0 until standardWidth) assertEquals("$density light chat outline", lightMessageRim, frame.getPixel(x, y + dy))
-            assertEquals("$density light chat's original fill", lightMessageBacking, frame.getPixel(x, y + standardWidth))
+            val face = frame.getPixel(x, y + (5 * ui.density.density).roundToInt())
+            assertTrue("$density light glass follows the M3 container",
+                ColorUtils.calculateContrast(face, lightMessageBacking) < 1.12 && Color.blue(face) > Color.red(face))
+            assertFlatChatEdges(frame, current.roundToIntRect(), "$density light editor",
+                light = true, density = ui.density.density)
+            assertFlatFace(frame, current)
+            checkSendColors(enabled = true, light = true)
             editor.performTextReplacement("")
-            assertEquals("Light messages on the dark editor use its neutral placeholder", editorHint,
+            checkSendColors(enabled = false, light = true)
+            assertEquals("Light chat uses onSurfaceVariant for the placeholder", 0xFF444E5F.toInt(),
                 textColor(ui.onNodeWithText(hint, useUnmergedTree = true).assertIsDisplayed()))
         } finally { ui.runOnIdle { styles.update { original } } }
     }
@@ -4754,7 +5056,6 @@ class ComposerPanelJourneyTest {
             keyboard(260, navDp)
             ui.waitForIdle()
             val invoking = shell
-            val stroke = controlRim
             assertGlassEditor(windowFrame(), invoking.roundToIntRect(), "Before $panel")
             if (panel == "model") {
                 tag("chat-model-trigger").performClick()
@@ -4768,18 +5069,16 @@ class ComposerPanelJourneyTest {
             val frame = windowFrame()
             val gap = (frame.height - box.bottom) / dp - navDp
             assertEquals("$panel gap above the visible navigation bar", 8f, gap, .5f)
-            val panelFill = if (panel == "tools") toolsBacking else controlBacking
+            val panelFill = expressiveBacking
             assertEquals("$panel keeps its own fill", panelFill, backingPixel(box, frame))
             if (panel == "model") {
                 val hint = ui.onNodeWithText(ui.activity.getString(R.string.chat_panel_model_search_hint), useUnmergedTree = true)
                 assertEquals("Model search uses the editor hint", editorHint, textColor(hint.assertIsDisplayed()))
             }
             val bottom = box.bottom.roundToInt() - 1
-            val panelStrokeWidth = 2
             val centerX = box.center.x.roundToInt()
-            for (dy in 0 until panelStrokeWidth) assertEquals("$panel keeps its outline", stroke, frame.getPixel(centerX, bottom - dy))
-            assertEquals("$panel fill after the feathered edge", panelFill, frame.getPixel(centerX, bottom - 4))
-            // Three dp into a 24 dp corner, the outer arc starts about 12.4 dp from the side.
+            for (dy in 0..4) assertEquals("$panel fill reaches the edge", panelFill, frame.getPixel(centerX, bottom - dy))
+            // Sample the painted edge with the same geometry for both tool surfaces.
             val depth = (3f * dp).roundToInt()
             val corners = listOf(box.top.roundToInt() + depth, bottom - depth).flatMap { y ->
                 listOf(false, true).map { right ->
@@ -4787,11 +5086,8 @@ class ComposerPanelJourneyTest {
                         val x = if (right) box.right.roundToInt() - 1 - dx else box.left.roundToInt() + dx
                         return frame.getPixel(x, y)
                     }
-                    // A single antialiased pixel outside the arc can match the rim exactly.
-                    // At this angle the solid stroke spans several horizontal samples.
                     (1 until (24f * dp).roundToInt()).first { dx ->
-                        pixel(dx) == stroke && abs(Color.red(pixel(dx - 1)) - Color.red(stroke)) <= 1 &&
-                            abs(Color.red(pixel(dx + 1)) - Color.red(stroke)) <= 1
+                        pixel(dx) == panelFill && pixel(dx + 1) == panelFill
                     } / dp
                 }
             }
@@ -5085,11 +5381,13 @@ class ComposerPanelJourneyTest {
 
     // Exercise real root touches during a running close. The 120 dp page moves 360 px
     // on this fixture, leaving about 17 dp after four animation ticks and 60 dp at half.
-    private inner class StatusRegrab(private val page: String) {
+    private inner class StatusRegrab(private val page: String, imeOpen: Boolean = false) {
         private val root = chatRoot
         private val clock = ui.mainClock
         private val dp = ui.density.density
         private val editorBefore = shell
+        private val editorOpen = if (imeOpen) editorBefore else
+            editorBefore.copy(left = 16 * dp, right = 2 * editorBefore.center.x - 16 * dp)
         private val closed = 0f
         val revealed get() = ui.onAllNodesWithTag("workspace-page", true).fetchSemanticsNodes()
             .singleOrNull()?.boundsInRoot?.height ?: closed
@@ -5100,6 +5398,8 @@ class ComposerPanelJourneyTest {
             checkHeaderStatus()
             open = revealed
             assertEquals(120f * dp, open - closed, 1f)
+            assertEquals((if (imeOpen) 12f else 35f) * dp, editorBefore.left, 1f)
+            assertEquals(editorOpen, shell)
         }
 
         fun frame(count: Int = 1) = repeat(count) { clock.advanceTimeByFrame(); ui.waitForIdle() }
@@ -5168,7 +5468,7 @@ class ComposerPanelJourneyTest {
                 tag(if (page == "network") "connection-page" else "panel-action:Environment").assertIsDisplayed()
                 tag("status-back").assertIsEnabled()
             } else tag("workspace-page").assertDoesNotExist()
-            assertEquals(editorBefore, shell)
+            assertEquals(if (keepOpen) editorOpen else editorBefore, shell)
             editor.assertTextEquals(draft)
         }
     }
@@ -5333,7 +5633,7 @@ class ComposerPanelJourneyTest {
         editor.performClick().performTextInputSelection(selection)
         keyboard(260)
         checkHeaderStatus()
-        StatusRegrab("network").secondFinger(18f, fromBody = true, toBody = false) {
+        StatusRegrab("network", imeOpen = true).secondFinger(18f, fromBody = true, toBody = false) {
             frame(24)
             assertEquals("Cancellation settles without waiting for the first up", 0f, revealed, 1f)
             move(70f)
@@ -5373,11 +5673,149 @@ class ComposerPanelJourneyTest {
             assertEquals(open, revealed, 1f)
         }
 
+    @Composable
+    private fun DarkSample(glass: Boolean = true, content: @Composable () -> Unit) {
+        CompositionLocalProvider(LocalMessageStyle provides MessageStyle(tone = MessageTone.Dark, blueGlassHeader = glass)) {
+            androidx.compose.material3.MaterialTheme(
+                colorScheme = io.hydrion.hub.ui.conversationColors(MessageTone.Dark), content = content)
+        }
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xhdpi")
+    fun glassOutlineMatchesOnAllSidesAndFadesAsThePanelOpens() {
+        val tone = mutableStateOf(MessageTone.Dark)
+        val progress = mutableFloatStateOf(0f)
+        ui.runOnIdle {
+            ui.activity.setContent {
+                val colors = io.hydrion.hub.ui.conversationColors(tone.value)
+                CompositionLocalProvider(LocalMessageStyle provides MessageStyle(tone = tone.value, blueGlassHeader = true)) {
+                    androidx.compose.material3.MaterialTheme(colorScheme = colors) {
+                        val glass = checkNotNull(rememberChatBackdrop())
+                        Box(Modifier.size(340.dp, 180.dp)) {
+                            androidx.compose.foundation.Canvas(Modifier.matchParentSize().then(glass.source)) {
+                                drawRect(colors.background)
+                            }
+                            HeaderSurface(Modifier.size(300.dp, 52.dp).align(Alignment.TopCenter).offset(y = 20.dp)
+                                .testTag("outline-title").then(glass.bounds), glass, identity = true) {}
+                            MorphingComposerSurface(Modifier.width(300.dp).align(Alignment.BottomCenter).offset(y = (-20).dp),
+                                Modifier, 0.dp, androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                                glass, progress.floatValue, 0f, false, false, {}) { Box(Modifier.size(52.dp)) }
+                        }
+                    }
+                }
+            }
+        }
+        for (current in MessageTone.entries) {
+            val dark = current == MessageTone.Dark
+            val outline = if (dark) darkGlassOutline else lightGlassOutline
+            val fill = if (dark) expressiveBacking else lightMessageBacking
+            val outside = if (dark) Color.BLACK else 0xFFF6F7F9.toInt()
+            for (amount in listOf(0f, .25f, .5f, .75f, 1f, .5f, 0f)) {
+                ui.runOnIdle {
+                    tone.value = current
+                    progress.floatValue = amount
+                }
+                ui.waitForIdle()
+                val frame = windowFrame()
+                fun checkEdges(area: Rect, cover: Float, name: String) {
+                    val b = area.roundToIntRect()
+                    val x = b.center.x
+                    val y = b.center.y
+                    val face = frame.getPixel(x, y)
+                    fun samples(i: Int) = listOf(frame.getPixel(x, b.top + i), frame.getPixel(x, b.bottom - 1 - i),
+                        frame.getPixel(b.left + i, y), frame.getPixel(b.right - 1 - i, y))
+                    val label = "$current $name at panel progress $amount"
+                    val edges = samples(0)
+                    assertEquals("$label uniform stroke", 1, edges.distinct().size)
+                    val expected = ColorUtils.compositeColors(ColorUtils.setAlphaComponent(fill, (255 * cover).roundToInt()), outline)
+                    if (cover == 0f || cover == 1f) {
+                        assertEquals("$label endpoint", expected, edges.first())
+                    } else {
+                        // A fractional cover can round each premultiplied channel by one.
+                        for (shift in listOf(16, 8, 0)) {
+                            assertEquals("$label fading stroke", ((expected ushr shift) and 255).toFloat(),
+                                ((edges.first() ushr shift) and 255).toFloat(), 1f)
+                        }
+                    }
+                    // At 2× the 0.5dp line is exactly one pixel. Inspect both sides of it.
+                    for (i in 1..(9 * ui.density.density).roundToInt()) {
+                        assertTrue("$label outer halo at $i", samples(-i).all { it == outside })
+                        assertTrue("$label inner highlight at $i", samples(i).all { it == face })
+                    }
+                    if (cover == 1f) assertEquals("$label solid face", fill, face)
+                }
+                checkEdges(bounds("outline-title"), 0f, "title")
+                checkEdges(shell, amount, "editor")
+            }
+        }
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
+    fun darkChatGlassSharesTheTonalContainerAndSoftensTextSizedBands() {
+        ui.runOnIdle {
+            ui.activity.setContent {
+                DarkSample {
+                    val glass = checkNotNull(rememberChatBackdrop())
+                    Box(Modifier.size(320.dp, 224.dp)) {
+                        androidx.compose.foundation.Canvas(Modifier.matchParentSize().then(glass.source)) {
+                            drawRect(ComposeColor.Black)
+                            // 12 dp stems are wide enough to survive the previous fine-line blur.
+                            for (x in 88 until 232 step 24) {
+                                drawRect(ComposeColor.White, Offset(x.dp.toPx(), 0f), Size(12.dp.toPx(), size.height))
+                            }
+                            drawRect(ComposeColor.White, Offset(240.dp.toPx(), 0f), Size(80.dp.toPx(), size.height))
+                        }
+                        HeaderSurface(Modifier.size(320.dp, 46.dp).offset(y = 20.dp)
+                            .testTag("glass-header").then(glass.bounds), glass, identity = true) {}
+                        MorphingComposerSurface(Modifier.align(Alignment.BottomCenter).offset(y = (-20).dp),
+                            Modifier, 0.dp, androidx.compose.foundation.shape.CircleShape,
+                            glass, 0f, 0f, false, false, {}) { Box(Modifier.size(52.dp)) }
+                    }
+                }
+            }
+        }
+        ui.waitForIdle()
+        val frame = windowFrame()
+        capture("chat-glass-bands", frame)
+        val samples = listOf(bounds("glass-header"), shell).map { area ->
+            fun pixel(x: Int) = frame.getPixel((area.left + x * ui.density.density).roundToInt(), area.center.y.roundToInt())
+            val black = pixel(40)
+            val white = pixel(280)
+            // The unpainted 40dp column is clear of rounded corners, bars and text.
+            // Check every row, including the 0.5dp stroke rounded up to 2px at 3×.
+            val x = (area.left + 40 * ui.density.density).roundToInt()
+            val box = area.roundToIntRect()
+            val margin = (9 * ui.density.density).roundToInt()
+            val stroke = ceil(.5f * ui.density.density).toInt()
+            for (y in box.top - margin until box.bottom + margin) {
+                val depth = minOf(y - box.top, box.bottom - 1 - y)
+                val expected = when {
+                    depth < 0 -> Color.BLACK
+                    depth < stroke -> darkGlassOutline
+                    else -> black
+                }
+                assertEquals("Flat glass at $box row $y", expected, frame.getPixel(x, y))
+            }
+            val bars = (112..208).map { Color.red(pixel(it)) }
+            println("Chat glass ${black.toUInt().toString(16)}..${white.toUInt().toString(16)}, 12dp bands ${bars.min()}..${bars.max()}")
+            Triple(black, white, bars.max() - bars.min())
+        }
+        for ((black, white, range) in samples) {
+            for (extract in listOf<(Int) -> Int>(Color::red, Color::green, Color::blue)) {
+                assertEquals("M3 surfaceContainerHigh over black", extract(expressiveBacking).toFloat(),
+                    extract(black).toFloat(), 1f)
+            }
+            assertTrue("Broad light still shows through", Color.red(white) - Color.red(black) in 47..55)
+            assertTrue("Text-sized bands diffuse", range <= 16)
+        }
+        assertEquals("Header and editor share the same finish", samples.first().first, samples.last().first)
+    }
+
     @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
     fun glassPassesBubbleAndPhotoColorsButSoftensFineStrokes() {
         ui.runOnIdle {
             ui.activity.setContent {
-                CompositionLocalProvider(LocalMessageStyle provides MessageStyle(blueGlassHeader = true)) {
+                DarkSample {
                     val glass = checkNotNull(rememberChatBackdrop())
                     Box(Modifier.size(320.dp, 224.dp)) {
                         androidx.compose.foundation.Canvas(Modifier.matchParentSize().then(glass.source)) {
@@ -5391,21 +5829,23 @@ class ComposerPanelJourneyTest {
                             }
                         }
                         HeaderSurface(Modifier.size(320.dp, 46.dp).offset(y = 20.dp)
-                            .testTag("material-sample").then(glass.bounds), glass) {}
+                            .testTag("material-sample").then(glass.bounds), glass, identity = true) {}
                         MorphingComposerSurface(Modifier.align(Alignment.BottomCenter).offset(y = (-20).dp),
-                            Modifier, 0.dp, true, androidx.compose.foundation.shape.CircleShape,
-                            ComposeColor(editorBacking), glass, 0f, 0f, false, false, {}) { Box(Modifier.size(52.dp)) }
+                            Modifier, 0.dp, androidx.compose.foundation.shape.CircleShape,
+                            glass, 0f, 0f, false, false, {}) { Box(Modifier.size(52.dp)) }
                     }
                 }
             }
         }
         ui.waitForIdle()
         val frame = windowFrame()
-        for (area in listOf(bounds("material-sample"), shell)) {
+        val editor = shell
+        for (area in listOf(bounds("material-sample"), editor)) {
             fun pixel(x: Int) = frame.getPixel((area.left + x * ui.density.density).roundToInt(), area.center.y.roundToInt())
             val base = pixel(20)
             val black = Color.red(base)
-            assertFaintGlassTint(base, "Glass over black")
+            if (area == editor) assertComposerGlassTint(base, "Composer over black")
+            else assertHeaderGlassTint(base, "Title over black", identity = true)
             val bubble = Color.red(pixel(60))
             val warm = pixel(100)
             val cool = pixel(140)
@@ -5415,8 +5855,9 @@ class ComposerPanelJourneyTest {
             println("Glass ramp $black $bubble $gray ${Color.red(white)}, warm ${warm.toUInt().toString(16)}, " +
                 "cool ${cool.toUInt().toString(16)}, strokes ${strokes.min()}..${strokes.max()}")
             assertTrue("Dark bubble remains visible", bubble - black >= 15)
-            assertTrue("Warm area stays warm under the blue tint", Color.red(warm) - Color.blue(warm) >= 30)
-            assertTrue("Cool area stays cool", Color.blue(cool) - Color.red(cool) >= 70)
+            val bias = Color.blue(base) - Color.red(base)
+            assertTrue("Warm sample relative to the neutral face", Color.red(warm) - Color.blue(warm) + bias >= 56)
+            assertTrue("Cool sample relative to the neutral face", Color.blue(cool) - Color.red(cool) - bias >= 44)
             assertTrue("Highlights roll off", gray - black > Color.red(white) - gray)
             assertTrue("Foreground contrast", ColorUtils.calculateContrast(0xFFEDEDED.toInt(), white) >= 4.5)
             assertTrue("Fine strokes are diffuse", strokes.max() - strokes.min() <= 4)
@@ -5424,13 +5865,13 @@ class ComposerPanelJourneyTest {
     }
 
     @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
-    fun glassBlursTheMovingPageAndTheTwoSolidFinishesDoNotLeakText() {
+    fun glassBlursTheMovingPageAndTheOpaqueFallbacksDoNotLeakText() {
         val reverse = mutableStateOf(false)
         val blue = mutableStateOf(true)
         val sample = mutableStateOf(true)
         ui.runOnIdle {
             ui.activity.setContent {
-                CompositionLocalProvider(LocalMessageStyle provides MessageStyle(blueGlassHeader = blue.value)) {
+                DarkSample(blue.value) {
                     val glass = if (sample.value) rememberChatBackdrop() else null
                     Box(Modifier.size(300.dp, 180.dp), contentAlignment = Alignment.Center) {
                         androidx.compose.foundation.Canvas(Modifier.matchParentSize().then(glass?.source ?: Modifier)) {
@@ -5460,9 +5901,9 @@ class ComposerPanelJourneyTest {
         assertGlassTransition(normal)
         assertGlassTransition(reversed.reversed())
         ui.runOnIdle { sample.value = false }
-        assertEquals("Blue fallback", 1, sampleRed().distinct().size)
+        assertEquals("Glass fallback", 1, sampleRed().distinct().size)
         ui.runOnIdle { blue.value = false; sample.value = true }
-        assertEquals("Neutral", 1, sampleRed().distinct().size)
+        assertEquals("Solid", 1, sampleRed().distinct().size)
     }
 
     @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-xxhdpi")
@@ -5473,7 +5914,7 @@ class ComposerPanelJourneyTest {
         val solid = mutableStateOf(0f)
         ui.runOnIdle {
             ui.activity.setContent {
-                CompositionLocalProvider(LocalMessageStyle provides MessageStyle(blueGlassHeader = true)) {
+                DarkSample {
                     val glass = if (sample.value) rememberChatBackdrop() else null
                     Box(Modifier.size(300.dp, 660.dp)) {
                         // Opposite black/white ramps under the raised and parked positions.
@@ -5487,8 +5928,8 @@ class ComposerPanelJourneyTest {
                         }
                         MorphingComposerSurface(Modifier.align(Alignment.BottomCenter)
                             .offset(y = if (raised.value) (-360).dp else (-20).dp),
-                            Modifier, 0.dp, true, androidx.compose.foundation.shape.CircleShape,
-                            ComposeColor(editorBacking), glass, solid.value, 0f, false, false, {}) {
+                            Modifier, 0.dp, androidx.compose.foundation.shape.CircleShape,
+                            glass, solid.value, 0f, false, false, {}) {
                             Box(Modifier.size(52.dp))
                         }
                     }
@@ -5515,7 +5956,7 @@ class ComposerPanelJourneyTest {
         assertGlassTransition(lifted)
         assertGlassTransition(scrolled.reversed())
         ui.runOnIdle { solid.value = 1f }
-        assertEquals(listOf(Color.red(editorBacking)), row().distinct())
+        assertEquals(listOf(Color.red(expressiveBacking)), row().distinct())
         ui.runOnIdle { solid.value = 0f; sample.value = false }
         assertEquals("Solid fallback", 1, row().distinct().size)
     }
@@ -5748,9 +6189,12 @@ class ComposerPanelJourneyTest {
         }
         glass(false)
         snapshot("01-gray", 0)
-        assertEquals(editorBacking, backingPixel(shell))
-        val neutral = backingPixel(bounds("header-actions-capsule"))
-        assertEquals(Color.red(neutral), Color.blue(neutral))
+        val solid = windowFrame()
+        assertEquals("Solid editor", expressiveBacking, backingPixel(shell, solid))
+        assertEquals("Solid title", expressiveBacking, backingPixel(bounds("header-identity"), solid))
+        for (id in listOf("header-drawer-capsule", "header-actions-capsule")) {
+            assertEquals("Solid $id", expressiveAction, backingPixel(bounds(id), solid))
+        }
         glass(true)
         snapshot("01-chat", 1)
         val foldedFill = backingPixel(shell)
@@ -5760,7 +6204,7 @@ class ComposerPanelJourneyTest {
             it.recycle()
         }
         val glassPixel = backingPixel(bounds("header-actions-capsule"))
-        assertFaintGlassTint(glassPixel, "Header actions")
+        assertHeaderGlassTint(glassPixel, "Header actions")
 
         tag("status-environment").performTouchInput { longClick() }
         tag("status-title").assertTextEquals("Oxidane")
@@ -5860,10 +6304,11 @@ class ComposerPanelJourneyTest {
         frame(0)
         if (editor.fetchSemanticsNode().config[SemanticsProperties.Focused]) back()
         assertEquals(footer, bounds("thread-indicator"))
-        checkInset(16f)
+        checkInset(35f)
         preview("05-draft")
         tag("status-network").performTouchInput { longClick() }
         tag("connection-page").assertIsDisplayed()
+        checkInset(16f)
         preview("effort-status")
         val statusShell = shell
         val handoff = ui.mainClock
@@ -5935,7 +6380,7 @@ class ComposerPanelJourneyTest {
         tag("header-actions-capsule").performTouchInput { click() }
         ui.onNodeWithText(ui.activity.getString(R.string.conversation_timeline)).performClick()
         tag("thread-timeline").assertIsDisplayed()
-        tag("header-previous-page").performTouchInput { click() }
+        ui.returnFromTimeline()
         editor.assertTextEquals("那北极呢？")
         ui.runOnIdle { vm.rename(vm.state.value.current.id, "极昼") }
         val compactTitle = bounds("conversation-chip")
@@ -6148,14 +6593,12 @@ class ComposerPanelJourneyTest {
                 assertEquals("$panel grip stays under the held finger", grip.y + dy, bounds("chat-$panel-grip").center.y, 2f)
                 val sampled = if (i == 8) windowFrame() else null
                 if (sampled != null) {
-                    val fill = Color.green(backingPixel(shell, sampled))
+                    val face = backingPixel(shell, sampled)
                     if (blue) {
-                        val target = if (panel == "tools") toolsBacking else controlBacking
-                        assertTrue("Glass transitions to $panel without a flash ($fill)", fill in 40 until Color.green(target))
-                    } else if (panel == "tools") {
-                        assertTrue("Tools transition between the two fills during a held drag",
-                            fill > Color.green(editorBacking) && fill < Color.green(toolsBacking))
-                    } else assertEquals("No model background flash", Color.green(editorBacking), fill)
+                        val fill = Color.green(face)
+                        val target = Color.green(expressiveBacking)
+                        assertTrue("Glass transitions to $panel without a flash ($fill)", fill in target - 2..target + 6)
+                    } else assertEquals("Solid $panel keeps the editor tone during a held drag", expressiveBacking, face)
                 }
                 capture("grip-$panel-" + i.toString().padStart(2, '0'), sampled)
             }
@@ -6225,13 +6668,20 @@ class ComposerPanelJourneyTest {
 
     @Test @Config(qualifiers = "zh-rCN-w393dp-h851dp-night-xhdpi")
     fun bothPanelsOpenFromActualParkedDraftAndReverseToIt() = ui.withChatFinish(blue = false) {
-        // Keep the original neutral fill and two-pixel rim interpolation contract.
+        // The solid M3E editor and both panels share one opaque tonal surface.
         editor.performClick().performTextInputSelection(selection)
         keyboard(260)
         val wide = shell
         keyboard(0)
         val parked = shell
-        assertEquals("Parked chat fill", editorBacking, backingPixel(parked))
+        val parkedFrame = windowFrame()
+        assertEquals("Parked chat fill", expressiveBacking, backingPixel(parked, parkedFrame))
+        val edgeSpan = (8f * ui.density.density).roundToInt()
+        val parkedCenter = parked.center.x.roundToInt()
+        for (x in parkedCenter - edgeSpan..parkedCenter + edgeSpan) {
+            assertEquals("Clear space below the parked draft at $x", Color.BLACK,
+                parkedFrame.getPixel(x, ceil(parked.bottom).toInt()))
+        }
         assertTrue(parked.width < wide.width)
         val titleChip = bounds("conversation-chip")
         val restingActions = drawn("composer-action-row")
@@ -6269,8 +6719,6 @@ class ComposerPanelJourneyTest {
                     assertEquals("Grip follows the shell", 40f * ui.density.density * current.width / wide.width, grip.width, 1f)
                     assertEquals(current.center.x, grip.center.x, 1f)
                 }
-                // The bottom stroke stays visible throughout the handoff.
-                val rim = sampled.getPixel(current.center.x.roundToInt(), current.bottom.roundToInt() - 1)
                 if (fullHeight == 0f && current.height > foldedHeight) {
                     val grip = tag(if ("model" in name) "chat-model-list" else "chat-tools-grip").fetchSemanticsNode().layoutInfo
                     fullHeight = ui.runOnUiThread {
@@ -6286,21 +6734,33 @@ class ComposerPanelJourneyTest {
                 } else if ("tools" in name) {
                     assertEquals("Shell edges follow panel travel", parked.left + (wide.left - parked.left) * fraction, current.left, 1f)
                 }
-                fun checkPaint(label: String, from: Int, to: Int, actual: Int) {
+                fun checkPaint(label: String, actual: Int) {
                     if (i == 25) {
-                        assertEquals("$name settled $label", if (opening) to else from, actual)
+                        assertEquals("$name settled $label", expressiveBacking, actual)
                     } else {
-                        val expected = lerp(ComposeColor(from), ComposeColor(to), fraction.coerceIn(0f, 1f)).toArgb()
                         // Pixel rounding of the shell can shift a channel by one.
                         for (shift in listOf(16, 8, 0)) {
-                            assertEquals("$name $label at frame $i", ((expected ushr shift) and 255).toFloat(),
+                            assertEquals("$name $label at frame $i", ((expressiveBacking ushr shift) and 255).toFloat(),
                                 ((actual ushr shift) and 255).toFloat(), 1f)
                         }
                     }
                 }
-                checkPaint("outline", editorRim, controlRim, rim)
+                // With no rim, the provider strip and toolbar paint across the lower edge in
+                // transit. The upper edge stays exposed. Check both sides of the lower clip
+                // across its straight center, skipping a partially covered row at fractional y.
+                val center = current.center.x.roundToInt()
+                checkPaint("top edge", sampled.getPixel(center, ceil(current.top).toInt()))
+                val inside = current.bottom.toInt() - 1
+                val outside = ceil(current.bottom).toInt()
+                for (x in center - edgeSpan..center + edgeSpan) {
+                    assertNotEquals("$name frame $i missing bottom pixel at $x", Color.BLACK, sampled.getPixel(x, inside))
+                    assertEquals("$name frame $i painted past the shell at $x", Color.BLACK, sampled.getPixel(x, outside))
+                }
+                if (fraction <= 0f || fraction >= 1f || i == 25) {
+                    checkPaint("bottom edge", sampled.getPixel(center, current.bottom.roundToInt() - 1))
+                }
                 if (i == 8 || i == 25) {
-                    checkPaint("backing", editorBacking, if ("tools" in name) toolsBacking else controlBacking, backingPixel(current, sampled))
+                    checkPaint("backing", backingPixel(current, sampled))
                     capture("$name-" + if (i == 8) "moving" else "settled", sampled, "HYDRION_COMPOSER_OUTLINE_FRAMES")
                 }
                 val prev = path.last()
@@ -6350,7 +6810,7 @@ class ComposerPanelJourneyTest {
             if (id == "model") {
                 tag("chat-model-trigger").performClick()
                 tag("chat-model-select").assertIsDisplayed()
-                assertEquals("The model dock keeps the editor outline until the shell moves", editorRim,
+                assertEquals("The model dock keeps the solid editor edge until the shell moves", expressiveBacking,
                     windowFrame().getPixel(parked.center.x.roundToInt(), parked.bottom.roundToInt() - 1))
             }
             ui.waitForIdle()
@@ -6397,6 +6857,585 @@ class ComposerPanelJourneyTest {
         }
     }
 
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h568dp-night-xhdpi")
+    fun stickerGestureAreaIsVisualOnly() {
+        stickerButton.assertIsDisplayed()
+        keyboard(0, 48)
+        stickerButton.performClick()
+        val window = chatRoot.fetchSemanticsNode().boundsInRoot
+        val key = ui.onAllNodesWithTag("emoji-😂", true).onFirst()
+        val x = key.fetchSemanticsNode().boundsInRoot.center.x
+        val point = Offset(x, window.bottom - 24 * ui.density.density)
+        chatRoot.performTouchInput { click(point - window.topLeft) }
+        editor.assertTextEquals(draft)
+        tag("sticker-tab-Emoji").assertIsSelected()
+        key.performTouchInput { click() }
+        assertTrue(vm.state.value.draft.text.contains("😂"))
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w407dp-h904dp-night-xxhdpi")
+    fun stickerPagesPaintThroughTheGestureInsetButKeepTheFooterAboveIt() {
+        val density = ui.density.density
+        stickerButton.assertIsDisplayed()
+        keyboard(0, 20)
+        stickerButton.performClick()
+        val top = bounds("sticker-panel").top
+        for (tab in listOf("Emoji", "Stickers", "Chat")) {
+            tag("sticker-tab-$tab").performClick().assertIsSelected()
+            val pages = bounds("sticker-pages")
+            val frame = windowFrame()
+            capture("sticker-inset-$tab", frame)
+            assertEquals(top, pages.top, 1f)
+            val safeEdge = frame.height - 20 * density
+            for (key in listOf("sticker-tab-$tab", "sticker-corner")) {
+                assertEquals(safeEdge, bounds(key).bottom, 1f)
+                assertEquals(48 * density, bounds(key).height, 1f)
+            }
+            assertEquals("$tab should fill the window", frame.height.toFloat(), pages.bottom, 1f)
+            // The outer margin is free of keys, including on the emoji page.
+            val pixel = frame.getPixel((3 * density).roundToInt(), frame.height - (4 * density).roundToInt())
+            assertTrue("$tab exposed the black chat background", Color.blue(pixel) > 12)
+        }
+        back()
+        tag("sticker-panel").assertDoesNotExist()
+        editor.assertTextEquals(draft)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h568dp-night-xhdpi")
+    fun stickerNavigationInsetIsCountedOnceWhenItChanges() = ui.withChatFinish(blue = false) {
+        val density = ui.density.density
+        keyboard(0, 0)
+        stickerButton.performClick()
+        val full = bounds("sticker-panel")
+        val editorTop = shell.top
+        for (nav in listOf(24, 48, 0)) {
+            keyboard(0, nav)
+            val panel = bounds("sticker-panel")
+            assertEquals(full.bottom, panel.bottom, 1f)
+            assertEquals(full.top - nav * density, panel.top, 1f)
+            assertEquals(editorTop - nav * density, shell.top, 1f)
+            assertEquals(full.bottom - nav * density, bounds("sticker-corner").bottom, 1f)
+        }
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w393dp-h851dp-night-xxhdpi")
+    fun emojiReplacesSelectionWhileImeHandsTheSameSpaceToTheDock() {
+        val selection = TextRange(6, 11)
+        val messages = vm.state.value.current.messages
+        editor.performClick().performTextInputSelection(selection)
+        keyboard(345, 24)
+        val top = shell.top
+        val hidesBefore = hides
+        stickerButton.performTouchInput { click(center) }
+        tag("sticker-panel").assertIsDisplayed()
+        assertTrue(hides > hidesBefore)
+        assertEquals(top, shell.top, 2f)
+        for (ime in listOf(295, 122, 0)) {
+            keyboard(ime, 24)
+            assertEquals(top, shell.top, 2f)
+        }
+        tag("thread-indicator").assertDoesNotExist()
+        ui.onAllNodesWithTag("emoji-😂", true).onFirst().performClick()
+        editor.assertTextEquals(draft.replaceRange(6, 11, "😂"))
+        assertEquals(TextRange(8), editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        tag("sticker-corner").performClick()
+        editor.assertTextEquals(draft.removeRange(6, 11))
+        ui.onAllNodesWithTag("emoji-❤️", true).onFirst().performClick()
+        val showsBefore = shows
+        val clock = ui.mainClock
+        clock.autoAdvance = false
+        try {
+            tag("chat-sticker-button").performClick()
+            for (ime in listOf(0, 52, 112, 201, 298, 345)) {
+                keyboard(ime, 24)
+                clock.advanceTimeBy(48L)
+                ui.waitForIdle()
+                assertEquals("Keep the editor parked during IME return at $ime dp", top, shell.top, 2f)
+            }
+        } finally { clock.autoAdvance = true }
+        tag("sticker-panel").assertDoesNotExist()
+        editor.assertTextEquals(draft.replaceRange(6, 11, "❤️")).assertIsFocused()
+        assertTrue(shows > showsBefore)
+        assertEquals(top, shell.top, 2f)
+        assertEquals(messages, vm.state.value.current.messages)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h568dp-night-xhdpi")
+    fun narrowStickerKeyboardTabsAndLocalOnlyProviderPreserveTheDraft() {
+        val before = vm.state.value
+        stickerButton.performClick()
+        tag("sticker-panel").assertIsDisplayed()
+        capture("stickers-320-emoji")
+        tag("sticker-tab-GIFs").assertDoesNotExist()
+        tag("sticker-tab-Stickers").performClick()
+        openStickerSettings()
+        tag("sticker-origin-1").assertIsSelected()
+        tag("sticker-import").assertIsDisplayed().assertIsEnabled()
+        tag("sticker-origin-0").performClick()
+        tag("sticker-import").assertDoesNotExist()
+        tag("sticker-apply").performScrollTo().performClick()
+        tag("sticker-sheet-close").assertDoesNotExist()
+        back()
+        tag("sticker-panel").assertDoesNotExist()
+        stickerButton.performClick()
+        tag("sticker-tab-Stickers").performClick()
+        openStickerSettings()
+        tag("sticker-origin-0").assertIsSelected()
+        tag("sticker-import").assertDoesNotExist()
+        tag("sticker-origin-1").performClick()
+        tag("sticker-import").assertIsNotEnabled()
+        tag("sticker-apply").performScrollTo().performClick()
+        openStickerSettings()
+        tag("sticker-origin-1").assertIsSelected()
+        tag("sticker-import").assertIsDisplayed().assertIsEnabled().performClick()
+        tag("sticker-apply").assertDoesNotExist()
+        tag("sticker-link").performTextInput("https://t.me.invalid/addstickers/Bad")
+        tag("sticker-fetch").performClick()
+        ui.onNodeWithText(ui.activity.getString(R.string.sticker_invalid)).assertIsDisplayed()
+        tag("sticker-sheet-close").performClick()
+        back()
+        assertEquals(before, vm.state.value)
+    }
+
+    @Test fun stickerSearchVariantsAndGraphemeBackspaceStayInDraft() {
+        val before = vm.state.value.current.messages
+        stickerButton.performClick()
+        tag("emoji-search").performClick()
+        tag("emoji-query").performTextInput("panda")
+        ui.onAllNodesWithTag("emoji-🐼", true).onLast().performClick()
+        assertTrue(vm.state.value.draft.text.contains("🐼"))
+        assertEquals(1, keyboardTaps)
+        tag("sticker-corner").performClick()
+        editor.assertTextEquals(draft)
+        ui.onAllNodesWithTag("emoji-👍", true).onFirst().performTouchInput { longClick(center) }
+        assertEquals(2, keyboardTaps)
+        ui.onNodeWithText("👍🏽").performClick()
+        assertTrue(vm.state.value.draft.text.contains("👍🏽"))
+        assertEquals(3, keyboardTaps)
+        tag("sticker-corner").performClick()
+        editor.assertTextEquals(draft)
+        tag("emoji-group-3").performClick()
+        ui.onAllNodesWithTag("emoji-🐶", true).onFirst().assertIsDisplayed()
+        assertEquals(4, keyboardTaps)
+        back()
+        assertEquals(before, vm.state.value.current.messages)
+    }
+
+    @Test fun emojiKeyboardTapsOncePerEditAndStopsAtTheStartOfTheDraft() {
+        val prefix = "A👍🏽"
+        val text = prefix + "end"
+        editor.performClick().performTextReplacement(text)
+        editor.performTextInputSelection(TextRange(prefix.length, text.length))
+        stickerButton.performClick()
+        val key = tag("sticker-corner")
+        key.performTouchInput { down(center); cancel() }
+        assertEquals(0, keyboardTaps)
+        key.performTouchInput { click() }
+        editor.assertTextEquals(prefix)
+        assertEquals(1, keyboardTaps)
+        ui.mainClock.autoAdvance = false
+        try {
+            key.performTouchInput { down(center) }
+            ui.mainClock.advanceTimeBy(1_100)
+            key.performTouchInput { up() }
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        assertEquals("", editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        key.performClick()
+        assertEquals("", vm.state.value.draft.text)
+        assertEquals(3, keyboardTaps)
+        ui.onAllNodesWithTag("emoji-😂", true).onFirst().performTouchInput { click() }
+        editor.assertTextEquals("😂")
+        assertEquals(4, keyboardTaps)
+    }
+
+    private fun openStickerSettings() {
+        tag("sticker-tab-Stickers").assertIsSelected()
+        tag("sticker-add").assertDoesNotExist()
+        tag("sticker-import").assertDoesNotExist()
+        tag("sticker-corner").assertIsDisplayed().performTouchInput { click() }
+        tag("sticker-add").assertIsDisplayed().assertIsEnabled()
+    }
+
+    private fun startStickerPicker() {
+        openStickerSettings()
+        tag("sticker-add").performClick()
+        tag("sticker-sheet-close").assertDoesNotExist()
+    }
+
+    private fun pickStickerImage(sample: String? = null): ByteArray {
+        val request = requireNotNull(shadowOf(ui.activity).nextStartedActivityForResult).intent
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, request.action)
+        assertTrue(request.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
+        val image = Bitmap.createBitmap(121, 118, Bitmap.Config.ARGB_8888).apply {
+            if (sample == null) eraseColor(Color.BLUE)
+            else android.graphics.Canvas(this).drawText(sample, 60f, 98f, android.graphics.Paint().apply {
+                textSize = 97f
+                textAlign = android.graphics.Paint.Align.CENTER
+                isAntiAlias = true
+            })
+        }
+        val original = java.io.ByteArrayOutputStream().apply {
+            assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, this))
+        }.toByteArray()
+        val uri = Uri.parse("content://sticker-fixture/document/selected")
+        ui.runOnIdle {
+            shadowOf(ui.activity.contentResolver).registerInputStreamSupplier(uri) { original.inputStream() }
+            shadowOf(ui.activity).receiveResult(request, Activity.RESULT_OK, Intent().setData(uri))
+        }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("sticker-saved-0", true).fetchSemanticsNodes().isNotEmpty() }
+        return original
+    }
+
+    @Test @Config(application = io.hydrion.hub.stickers.StickerDocuments::class)
+    fun stickerSystemPickerAndExportSurviveRestoringTheSameConversation() {
+        val restore = androidx.compose.ui.test.junit4.StateRestorationTester(ui)
+        ui.runOnIdle { ui.activity.findViewById<android.view.ViewGroup>(android.R.id.content).removeAllViews() }
+        restore.setContent {
+            host = LocalView.current
+            CompositionLocalProvider(LocalViewModelStoreOwner provides fixtureOwner,
+                LocalSoftwareKeyboardController provides ime) { HydrionApp() }
+        }
+        val before = vm.state.value.draft
+        stickerButton.performClick()
+        tag("sticker-tab-Stickers").performClick()
+        startStickerPicker()
+        restore.emulateSavedInstanceStateRestore()
+        tag("sticker-tab-Stickers").assertIsSelected()
+        tag("sticker-corner").assertIsDisplayed()
+        tag("sticker-add").assertDoesNotExist()
+        val original = pickStickerImage()
+        tag("sticker-saved-0").performSemanticsAction(SemanticsActions.OnLongClick)
+        tag("sticker-peek-export").performScrollTo().performClick()
+        tag("sticker-detail").assertDoesNotExist()
+        val save = requireNotNull(shadowOf(ui.activity).nextStartedActivityForResult).intent
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT, save.action)
+        restore.emulateSavedInstanceStateRestore()
+        val uri = Uri.parse("content://sticker-fixture/document/output")
+        val out = java.io.ByteArrayOutputStream()
+        ui.runOnIdle {
+            shadowOf(ui.activity.contentResolver).registerOutputStream(uri, out)
+            shadowOf(ui.activity).receiveResult(save, Activity.RESULT_OK, Intent().setData(uri))
+        }
+        ui.waitUntil(10_000) { out.size() == original.size }
+        assertArrayEquals(original, out.toByteArray())
+        assertEquals(before, vm.state.value.draft)
+        ui.runOnIdle { vm.newConversation() }
+        tag("sticker-panel").assertDoesNotExist()
+        assertTrue(vm.state.value.draft.attachments.isEmpty())
+    }
+
+    @Test @Config(application = io.hydrion.hub.stickers.StickerDocuments::class)
+    fun stickerPickerExportsTheOriginalAndQueuesForOnlyThisChatWithoutSubmitting() {
+        startAttachmentProvider()
+        val before = vm.state.value
+        editor.performClick().performTextInputSelection(selection)
+        stickerButton.performClick()
+        tag("sticker-tab-Stickers").performClick()
+        startStickerPicker()
+        val canceled = requireNotNull(shadowOf(ui.activity).nextStartedActivityForResult).intent
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, canceled.action)
+        ui.runOnIdle { shadowOf(ui.activity).receiveResult(canceled, Activity.RESULT_CANCELED, Intent()) }
+        tag("sticker-tab-Stickers").assertIsSelected()
+        tag("sticker-saved-0").assertDoesNotExist()
+        editor.assertTextEquals(draft)
+        assertEquals(selection, editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        assertEquals(before, vm.state.value)
+        startStickerPicker()
+        val original = pickStickerImage()
+        tag("sticker-saved-0").performSemanticsAction(SemanticsActions.OnLongClick)
+        tag("sticker-peek-export").performScrollTo().performClick()
+        tag("sticker-detail").assertDoesNotExist()
+        val save = requireNotNull(shadowOf(ui.activity).nextStartedActivityForResult).intent
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT, save.action)
+        assertEquals("image/png", save.type)
+        val uri = Uri.parse("content://sticker-fixture/document/output")
+        val out = java.io.ByteArrayOutputStream()
+        ui.runOnIdle {
+            shadowOf(ui.activity.contentResolver).registerOutputStream(uri, out)
+            shadowOf(ui.activity).receiveResult(save, Activity.RESULT_OK, Intent().setData(uri))
+        }
+        ui.waitUntil(10_000) { out.size() > 0 }
+        assertArrayEquals(original, out.toByteArray())
+        tag("sticker-saved-0").performSemanticsAction(SemanticsActions.OnLongClick)
+        tag("sticker-peek-stage").performScrollTo().performClick()
+        ui.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            ui.onAllNodesWithTag("queued-sticker-saved-0", true).fetchSemanticsNodes().isNotEmpty()
+        }
+        tag("sticker-tab-Chat").performClick()
+        tag("sticker-chat-total").assertTextEquals("1")
+        tag("sticker-chat-multi").assertIsDisplayed()
+        tag("sticker-candidate-0").assertIsDisplayed().assertHasClickAction().assert(!isToggleable())
+        tag("sticker-selection-count").assertDoesNotExist()
+        tag("sticker-unqueue").assertDoesNotExist()
+        tag("sticker-preview-atlas").assertDoesNotExist()
+        assertEquals(before.current.messages, vm.state.value.current.messages)
+        assertEquals(before.draft, vm.state.value.draft)
+        val book = io.hydrion.hub.stickers.ChatStickerStore(ui.activity)
+        val key = book.list(before.current.id).single().key
+        val shelf = io.hydrion.hub.stickers.StickerStore(ui.activity)
+        assertEquals(shelf.load().single().key, key)
+        ui.runOnIdle { vm.newConversation(); vm.setDraft("Another chat") }
+        tag("sticker-panel").assertDoesNotExist()
+        stickerButton.performClick()
+        tag("sticker-tab-Chat").performClick()
+        tag("sticker-candidate-0").assertDoesNotExist()
+        assertTrue(book.list(vm.state.value.current.id).isEmpty())
+        assertEquals(1, book.list(before.current.id).size)
+        editor.assertTextEquals("Another chat")
+    }
+
+    @Test @Config(application = io.hydrion.hub.stickers.StickerDocuments::class)
+    @OptIn(ExperimentalTestApi::class)
+    fun enabledStickerSendsWithoutFileNamesAndRestoresTheComposerAfterRemovingTheChip() {
+        startAttachmentProvider()
+        val before = vm.state.value.current
+        fun waitFor(id: String) = ui.waitUntil(15_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            ui.onAllNodesWithTag(id, true).fetchSemanticsNodes().isNotEmpty()
+        }
+        stickerButton.performClick()
+        assertEquals(1, ticks)
+        tag("sticker-tab-Stickers").performClick()
+        startStickerPicker()
+        pickStickerImage("🦊")
+        tag("sticker-saved-0").performTouchInput { click() }
+        waitFor("queued-sticker-saved-0")
+        tag("sticker-tab-Chat").performClick()
+        tag("sticker-chat-multi").performClick()
+        tag("sticker-selection-count").assertTextEquals("0/1")
+        tag("sticker-candidate-0").performClick().assertIsOn()
+        tag("sticker-selection-count").assertTextEquals("1/1")
+        tag("sticker-preview-atlas").performClick()
+        waitFor("sticker-atlas")
+        assertTrue(vm.chatStickers.listEnabled(before.id).isEmpty())
+        assertTrue(vm.state.value.draft.stickers.isEmpty())
+        assertEquals(before.messages, vm.state.value.current.messages)
+        tag("sticker-enable").assertIsEnabled().performClick()
+        waitFor("sticker-manage-0")
+        tag("sticker-chat-total").assertTextEquals("1")
+        tag("sticker-selection-count").assertDoesNotExist()
+        assertTrue(vm.state.value.draft.stickers.isEmpty())
+        assertEquals(before.messages, vm.state.value.current.messages)
+        val code = vm.chatStickers.listEnabled(before.id).single().code
+        tag("sticker-candidate-0").performTouchInput { click() }
+        waitFor("draft-sticker-$code")
+        tag("draft-sticker-$code").assertIsDisplayed()
+        editor.assertTextEquals(draft)
+        assertTrue(vm.state.value.draft.attachments.isEmpty())
+        ui.waitForIdle()
+        assertEquals(1, keyboardTaps)
+        capture("sticker-enabled-chip")
+        tag("remove-draft-sticker-$code").performClick()
+        tag("draft-sticker-$code").assertDoesNotExist()
+        editor.assertTextEquals(draft)
+        assertTrue(vm.state.value.draft.stickers.isEmpty())
+        assertEquals(2, keyboardTaps)
+        ui.runOnIdle { vm.setDraft("") }
+        tag("sticker-candidate-0").performTouchInput { click() }
+        waitFor("draft-sticker-$code")
+        assertEquals(3, keyboardTaps)
+        val selected = vm.state.value.draft.stickers.single()
+        pulses.clear()
+        tag("chat-composer-send").assertIsEnabled().performClick()
+        ui.waitUntil("The send is accepted", 12_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            vm.state.value.current.messages.size >= before.messages.size + 2 || vm.errors.value.isNotEmpty()
+        }
+        assertEquals(emptyMap<String, String>(), vm.errors.value)
+        assertEquals(before.messages.size + 2, vm.state.value.current.messages.size)
+        // The offline demo generates on Android's main looper using delayed chunks.
+        ui.waitUntil("All simulated reply chunks have been delivered", 12_000) {
+            shadowOf(Looper.getMainLooper()).idleFor(64, java.util.concurrent.TimeUnit.MILLISECONDS)
+            !vm.state.value.isGenerating
+        }
+        assertEquals(listOf(HapticFeedbackType.VirtualKey), pulses)
+        val live = vm.state.value
+        val pair = live.current.messages.takeLast(2)
+        assertEquals(before.id, live.current.id)
+        assertNotNull(selected.draftRegistration)
+        assertEquals(listOf(selected.snapshot()), pair.first().stickers)
+        assertNull(pair.last().stickers.single().draftRegistration)
+        assertTrue(pair.first().text.isEmpty())
+        assertEquals("[sticker:$code]", pair.last().text)
+        assertEquals(code, pair.last().stickers.single().code)
+        assertTrue(pair.all { it.attachments.isEmpty() })
+        assertTrue(live.draft.stickers.isEmpty())
+        tag("sticker-panel").assertDoesNotExist()
+        tag("draft-sticker-$code").assertDoesNotExist()
+        ui.onAllNodesWithTag("message-sticker-$code", true).assertCountEquals(2)
+        ui.onAllNodesWithText("sticker-", substring = true).assertCountEquals(0)
+        capture("sticker-turn")
+    }
+
+    @Test @Config(application = io.hydrion.hub.stickers.StickerDocuments::class)
+    fun existingStickerAttachmentCopyStillSurvivesLibraryRemoval() {
+        startAttachmentProvider()
+        stickerButton.performClick()
+        tag("sticker-tab-Stickers").performClick()
+        startStickerPicker()
+        val original = pickStickerImage()
+        val shelf = io.hydrion.hub.stickers.StickerStore(ui.activity)
+        val item = shelf.load().single()
+        // A copy retained by an older draft is independent of the current panel.
+        var photo: Attachment? = null
+        ui.runOnIdle {
+            ui.activity.lifecycleScope.launch { shelf.attach(item) { photo = it; true } }
+        }
+        ui.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); photo != null }
+        shelf.remove(item)
+        val copy = ui.activity.contentResolver.openInputStream(Uri.parse(checkNotNull(photo).uri))!!.use { it.readBytes() }
+        assertArrayEquals(original, copy)
+    }
+
+    @Test @Config(application = io.hydrion.hub.stickers.StickerDocuments::class)
+    fun lateStickerAndEmojiClicksCannotWriteToANewDraft() {
+        startAttachmentProvider()
+        val source = vm.state.value.current.id
+        stickerButton.performClick()
+        val staleEmoji = ui.onAllNodesWithTag("emoji-😂", true).onFirst()
+            .fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        // Dispatch in the frame where the conversation changed, before the old node detaches.
+        ui.runOnUiThread {
+            vm.newConversation()
+            vm.setDraft("Next")
+            staleEmoji()
+        }
+        assertEquals(0, keyboardTaps)
+        tag("sticker-panel").assertDoesNotExist()
+        assertEquals("Next", vm.state.value.draft.text)
+        ui.runOnIdle { vm.openConversation(source) }
+        editor.assertTextEquals(draft)
+        stickerButton.performClick()
+        tag("sticker-tab-Stickers").performClick()
+        startStickerPicker()
+        pickStickerImage()
+        val pending = tag("sticker-saved-0").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        pulses.clear()
+        ui.runOnUiThread {
+            pending()
+            vm.newConversation()
+            vm.setDraft("Other")
+        }
+        tag("sticker-panel").assertDoesNotExist()
+        ui.waitForIdle()
+        assertTrue(pulses.isEmpty())
+        assertNotEquals(source, vm.state.value.current.id)
+        assertEquals("Other", vm.state.value.draft.text)
+        assertTrue(vm.state.value.draft.attachments.isEmpty())
+        ui.runOnIdle { vm.openConversation(source) }
+        editor.assertTextEquals(draft)
+        assertTrue(vm.state.value.draft.attachments.isEmpty())
+    }
+
+    @Test fun drawerAndComposerRespectTheLiveFeedbackSwitch() {
+        val root = ui.onRoot()
+        val switch = ui.onNodeWithText(ui.activity.getString(R.string.settings_haptic_feedback))
+        fun openSettings() {
+            ui.onNodeWithContentDescription(ui.activity.getString(R.string.header_sidebar)).performClick()
+            tag("drawer-settings").performClick()
+            switch.performScrollTo().assertIsDisplayed()
+        }
+        fun leave() = ui.onNodeWithContentDescription(ui.activity.getString(R.string.settings_back)).performClick()
+
+        root.performTouchInput { swipe(percentOffset(.07f, .5f), percentOffset(.19f, .5f), 480) }
+        assertTrue(drawn("drawer-sheet").right <= 0f)
+        assertTrue(pulses.isEmpty())
+        root.performTouchInput { swipe(percentOffset(.07f, .5f), percentOffset(.92f, .5f), 350) }
+        tag("drawer-settings").assertIsDisplayed()
+        root.performTouchInput { click(percentOffset(.95f, .5f)) }
+        assertTrue(drawn("drawer-sheet").right <= 0f)
+        assertEquals(listOf(HapticFeedbackType.GestureEnd), pulses)
+        pulses.clear()
+        openSettings()
+        capture("touch-on", directory = "OXIDANE_TOUCH_PREVIEW_DIR")
+        switch.assertIsOn().performClick().assertIsOff()
+        capture("touch-off", directory = "OXIDANE_TOUCH_PREVIEW_DIR")
+        leave()
+        assertEquals(listOf(HapticFeedbackType.GestureEnd), pulses)
+        pulses.clear()
+        stickerButton.performClick()
+        ui.onAllNodesWithTag("emoji-😂", true).onFirst().performClick()
+        tag("sticker-tab-Stickers").performClick().assertIsSelected()
+        back()
+        tag("sticker-panel").assertDoesNotExist()
+        openSettings()
+        switch.assertIsOff()
+        assertTrue(pulses.isEmpty())
+        switch.performClick().assertIsOn()
+        leave()
+        stickerButton.performClick()
+        assertEquals(listOf(HapticFeedbackType.ToggleOn, HapticFeedbackType.SegmentTick), pulses)
+    }
+
+    @Test fun changingTheDraftDuringValidationGivesNoFalseSendFeedback() {
+        val submitted = vm.state.value
+        val providers = vm.providers
+        val catalog = providers.catalog.value
+        ui.runOnIdle {
+            vm.setDraft("A different draft")
+            val issue = runBlocking {
+                io.hydrion.hub.ui.sendDraft(vm, providers, submitted, catalog, fromDictation = false) {
+                    fail("A stale draft cannot be acknowledged")
+                }
+            }
+            assertNull(issue)
+            assertFalse(vm.awaitingSend(submitted.current.id))
+            assertEquals(submitted.current.messages, vm.state.value.current.messages)
+        }
+    }
+
+    @Test fun sendAndStopOnlyAcknowledgeNewManualActions() {
+        val send = tag("chat-composer-send")
+        ui.runOnIdle { vm.setDraft("") }
+        send.assertIsNotEnabled().performTouchInput { click() }
+        assertTrue(pulses.isEmpty())
+        repeat(4) { round ->
+            ui.runOnIdle { vm.setDraft("Offline double tap $round") }
+            send.assertIsEnabled().assertContentDescriptionEquals("发送消息")
+            val before = vm.state.value.current
+            val submit = send.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+            ui.mainClock.autoAdvance = false
+            try {
+                ui.runOnUiThread { assertTrue(submit()); assertTrue(submit()) }
+                ui.waitUntil(12_000) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    vm.state.value.isGenerating && !vm.awaitingSend(before.id)
+                }
+                ui.mainClock.advanceTimeBy(64)
+                assertEquals(before.messages.size + 2, vm.state.value.current.messages.size)
+                haptics.expect(HapticFeedbackType.VirtualKey)
+                val stop = send.assertContentDescriptionEquals("停止生成")
+                    .fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+                ui.runOnUiThread { assertTrue(stop()); assertTrue(stop()) }
+                assertFalse(vm.state.value.isGenerating)
+                haptics.expect(HapticFeedbackType.ToggleOff)
+            } finally {
+                ui.mainClock.autoAdvance = true
+            }
+        }
+    }
+
+    @Test fun stickerPanelClosesForAttachmentsAndModelControlsWithoutLosingTheEditor() {
+        val original = vm.state.value
+        stickerButton.performClick()
+        tag("sticker-panel").assertIsDisplayed()
+        tag("chat-composer-attach").performTouchInput { click(center) }
+        tag("sticker-panel").assertDoesNotExist()
+        tag("chat-attachments-page").assertIsDisplayed()
+        back()
+        editor.assertTextEquals(draft)
+        stickerButton.performClick()
+        tag("chat-model-trigger").performTouchInput { click(center) }
+        tag("sticker-panel").assertDoesNotExist()
+        tag("chat-effort-readout").assertIsDisplayed()
+        back()
+        assertEquals(original, vm.state.value)
+    }
+
     @Test @Config(qualifiers = "zh-rCN-w393dp-h851dp-night-xxhdpi")
     fun attachmentAndStickerSlotHaveSeparateTouchTargets() = checkLeadingTouchTargets(rtl = false)
 
@@ -6405,7 +7444,7 @@ class ComposerPanelJourneyTest {
 
     private fun checkLeadingTouchTargets(rtl: Boolean) {
         val attach = tag("chat-composer-attach").assertIsEnabled().assertHasClickAction()
-        val tools = stickerButton.assertIsNotEnabled().assertHasNoClickAction()
+        val tools = stickerButton.assertIsEnabled().assertHasClickAction()
         val density = ui.density.density
         val add = attach.fetchSemanticsNode()
         val a = add.boundsInRoot
@@ -6418,6 +7457,9 @@ class ComposerPanelJourneyTest {
         fun tap(x: Float) = ui.onRoot().performTouchInput { click(Offset(x, a.center.y)) }
         for (offset in listOf(1f, 2f)) {
             tap(slotEdge + sign * offset * density)
+            tag("sticker-panel").assertIsDisplayed()
+            back()
+            tag("sticker-panel").assertDoesNotExist()
             tag("chat-attachments-page").assertDoesNotExist()
             tag("chat-tools-page").assertDoesNotExist()
         }
@@ -6426,6 +7468,8 @@ class ComposerPanelJourneyTest {
         tag("chat-tools-page").assertDoesNotExist()
         back()
         tap(touchEdge + sign * density)
+        tag("sticker-panel").assertIsDisplayed()
+        back()
         tag("chat-tools-page").assertDoesNotExist()
         tag("chat-attachments-page").assertDoesNotExist()
         val outerEdge = if (rtl) a.right else a.left
@@ -6456,8 +7500,8 @@ class ComposerPanelJourneyTest {
     }
 
     @Test @Config(qualifiers = "zh-rCN-w393dp-h851dp-night-xxhdpi")
-    fun stickerSlotIsInertAndTheHeaderRetainsTheControlShortcut() {
-        val tools = stickerButton.assertIsNotEnabled().assertHasNoClickAction()
+    fun stickerSlotOpensKeyboardAndTheHeaderRetainsTheControlShortcut() {
+        val tools = stickerButton.assertIsEnabled().assertHasClickAction()
         val area = tools.fetchSemanticsNode().boundsInRoot
         val density = ui.density.density
         assertEquals(42f * density, area.width, 1f)
@@ -6466,13 +7510,13 @@ class ComposerPanelJourneyTest {
 
         val frame = windowFrame()
         val drawable = ui.activity.getDrawable(R.drawable.ic_chat_stickers)!!
-        assertEquals((20f * density).roundToInt(), drawable.intrinsicWidth)
-        assertEquals((20f * density).roundToInt(), drawable.intrinsicHeight)
-        val unit = density * 20f / 24f
+        assertEquals((22f * density).roundToInt(), drawable.intrinsicWidth)
+        assertEquals((22f * density).roundToInt(), drawable.intrinsicHeight)
+        val unit = drawable.intrinsicWidth / 24f
         val left = area.center.x - 3f * density - 12f * unit
         val top = area.center.y - 12f * unit
         fun pixel(x: Float, y: Float) = frame.getPixel((left + x * unit).toInt(), (top + y * unit).toInt())
-        val ink = Color.rgb(0x91, 0x9C, 0xAB)
+        val ink = Color.rgb(0xED, 0xED, 0xED)
         // The fill varies behind the icon. Compare at the same height and allow
         // one quantization step across the blurred background, never on the ink.
         fun checkClear(label: String, x: Float, y: Float) {
@@ -6488,10 +7532,31 @@ class ComposerPanelJourneyTest {
         assertEquals("Outline", ink, pixel(2.5f, 12f))
         checkClear("Clear face", 12f, 12f)
         checkClear("Transparent corners", 2f, 2f)
+
+        // Measure visible strokes, not just the outer touch boxes. Rounded caps can
+        // shift the first solid pixel by one px at the edges.
+        fun strokeCentreY(centre: Offset, color: Int = ink): Float {
+            val extent = (13f * density).roundToInt()
+            val rows = (-extent..extent).filter { dy ->
+                (-extent..extent).any { dx ->
+                    frame.getPixel(centre.x.roundToInt() + dx, centre.y.roundToInt() + dy) == color
+                }
+            }
+            assertTrue("Every action has visible toolbar strokes", rows.isNotEmpty())
+            return centre.y.roundToInt() + (rows.first() + rows.last() + 1) / 2f
+        }
+        val stickerY = strokeCentreY(area.center - Offset(3f * density, 0f))
+        assertEquals(strokeCentreY(bounds("chat-composer-attach").center, ink), stickerY, 1f)
+        assertEquals(strokeCentreY(bounds("chat-composer-dictate").center), stickerY, 1f)
         capture("composer-stickers", frame)
         val original = vm.state.value
         tools.performTouchInput { click(center) }
+        tag("sticker-panel").assertIsDisplayed()
+        capture("stickers-emoji")
+        back()
         tools.performTouchInput { longClick(center) }
+        tag("sticker-panel").assertIsDisplayed()
+        back()
         tag("chat-tools-page").assertDoesNotExist()
         tag("chat-attachments-page").assertDoesNotExist()
         assertEquals(original, vm.state.value)
@@ -6566,7 +7631,7 @@ class ComposerPanelJourneyTest {
         val screenWidth = ui.activity.resources.configuration.screenWidthDp
         val density = ui.density.density
         val root = ui.onRoot().fetchSemanticsNode().boundsInRoot
-        val inset = (if (raised) 12f else 16f) * density
+        val inset = (if (raised) 12f else 35f) * density
         assertEquals(root.left + inset, shell.left, 1f)
         assertEquals(root.right - inset, shell.right, 1f)
         val trigger = bounds("chat-model-trigger")

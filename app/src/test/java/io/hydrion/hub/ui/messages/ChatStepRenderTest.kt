@@ -539,9 +539,7 @@ class ChatStepRenderTest : PlainChatFixture() {
         }
         val (free, neutral) = runs.last()
         assertTrue("Most of the 1M window remains available", free.last - free.first > width * .8)
-        assertTrue("Remaining capacity uses a neutral tone",
-            maxOf(Color.red(neutral), Color.green(neutral), Color.blue(neutral)) -
-                minOf(Color.red(neutral), Color.green(neutral), Color.blue(neutral)) <= 3)
+        assertEquals("Remaining capacity uses the dark M3 surfaceContainerHighest", 0xFF333840.toInt(), neutral)
     }
 
     private fun frame(name: String): Bitmap {

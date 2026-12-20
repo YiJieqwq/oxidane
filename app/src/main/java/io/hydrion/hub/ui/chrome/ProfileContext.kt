@@ -3,6 +3,8 @@ package io.hydrion.hub.ui.chrome
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -10,12 +12,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -35,16 +37,18 @@ internal fun ProfileContext(
     val colors = MaterialTheme.colorScheme
     val parts = usage.profileParts
     val share = usage.share(usage.tokens)
-    Row(Modifier.fillMaxWidth().testTag("thread-context").padding(top = 10.dp),
+    var details by remember(threadId) { mutableStateOf(false) }
+    var managing by remember(threadId) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().testTag("thread-context").clip(MaterialTheme.shapes.small)
+        .clickable(role = Role.Button) { details = !details }.disclosureState(details).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(painterResource(R.drawable.ic_context_management), null, Modifier.size(19.dp))
-        Text(stringResource(R.string.thread_context), style = MaterialTheme.typography.labelLarge)
+        Icon(painterResource(R.drawable.ic_context_management), null, Modifier.size(19.dp), tint = colors.primary)
+        Text(stringResource(R.string.thread_context), style = MaterialTheme.typography.labelLargeEmphasized)
         Text(if (share == null) ratio else stringResource(R.string.context_used_share, ratio, numbers.share(share)),
             Modifier.weight(1f), textAlign = TextAlign.End, style = MaterialTheme.typography.bodySmall)
+        ContextChevron(details)
     }
-    Text(stringResource(usage.sourceLabel), Modifier.fillMaxWidth().padding(top = 2.dp),
-        textAlign = TextAlign.End, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("thread-context-bar")) {
+    Box(Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("thread-context-bar")) {
         if (share == null) {
             Spacer(Modifier.fillMaxWidth().height(8.dp).testTag("context-segments")
                 .background(colors.outlineVariant.copy(alpha = .4f), CircleShape))
@@ -61,23 +65,19 @@ internal fun ProfileContext(
             ContextBar(bands, "context-segments")
         }
     }
-    ContextPartRows(usage, parts, numbers, compact = true)
-    // A count of readable local text isn't a model receipt or part of the input stack.
-    if (usage.tokens == null) {
-        ContextInfoRow(stringResource(R.string.context_visible_history),
-            historyTokens?.let { "≈" + numbers.count(it) } ?: "—", "profile-history-estimate")
+    AnimatedVisibility(details) {
+        Column {
+            ContextPartRows(usage, parts, numbers, compact = true)
+            // Readable local text is separate from the model's input.
+            if (usage.tokens == null) {
+                ContextInfoRow(stringResource(R.string.context_visible_history),
+                    historyTokens?.let { "≈" + numbers.count(it) } ?: "—", "profile-history-estimate")
+            }
+        }
     }
-    HorizontalDivider(Modifier.padding(top = 8.dp), color = colors.outlineVariant.copy(alpha = .35f))
-    var expanded by remember(threadId) { mutableStateOf(false) }
-    val state = stringResource(if (expanded) R.string.turn_expanded else R.string.turn_collapsed)
-    Row(Modifier.fillMaxWidth().testTag("profile-manage-context").clip(MaterialTheme.shapes.small)
-        .clickable(role = Role.Button) { expanded = !expanded }.semantics { stateDescription = state }
-        .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.profile_manage), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-        Icon(if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown, null,
-            Modifier.size(19.dp), tint = colors.onSurfaceVariant)
-    }
-    AnimatedVisibility(expanded) {
+    Spacer(Modifier.height(8.dp))
+    ContextDisclosure(managing) { managing = !managing }
+    AnimatedVisibility(managing) {
         Column {
             ContextOption("auto", R.string.profile_auto_compress, R.drawable.ic_context_sparkle) {
                 Switch(checked = false, enabled = false, onCheckedChange = null)
@@ -89,6 +89,40 @@ internal fun ProfileContext(
             ContextOption("images", R.string.profile_image_context, R.drawable.lucide_image)
             ContextOption("clear", R.string.profile_clear, R.drawable.ic_context_eraser) {}
         }
+    }
+}
+
+@Composable
+private fun Modifier.disclosureState(expanded: Boolean): Modifier {
+    val state = stringResource(if (expanded) R.string.turn_expanded else R.string.turn_collapsed)
+    return semantics { stateDescription = state }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ContextChevron(expanded: Boolean) {
+    val angle = animateFloatAsState(if (expanded) 180f else 0f,
+        MaterialTheme.motionScheme.fastSpatialSpec(), label = "Context disclosure")
+    Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(20.dp).graphicsLayer { rotationZ = angle.value })
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ContextDisclosure(expanded: Boolean, toggle: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val fill by animateColorAsState(if (expanded) colors.secondaryContainer else colors.surfaceContainerHighest,
+        motion.fastEffectsSpec(), label = "Context fill")
+    val ink by animateColorAsState(if (expanded) colors.onSecondaryContainer else colors.onSurface,
+        motion.fastEffectsSpec(), label = "Context ink")
+    FilledTonalButton(toggle, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .testTag("profile-manage-context").disclosureState(expanded),
+        shapes = ButtonDefaults.shapes(MaterialTheme.shapes.large, MaterialTheme.shapes.small),
+        colors = ButtonDefaults.filledTonalButtonColors(containerColor = fill, contentColor = ink),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+        Text(stringResource(R.string.profile_manage), Modifier.weight(1f),
+            style = MaterialTheme.typography.labelLargeEmphasized)
+        ContextChevron(expanded)
     }
 }
 

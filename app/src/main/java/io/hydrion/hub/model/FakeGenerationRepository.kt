@@ -38,7 +38,11 @@ internal class FakeGenerationRepository(
 
         val topic = request.prompt.ifBlank { request.attachments.joinToString { it.name } }
             .replace('\n', ' ').take(90)
+        val sentStickers = history.lastOrNull { it.role == Role.User && it.sourceId == request.promptSourceId }
+            ?.stickers.orEmpty()
         val answer = when {
+            sentStickers.isNotEmpty() && request.prompt.isBlank() && request.attachments.isEmpty() ->
+                sentStickers.joinToString(" ") { "[sticker:" + it.code + "]" }
             request.prompt.contains("代码") || request.prompt.contains("code", ignoreCase = true) ||
                 request.prompt.contains("Kotlin", ignoreCase = true) ->
                 "一个简短的 **Kotlin 示例**：\n\n```kotlin\nfun greet(name: String) = \"你好，\$name\"\n```\n\n调用 `greet(\"HydrionHub\")` 即可得到问候语。"

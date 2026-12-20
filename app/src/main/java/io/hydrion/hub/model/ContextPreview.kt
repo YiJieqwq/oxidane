@@ -61,8 +61,8 @@ internal fun nextContextPreview(
     if (selectedHistory.any { row ->
             when (row.role) {
                 Role.Assistant -> !row.replayableAssistantOutput
-                Role.User -> (row.text.isBlank() && row.attachments.isEmpty()) ||
-                    (row.text.isNotBlank() && "text" !in model.profile.input)
+                Role.User -> (row.text.isBlank() && row.attachments.isEmpty() && row.stickers.isEmpty()) ||
+                    ((row.text.isNotBlank() || row.stickers.isNotEmpty()) && "text" !in model.profile.input)
             }
         }) return ContextPreview(PreviewScope.InvalidHistory)
 

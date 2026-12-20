@@ -3,6 +3,7 @@ package io.hydrion.hub.model
 import io.hydrion.hub.provider.LocalModelRequest
 import io.hydrion.hub.provider.Provider
 import io.hydrion.hub.provider.ProviderModel
+import io.hydrion.hub.provider.StickerPart
 import io.hydrion.hub.timeline.digest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -50,7 +51,8 @@ internal class ResponsesSocketSession(private val scope: CoroutineScope) {
         // Called off the UI thread on the exact filtered transcript used by the request builder.
         // Only a digest survives between turns. Compare authentication against the live handshake.
         fun prepare(provider: Provider, model: ProviderModel, prepared: LocalModelRequest,
-            transcript: List<Message>, systemPrompt: String) {
+            transcript: List<Message>, systemPrompt: String,
+            stickerParts: Map<String, List<StickerPart>> = emptyMap()) {
             if (prepared.questions != null || model.profile.headers.any { (name, value) ->
                     name.equals("Authorization", true) && value.isNotBlank()
                 } || prepared.headers.keys.any { it.equals("X-Client-Request-Id", true) } ||
@@ -62,9 +64,12 @@ internal class ResponsesSocketSession(private val scope: CoroutineScope) {
                 .put(request.profile?.contextLimit).put(provider.id).put(provider.baseUrl).put(model.id)
                 .put(settings).put(JSONObject(prepared.parameters)).put(systemPrompt)
             var history = digest(seed.toString().toByteArray())
-            for (i in 0 until transcript.lastIndex) history = append(history, transcript[i])
+            // Content added to an old prompt (e.g. a revoked grant) invalidates the
+            // server prefix. Newly appended pages on this turn still travel just once.
+            fun extend(message: Message) = append(history, message, stickerParts[message.id].orEmpty())
+            for (i in 0 until transcript.lastIndex) history = extend(transcript[i])
             prefix = history
-            throughPrompt = append(history, transcript.last())
+            throughPrompt = extend(transcript.last())
         }
 
         fun take(handshake: Request): Idle? {
@@ -101,5 +106,9 @@ internal class ResponsesSocketSession(private val scope: CoroutineScope) {
 private fun Message.plainText() = attachments.isEmpty() && imageKeys.isEmpty() && toolCalls.isEmpty() &&
     tool.isNullOrBlank() && imageInvocation == null && !continuesAssistant
 
-private fun append(prefix: String, message: Message) = digest(JSONArray().put(prefix).put(message.role.name)
-    .put(message.id).put(message.sourceId).put(message.text).toString().toByteArray())
+private fun append(prefix: String, message: Message, parts: List<StickerPart> = emptyList()): String {
+    val input = JSONArray().put(prefix).put(message.role.name).put(message.id)
+        .put(message.sourceId).put(message.stickerInputText())
+    for (part in parts) input.put(part.text).put(part.artwork?.let(::digest))
+    return digest(input.toString().toByteArray())
+}

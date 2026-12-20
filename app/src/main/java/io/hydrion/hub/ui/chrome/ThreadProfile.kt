@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -60,9 +61,7 @@ import io.hydrion.hub.model.Mode
 import io.hydrion.hub.ui.behindToolsPage
 import io.hydrion.hub.ui.composer.*
 import io.hydrion.hub.ui.messages.LocalMessageStyle
-import io.hydrion.hub.ui.messages.MessageTone
 import io.hydrion.hub.ui.messages.rememberPlainTextCopier
-import io.hydrion.hub.ui.messages.timelineScheme
 import io.hydrion.hub.ui.settings.AssistantTab
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -136,139 +135,130 @@ internal fun ThreadProfile(
         if (closing) profile.returned()
     }
     BackHandler { profile.close() }
-    val style = LocalMessageStyle.current
-    val glass = style.blueGlassHeader
-    val colors = timelineScheme(style.tone)
-    val scheme = when {
-        !glass -> colors.copy(background = if (style.tone == MessageTone.Dark) Color(0xFF101010) else Color(0xFFF2F2F5),
-            surfaceContainerHigh = if (style.tone == MessageTone.Dark) Color(0xFF242424) else Color.White)
-        style.tone == MessageTone.Dark -> colors.copy(
-            background = Color(0xFF14181D), surfaceContainerHigh = Color(0xFF1F252C),
-            surfaceContainerHighest = Color(0xFF2B333C),
-            surfaceVariant = Color(0xFF333D47), onSurface = Color(0xFFF1F4F7),
-            onSurfaceVariant = Color(0xFF9CAAB8), outlineVariant = Color(0xFF495764), primary = Color(0xFF99C9ED))
-        else -> colors.copy(background = Color(0xFFEAF2FA), surfaceContainerHigh = Color.White)
-    }
+    val glass = LocalMessageStyle.current.blueGlassHeader
+    val scheme = MaterialTheme.colorScheme
     val top = WindowInsets.safeDrawing.only(WindowInsetsSides.Top).asPaddingValues().calculateTopPadding()
     val density = LocalDensity.current
     val barHeight = with(density) { (top + maxOf(56.dp, 36.sp.toDp() + 10.dp)).roundToPx() }
     val collapse = remember(scroll, barHeight) { ProfileCollapse(scroll, barHeight) }
-    MaterialTheme(colorScheme = scheme) {
-        CompositionLocalProvider(LocalContentColor provides scheme.onSurface) {
-            val label = stringResource(R.string.thread_overview)
-            BoxWithConstraints(Modifier.fillMaxSize().testTag("thread-profile").semantics { paneTitle = label }
-                .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
-                .graphicsLayer { alpha = 1f - exit.value }) {
-                val side = minOf(640.dp, maxWidth, (maxHeight - ProfileActionBand).coerceAtLeast(220.dp))
-                val backdrop = rememberChatBackdrop()
-                val frost = remember(backdrop, collapse, scheme.background) {
-                    backdrop?.run {
-                        Modifier.behindPinnedBar(barHeight, scheme.background) { collapse.rowsBehindBar }
-                    } ?: Modifier
+    CompositionLocalProvider(LocalContentColor provides scheme.onSurface) {
+        val label = stringResource(R.string.thread_overview)
+        BoxWithConstraints(Modifier.fillMaxSize().testTag("thread-profile").semantics { paneTitle = label }
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+            .graphicsLayer { alpha = 1f - exit.value }) {
+            val side = minOf(640.dp, maxWidth, (maxHeight - ProfileActionBand).coerceAtLeast(220.dp))
+            val backdrop = rememberChatBackdrop()
+            val frost = remember(backdrop, collapse, scheme.background) {
+                backdrop?.run {
+                    Modifier.behindPinnedBar(barHeight, scheme.background) { collapse.rowsBehindBar }
+                } ?: Modifier
+            }
+            SideEffect {
+                with(density) {
+                    expansion.distancePx = (side - top - CompactProfileHeight).toPx()
+                    expansion.stretchLimitPx = 64.dp.toPx()
                 }
-                SideEffect {
-                    with(density) {
-                        expansion.distancePx = (side - top - CompactProfileHeight).toPx()
-                        expansion.stretchLimitPx = 64.dp.toPx()
+            }
+            val pinned by remember { derivedStateOf { scroll.value > 0 } }
+            val viewportHeight = constraints.maxHeight
+            val columnWidth = minOf(maxWidth, ChatHeaderLayout.MaxWidth)
+            val gutter = ((columnWidth - 640.dp) / 2).coerceAtLeast(0.dp)
+            val contentWidth = Modifier.align(Alignment.TopCenter).width(columnWidth)
+            Spacer(Modifier.matchParentSize().graphicsLayer { alpha = reveal.value.interval(0f, .39f) }
+                .background(scheme.background))
+            WorkspaceDestinations(vm, panel, interactive) { actions ->
+                Column(contentWidth
+                    .behindToolsPage(!interactive).testTag("profile-scroll")
+                    .nestedScroll(expansion)
+                    .verticalScroll(scroll, enabled = interactive, flingBehavior = collapse.flingBehavior(),
+                        overscrollEffect = null)
+                    .layout { measurable, limits ->
+                        val content = measurable.measure(limits)
+                        layout(content.width, collapse.scrollHeight(content.height, viewportHeight)) {
+                            content.placeRelative(0, 0)
+                        }
                     }
-                }
-                val pinned by remember { derivedStateOf { scroll.value > 0 } }
-                val viewportHeight = constraints.maxHeight
-                val columnWidth = minOf(maxWidth, ChatHeaderLayout.MaxWidth)
-                val gutter = ((columnWidth - 640.dp) / 2).coerceAtLeast(0.dp)
-                val contentWidth = Modifier.align(Alignment.TopCenter).width(columnWidth)
-                Spacer(Modifier.matchParentSize().graphicsLayer { alpha = reveal.value.interval(0f, .39f) }
-                    .background(scheme.background))
-                WorkspaceDestinations(vm, panel, interactive) { actions ->
-                    Column(contentWidth
-                        .behindToolsPage(!interactive).testTag("profile-scroll")
-                        .nestedScroll(expansion)
-                        .verticalScroll(scroll, enabled = interactive, flingBehavior = collapse.flingBehavior(),
-                            overscrollEffect = null)
-                        .layout { measurable, limits ->
-                            val content = measurable.measure(limits)
-                            layout(content.width, collapse.scrollHeight(content.height, viewportHeight)) {
-                                content.placeRelative(0, 0)
+                    .padding(horizontal = gutter)
+                    .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))) {
+                    ProfileHero(profile, { reveal.value }, assistant, title, top, side, glass, collapse,
+                        expansion, photo, navigationOnCover = gutter == 0.dp, frostedBar = backdrop != null,
+                        showMore = showMore, onRename = onRename, onExpand = {
+                            scope.launch {
+                                if (scroll.value > 0) scroll.animateScrollTo(0)
+                                expansion.expand()
+                            }
+                        }, configureAgent = configureAgent, onSubagents = { subagents = true })
+                    Column(Modifier.fillMaxWidth().graphicsLayer {
+                        val p = reveal.value
+                        alpha = p.interval(.36f, 1f)
+                        translationY = 20.dp.toPx() * (1f - p)
+                    }.then(frost).padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ProfileThreadId(chat.id)
+                        if (chat.mode == Mode.Chat) {
+                            ProfileGroup(R.string.thread_overview, "profile-thread") {
+                                Box(Modifier.padding(horizontal = 12.dp)) {
+                                    ThreadInformation(chat, usage, manageContext = null, detailed = true, historyTokens = historyTokens)
+                                }
                             }
                         }
-                        .padding(horizontal = gutter)
-                        .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))) {
-                        ProfileHero(profile, { reveal.value }, assistant, title, top, side, glass, collapse,
-                            expansion, photo, navigationOnCover = gutter == 0.dp, frostedBar = backdrop != null,
-                            showMore = showMore, onRename = onRename, onExpand = {
-                                scope.launch {
-                                    if (scroll.value > 0) scroll.animateScrollTo(0)
-                                    expansion.expand()
-                                }
-                            }, configureAgent = configureAgent, onSubagents = { subagents = true })
-                        Column(Modifier.fillMaxWidth().graphicsLayer {
-                            val p = reveal.value
-                            alpha = p.interval(.36f, 1f)
-                            translationY = 20.dp.toPx() * (1f - p)
-                        }.then(frost).padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 24.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            ProfileThreadId(chat.id)
-                            if (chat.mode == Mode.Chat) {
-                                ProfileGroup(R.string.thread_overview, "profile-thread") {
-                                    Box(Modifier.padding(horizontal = 12.dp)) {
-                                        ThreadInformation(chat, usage, manageContext = null, detailed = true, historyTokens = historyTokens)
-                                    }
-                                }
-                            }
+                        Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
                             ProfileEnvironment(environment, ready, actions)
                             ProfileConnection(connection)
-                            if (permissions != null) {
-                                ProfileGroup(R.string.panel_agent_permissions, "profile-permissions") { permissions() }
-                            }
+                        }
+                        if (permissions != null) {
+                            ProfileGroup(R.string.panel_agent_permissions, "profile-permissions") { permissions() }
                         }
                     }
                 }
-                Box(contentWidth.graphicsLayer { alpha = reveal.value.interval(0f, .5f) }
-                    .padding(top = top + ChatHeaderLayout.TopPadding, bottom = ChatHeaderLayout.TopPadding)
-                    .behindToolsPage(!interactive)) {
-                    ProfileNavigation(if (pinned || gutter > 0.dp) 0f else photo.value, backdrop != null,
-                        profile::close, chat, onRename, onPin, onExportThread)
-                }
-                if (subagents && configureAgent != null) {
-                    SubagentStatus { subagents = false }
-                }
-                if (!interactive) BlockPanelTouches(Modifier.matchParentSize())
             }
+            Box(contentWidth.graphicsLayer { alpha = reveal.value.interval(0f, .5f) }
+                .padding(top = top + ChatHeaderLayout.TopPadding, bottom = ChatHeaderLayout.TopPadding)
+                .behindToolsPage(!interactive)) {
+                ProfileNavigation(if (pinned || gutter > 0.dp) 0f else photo.value, backdrop != null,
+                    profile::close, chat, onRename, onPin, onExportThread)
+            }
+            if (subagents && configureAgent != null) {
+                SubagentStatus { subagents = false }
+            }
+            if (!interactive) BlockPanelTouches(Modifier.matchParentSize())
         }
     }
 }
 
-@Composable
-internal fun profileButtonSurface(photo: Float, glass: Boolean): Color {
-    // The outer shortcuts stay opaque until the expanding portrait reaches them.
-    val coverage = ((photo - .72f) / .28f).coerceIn(0f, 1f)
-    return if (glass) lerp(MaterialTheme.colorScheme.surfaceContainerHighest, Color(0x7506090D), coverage)
-    else lerp(MaterialTheme.colorScheme.surfaceContainerHigh, Color(0xFF303030), coverage)
-}
-
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ProfileNavigation(
     photo: Float, frosted: Boolean, back: () -> Unit, chat: Conversation,
     rename: (() -> Unit)?, pin: (() -> Unit)?, export: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
-    val style = LocalMessageStyle.current
-    val ink = lerp(colors.onSurface, Color.White, photo)
+    val glass = LocalMessageStyle.current.blueGlassHeader
+    val shape = profileNavigationShape
+    val ink = if (glass) lerp(colors.onSurface, Color.White, photo) else colors.onSurface
+    val surface = if (glass) Modifier.clip(shape)
+        .chromeCoating(shape, frosted, tint = colors.surfaceContainerHigh, cover = photo) else Modifier
     var menu by remember { mutableStateOf(false) }
+    @Composable fun control(tag: String, click: () -> Unit, icon: @Composable () -> Unit) {
+        // The glass follows the visible circle and its photo mask. The button
+        // still supplies the larger minimum touch target inside this modifier.
+        FilledTonalIconButton(click, modifier = surface.size(ChatHeaderLayout.ActionSize).testTag(tag),
+            shape = shape,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = if (glass) Color.Transparent else colors.surfaceContainerHigh),
+            content = icon)
+    }
     Row(Modifier.fillMaxWidth().padding(horizontal = ChatHeaderLayout.SidePadding),
         horizontalArrangement = Arrangement.SpaceBetween) {
-        val slot = Modifier.size(ChatHeaderLayout.ActionSize).clip(CircleShape).then(
-            if (style.blueGlassHeader) Modifier.chromeCoating(CircleShape, frosted, photo)
-            else Modifier.background(profileButtonSurface(photo, glass = false))
-        )
-        IconButton(back, slot.testTag("profile-back")) {
+        control("profile-back", back) {
             Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.status_back), Modifier.size(21.dp), tint = ink)
         }
         if (rename != null || pin != null) Box {
-            IconButton({ menu = true }, slot.testTag("profile-more")) {
+            control("profile-more", { menu = true }) {
                 Icon(Icons.Outlined.MoreVert, stringResource(R.string.header_actions), Modifier.size(22.dp), tint = ink)
             }
-            DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(20.dp), containerColor = colors.surfaceContainerHigh) {
+            DropdownMenu(menu, { menu = false }, shape = MaterialTheme.shapes.largeIncreased,
+                containerColor = colors.surfaceContainerHigh) {
                 if (rename != null) ThreadMenuItem(R.string.header_rename_chat, painterResource(R.drawable.ic_compose)) {
                     menu = false
                     rename()
@@ -294,11 +284,15 @@ private fun SubagentStatus(close: () -> Unit) {
 }
 
 @Composable
+private fun profileGroupShape(index: Int = 0, count: Int = 1): Shape =
+    ListItemDefaults.segmentedShapes(index, count).shape
+
+@Composable
 private fun ProfileThreadId(id: String) {
     val copy = rememberPlainTextCopier(R.string.turn_text_copied)
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().testTag("thread-copy").clip(RoundedCornerShape(16.dp))
-        .background(colors.surfaceContainerHigh)
+    Row(Modifier.fillMaxWidth().testTag("thread-copy").clip(profileGroupShape())
+        .background(colors.surfaceContainer)
         .clickable(role = Role.Button, onClickLabel = stringResource(R.string.thread_copy_id)) { copy(id) }
         .heightIn(min = 60.dp).padding(horizontal = 18.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -318,28 +312,30 @@ private fun ProfileThreadId(id: String) {
                     fontSize = minOf(13, size - 1).sp, lineHeight = 17.sp, letterSpacing = 0.sp)
             }
         }
-        Icon(Icons.Outlined.ContentCopy, null, Modifier.size(20.dp))
+        Icon(Icons.Outlined.ContentCopy, null, Modifier.size(20.dp), tint = colors.onSurface)
     }
 }
 
 @Composable
-private fun ProfileGroup(label: Int, tag: String, trailing: @Composable () -> Unit = {},
+private fun ProfileGroup(label: Int, tag: String, shape: Shape = profileGroupShape(), trailing: @Composable () -> Unit = {},
     body: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val style = LocalMessageStyle.current
-    val accent = if (!style.blueGlassHeader && style.tone == MessageTone.Dark) Color(0xFFB2C5DE) else colors.primary
-    Column(Modifier.fillMaxWidth().testTag(tag).clip(RoundedCornerShape(16.dp))
-        .background(colors.surfaceContainerHigh).padding(horizontal = 4.dp, vertical = 6.dp)) {
+    Column(Modifier.fillMaxWidth().testTag(tag).clip(shape)
+        .background(colors.surfaceContainer)
+        .padding(horizontal = 4.dp, vertical = 10.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(label), Modifier.weight(1f).semantics { heading() }, fontSize = 12.sp,
-                fontWeight = FontWeight.Medium, color = accent, letterSpacing = 0.sp)
+            Text(stringResource(label), Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.titleSmallEmphasized,
+                fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                color = colors.primary, letterSpacing = 0.sp)
             trailing()
         }
         body()
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ProfileEnvironment(name: String?, ready: Boolean?, actions: WorkspaceActions) {
     val status = when (ready) {
@@ -349,12 +345,16 @@ private fun ProfileEnvironment(name: String?, ready: Boolean?, actions: Workspac
     }
     val change = stringResource(if (actions.selected) R.string.status_switch else R.string.panel_choose)
     val description = stringResource(status)
-    ProfileGroup(R.string.panel_work, "profile-environment", trailing = {
+    val colors = MaterialTheme.colorScheme
+    ProfileGroup(R.string.panel_work, "profile-environment", shape = profileGroupShape(0, 2), trailing = {
         Row {
             @Composable fun action(page: HostToolPage, icon: Int) {
-                IconButton({ actions.show(page) }, Modifier.size(44.dp).testTag("profile-action:${page.name}"),
+                val slot = Modifier.size(44.dp).testTag("profile-action:${page.name}")
+                FilledTonalIconButton({ actions.show(page) }, modifier = slot.padding(4.dp),
                     enabled = actions.enabled(page),
-                    colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
+                    shapes = IconButtonDefaults.shapes(CircleShape, IconButtonDefaults.smallPressedShape),
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = colors.surfaceContainerHighest,
+                        contentColor = colors.onSurface, disabledContainerColor = colors.surfaceContainerHighest)) {
                     Icon(painterResource(icon), stringResource(page.label), Modifier.size(18.dp))
                 }
             }
@@ -381,7 +381,7 @@ private fun ProfileEnvironment(name: String?, ready: Boolean?, actions: Workspac
 
 @Composable
 private fun ProfileConnection(connection: ConnectionInfo) {
-    ProfileGroup(R.string.status_connection, "profile-connection", trailing = {
+    ProfileGroup(R.string.status_connection, "profile-connection", shape = profileGroupShape(1, 2), trailing = {
         CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.labelMedium,
             LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
             ConnectionLabel(connection, connection.mode, Modifier)

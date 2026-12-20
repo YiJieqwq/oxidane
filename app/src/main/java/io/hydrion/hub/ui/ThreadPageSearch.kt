@@ -19,10 +19,36 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
+import io.hydrion.hub.timeline.query.QueryProblem
+import io.hydrion.hub.timeline.query.QuerySort
+import io.hydrion.hub.timeline.query.TimelineQuery
+import io.hydrion.hub.timeline.query.TimelineRecord
 import kotlinx.coroutines.flow.collectLatest
 
-internal data class PageSearchItem(val id: String, val text: String, val turn: String? = null)
+internal data class PageSearchItem(
+    val id: String, val text: String, val turn: String? = null, val record: TimelineRecord? = null,
+    val body: String = text, val timeMs: Long? = null,
+)
 internal data class PageSearchResults(val items: List<PageSearchItem>, val issue: String? = null)
+
+internal data class PageSearchScan(val query: TimelineQuery, val result: PageSearchResults?)
+
+internal fun TimelineQuery.scopeProblem(threadId: String?): QueryProblem? =
+    problem ?: if (thread != null && (thread == "all" || !thread.equals(threadId, ignoreCase = true))) QueryProblem.SCOPE else null
+
+/** A displayed tool or heading may be the target for several distinct facts.
+ * Evaluate every condition against one fact, then navigate each target only once. */
+internal fun TimelineQuery.orderedHits(hits: List<PageSearchItem>): List<PageSearchItem> {
+    val ordered = when (sort) {
+        null -> hits
+        QuerySort.TIME_ASC -> hits.sortedWith(compareBy(nullsLast(), { it.record?.timeMs ?: it.timeMs }))
+        QuerySort.TIME_DESC -> hits.sortedWith(compareBy(nullsLast(reverseOrder()), { it.record?.timeMs ?: it.timeMs }))
+    }
+    return ordered.distinctBy { it.turn to it.id }
+}
+
+internal val TimelineQuery.byMetadata: Boolean
+    get() = fields.any { it != "keyword" && it != "thread" && it != "sort" }
 
 /** Contains labels from the page the user can browse. Never stored in conversation history. */
 @Stable
@@ -31,28 +57,59 @@ internal class ThreadPageSearch(value: TextFieldValue = TextFieldValue(), prefer
     var input by mutableStateOf(value)
         private set
     var focused by mutableStateOf(false)
+    var totalTurns: Int? by mutableStateOf(null)
+    var scopeThread: String? by mutableStateOf(null)
+    var scan: PageSearchScan? by mutableStateOf(null)
+    val externalSearch get() = resolve != null
+    var labelsOnly by mutableStateOf(false)
+    val showFilters get() = !externalSearch && !labelsOnly
     private var preferred by mutableStateOf(preferred)
     var visit by mutableIntStateOf(0)
         private set
     private val sections = mutableStateMapOf<Int, List<PageSearchItem>>()
+    private val records = mutableStateMapOf<Int, List<PageSearchItem>>()
     val items by derivedStateOf { sections.keys.sorted().flatMap { sections[it].orEmpty() } }
-    val needle by derivedStateOf { input.text.trim() }
+    // Cursor moves and trailing whitespace must not invalidate a completed, multi-window scan.
+    var needle by mutableStateOf(value.text.trim())
+        private set
+    val query by derivedStateOf {
+        if (!showFilters || needle.isEmpty()) null else TimelineQuery.parse(needle)
+    }
+    val problem get() = query?.scopeProblem(scopeThread)
+    private val activeScan get() = scan?.takeIf { it.query === query }
+    val checking get() = activeScan?.let { it.result == null } == true
     private val resolved by derivedStateOf { if (needle.isEmpty()) null else resolve?.invoke(needle) }
-    val issue get() = resolved?.issue
+    val issue get() = resolved?.issue ?: activeScan?.result?.issue
     val matches by derivedStateOf {
-        resolved?.items ?: if (needle.isEmpty()) emptyList() else items.filter { it.text.contains(needle, ignoreCase = true) }
+        val filter = query
+        val batch = activeScan
+        when {
+            needle.isEmpty() || problem != null -> emptyList()
+            labelsOnly -> items.filter { it.text.contains(needle, ignoreCase = true) }
+            filter == null -> resolved?.items.orEmpty()
+            batch != null -> batch.result?.items.orEmpty()
+            filter.byMetadata -> filter.orderedHits(records.keys.sorted().flatMap { section ->
+                records[section].orEmpty().filter { filter.matches(it.record, it.text, it.body) }
+            })
+            else -> filter.orderedHits(items.filter { filter.matches(it.record, it.text, it.body) })
+        }
     }
     val position by derivedStateOf { if (matches.isEmpty()) -1 else matches.indexOfFirst { it.id == this.preferred }.coerceAtLeast(0) }
     val current by derivedStateOf { matches.getOrNull(position) }
 
-    fun publish(section: Int, updated: List<PageSearchItem>) {
-        if (sections[section] == updated) return
+    fun publish(section: Int, updated: List<PageSearchItem>, facts: List<PageSearchItem> = emptyList()) {
+        if (sections[section] == updated && records[section] == facts) return
         val selected = current?.id
         sections[section] = updated
+        records[section] = facts
         if (selected != null) preferred = selected
     }
     fun edit(value: TextFieldValue) {
-        if (value.text.trim() != needle) preferred = null
+        val next = value.text.trim()
+        if (next != needle) {
+            preferred = null
+            needle = next
+        }
         input = value
     }
     fun step(delta: Int) {

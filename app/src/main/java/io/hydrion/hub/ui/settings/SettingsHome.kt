@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.hydrion.hub.ui.chrome.ChatHeaderLayout
+import io.hydrion.hub.ui.touchFeedbackSetting
 import io.hydrion.hub.ui.theme.HubShapes
 import io.hydrion.hub.ui.theme.HubStyle
 import io.hydrion.hub.ui.messages.ChatEdgeBrushes
@@ -74,6 +76,8 @@ private val settingsGroups = listOf(
         SettingsRow(R.string.settings_style, R.drawable.lucide_sun_moon,
             "消息样式 外观与主题 字色 气泡 样式 配色 消息 颜色 message appearance style theme", SettingsEntry.Style),
         SettingsRow(R.string.settings_assistants, R.drawable.lucide_bot, "助手管理 assistants assistant management", SettingsEntry.Assistants),
+        SettingsRow(R.string.settings_haptic_feedback, R.drawable.ic_haptic_feedback,
+            "触感反馈 触觉反馈 振动 震动 haptic feedback vibration"),
     ),
     R.string.settings_models to listOf(
         SettingsRow(R.string.settings_defaults, R.drawable.lucide_heart, "默认模型配置 default models", SettingsEntry.Defaults),
@@ -270,12 +274,13 @@ private fun SettingsGroup(
         Column(Modifier.fillMaxWidth().border(stroke, line, shape).clip(shape).background(fill)) {
             entries.forEachIndexed { index, entry ->
                 val destination = entry.destination
-                val interaction = if (destination == null) {
-                    Modifier.semantics(mergeDescendants = true) { disabled() }
-                } else {
-                    Modifier.clickable(role = Role.Button) { onOpen(destination) }
+                val feedback = if (entry.label == R.string.settings_haptic_feedback) touchFeedbackSetting() else null
+                val interaction = when {
+                    feedback != null -> Modifier.toggleable(feedback.enabled, role = Role.Switch, onValueChange = feedback.onChange)
+                    destination != null -> Modifier.clickable(role = Role.Button) { onOpen(destination) }
+                    else -> Modifier.semantics(mergeDescendants = true) { disabled() }
                 }
-                val ink = if (destination == null) colors.onSurfaceVariant else if (dark) Color.White else colors.onSurface
+                val ink = if (destination == null && feedback == null) colors.onSurfaceVariant else if (dark) Color.White else colors.onSurface
                 val separator = if (index == entries.lastIndex) Modifier else Modifier.drawBehind {
                     val px = kotlin.math.ceil(stroke.toPx()).coerceAtMost(size.height)
                     drawRect(line, Offset(0f, size.height - px), Size(size.width, px))
@@ -286,7 +291,9 @@ private fun SettingsGroup(
                     Icon(painterResource(entry.icon), null, Modifier.size(20.dp), tint = ink)
                     Text(stringResource(entry.label), Modifier.weight(1f), fontSize = 15.sp, lineHeight = 22.sp,
                         color = ink)
-                    if (destination != null) {
+                    if (feedback != null) {
+                        Switch(checked = feedback.enabled, onCheckedChange = null)
+                    } else if (destination != null) {
                         Icon(painterResource(R.drawable.lucide_chevron_right), null, Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

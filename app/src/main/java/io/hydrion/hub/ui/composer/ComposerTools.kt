@@ -48,7 +48,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -67,11 +66,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.hydrion.hub.R
-import io.hydrion.hub.ui.theme.HubStyle
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
-import androidx.compose.ui.graphics.Color
 import io.hydrion.hub.ui.messages.LocalMessageStyle
 import io.hydrion.hub.ui.messages.timelineScheme
 import io.hydrion.hub.model.CUSTOM_IMAGE_TOOL
@@ -100,19 +97,6 @@ internal fun AwaitToolsImeDismissal(imeActive: Boolean, eligible: Boolean, onFin
 private const val Disabled = "禁用"
 private data class ToolChoice(val value: String, val label: String)
 
-@Composable
-internal fun toolPanelScheme(): androidx.compose.material3.ColorScheme {
-    val palette = MaterialTheme.colorScheme
-    if (palette.onSurface.luminance() <= palette.surfaceContainerHigh.luminance()) return palette
-    val darkChat = palette.darkChatPanel
-    return remember(palette, darkChat) {
-        palette.copy(surface = if (darkChat) HubStyle.DarkChatTools else Color(0xFF1D1D1D),
-            onSurface = if (darkChat) HubStyle.DarkChatInk else palette.onSurface,
-            primary = Color(0xFFB8C2FF), onPrimary = Color(0xFF232A42),
-            surfaceContainerLowest = Color(0xFF111111), onSurfaceVariant = if (darkChat) HubStyle.ComposerHint else Color(0xFFADADAD))
-    }
-}
-
 // Tracks and detail dialogs paint their own surfaces; keep their original paired colors.
 @Composable
 internal fun toolControlScheme() = timelineScheme(LocalMessageStyle.current.tone)
@@ -125,9 +109,8 @@ internal fun ChatToolsPage(
     val browsing = rememberScrollState()
     val count = if (modelToolsEnabled) listOf(draft.search, draft.imageTool).count { it != Disabled } else 0
     val countLabel = stringResource(R.string.chat_tools_enabled_count, count)
-    val composerSurface = if (MaterialTheme.colorScheme.darkChatPanel) HubStyle.DarkChatTools
-        else MaterialTheme.colorScheme.chatPanelSurface
-    val scheme = toolPanelScheme()
+    val scheme = MaterialTheme.colorScheme
+    val composerSurface = scheme.surfaceContainerHigh
     MaterialTheme(colorScheme = scheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
         CompositionLocalProvider(LocalContentColor provides scheme.onSurface) {
             Column(modifier.fillMaxWidth()) {
@@ -269,8 +252,8 @@ internal fun ImageComposerTools(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = if (colors.darkChatPanel) HubStyle.DarkChatTools else colors.surfaceContainer,
-        contentColor = if (colors.darkChatPanel) HubStyle.DarkChatInk else colors.onSurface,
+        containerColor = colors.surfaceContainer,
+        contentColor = colors.onSurface,
         shape = HubShapes.Sheet,
     ) {
         Column(

@@ -24,11 +24,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -226,6 +229,7 @@ internal fun ChatModelPicker(
             } else if (page == ChatModelPickerState.Page.Options && entry != null) {
                 val (model, provider) = entry
                 val values = catalog.parameters(model, provider)
+                val haptics = LocalHapticFeedback.current
                 val cap = model.configureCapabilities().find { it.key == picker.optionKey }
                 if (cap == null) {
                     LaunchedEffect(picker, entry) { picker.open() }
@@ -233,7 +237,9 @@ internal fun ChatModelPicker(
                     PickerList(chatCapabilityLabel(cap), selectedIndex = cap.choices.indexOf(values[cap.key])) {
                         items(cap.choices, key = { it }) { value ->
                             PickerOption(chatOptionLabel(cap, value), values[cap.key] == value) {
-                                store.configureChatParameters(entry.route, model.choose(values, cap.key, value))
+                                store.tickOnChange(haptics) {
+                                    store.configureChatParameters(entry.route, model.choose(values, cap.key, value))
+                                }
                                 picker.open()
                             }
                         }
@@ -242,6 +248,12 @@ internal fun ChatModelPicker(
             }
         }
     }
+}
+
+private inline fun ProviderStore.tickOnChange(haptics: HapticFeedback, change: () -> Unit) {
+    val before = selection(Mode.Chat)
+    change()
+    if (selection(Mode.Chat) != before) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
 }
 
 @Composable
@@ -257,6 +269,7 @@ internal fun ComposerModelControls(store: ProviderStore, picker: ChatModelPicker
             }
         }
     } else key(picker, entry.route) {
+        val haptics = LocalHapticFeedback.current
         val (model, provider) = entry
         val values = catalog.parameters(model, provider)
         Box(Modifier.fillMaxWidth().testTag("chat-model-card")) {
@@ -267,12 +280,16 @@ internal fun ComposerModelControls(store: ProviderStore, picker: ChatModelPicker
                     // Back or a profile change can arrive while the rail still owns a pointer.
                     if (picker.page == ChatModelPickerState.Page.Controls &&
                         store.catalog.value.selectedEntry(Mode.Chat)?.route == entry.route) {
-                        store.configureChatParameters(entry.route, model.choose(values, capability.key, choice))
+                        store.tickOnChange(haptics) {
+                            store.configureChatParameters(entry.route, model.choose(values, capability.key, choice))
+                        }
                     }
                 },
                 onReset = {
                     catalog.defaultEntry(Mode.Chat)?.let { default ->
-                        store.configure(Mode.Chat, default.route, catalog.parameters(default.first, emptyMap()))
+                        store.tickOnChange(haptics) {
+                            store.configure(Mode.Chat, default.route, catalog.parameters(default.first, emptyMap()))
+                        }
                     }
                 })
         }

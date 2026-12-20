@@ -1,0 +1,34 @@
+<resources>
+    <string name="timeline_filter">筛选</string>
+    <string name="timeline_filter_from">来源</string>
+    <string name="timeline_filter_object">对象</string>
+    <string name="timeline_filter_type">条目或事件</string>
+    <string name="timeline_filter_state">状态</string>
+    <string name="timeline_filter_turn">轮次编号</string>
+    <string name="timeline_filter_generation">回复版本</string>
+    <string name="timeline_filter_boundary">开始或结束</string>
+    <string name="timeline_filter_id">对象编号</string>
+    <string name="timeline_filter_exit">退出码</string>
+    <string name="timeline_filter_after">日期之后</string>
+    <string name="timeline_filter_before">日期之前</string>
+    <string name="timeline_filter_date">本地日期</string>
+    <string name="timeline_filter_text">正文</string>
+    <string name="timeline_filter_sort">按时间排序</string>
+    <string name="timeline_filter_read_error">未能读取当前时间轴，请重试。</string>
+    <string name="timeline_filter_incomplete">请补全筛选条件、引号或括号。</string>
+    <string name="timeline_filter_syntax">请检查运算符和括号。</string>
+    <string name="timeline_filter_unknown">未知筛选词。搜原文时可加双引号。</string>
+    <string name="timeline_filter_value">请检查取值，id: 需配合 is: 使用。</string>
+    <string name="timeline_filter_range">请用正整数或 1..4 这样的范围。</string>
+    <string name="timeline_filter_date_error">请用年-月-日或带时区的时间。</string>
+    <string name="timeline_filter_scope">时间轴仅支持搜索当前会话。</string>
+    <string name="timeline_filter_order">请在分组外指定一次排序。</string>
+    <string name="timeline_filter_limit">请缩短查询或减少分组。</string>
+    <string name="timeline_filter_no_transport">这段记录未单独保存接口状态码和错误码。</string>
+    <string name="timeline_filter_pending">正在搜索整段会话</string>
+    <string name="timeline_filter_every_turn">搜索覆盖本会话全部轮次。</string>
+    <string name="timeline_filter_day_range">开始日期不能晚于结束日期，例如 %1$s。</string>
+    <string name="timeline_filter_no_metadata">这段会话没有单独记录该项筛选信息。</string>
+    <string name="timeline_filter_attempt">尝试序号</string>
+    <string name="timeline_filter_date_format">请输入单日或范围，例如 %1$s 或 %2$s。</string>
+</resources>

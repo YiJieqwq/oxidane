@@ -22,6 +22,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.window.DialogProperties
@@ -35,6 +37,7 @@ import io.hydrion.hub.provider.ModelCatalog
 import io.hydrion.hub.provider.Provider
 import io.hydrion.hub.provider.ProviderModel
 import io.hydrion.hub.provider.chatProtocol
+import io.hydrion.hub.ui.TurnTimeFormatter
 import io.hydrion.hub.ui.continueEditedReply
 import io.hydrion.hub.ui.sendEditedBranch
 import io.hydrion.hub.ui.theme.HubShapes
@@ -72,15 +75,18 @@ internal fun ReplyVersionSwitcher(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TurnActionSheet(close: () -> Unit, containerColor: Color = MaterialTheme.colorScheme.surface,
-    content: @Composable ColumnScope.() -> Unit) {
+    dragHandle: @Composable () -> Unit = { TurnDragHandle() }, content: @Composable ColumnScope.() -> Unit) {
     ModalBottomSheet(onDismissRequest = close, modifier = Modifier.testTag("turn-action-sheet"),
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         shape = HubShapes.Sheet,
         containerColor = containerColor,
-        dragHandle = {
-            Box(Modifier.padding(vertical = 6.dp).size(40.dp, 4.dp)
-                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .20f), RoundedCornerShape(2.dp)))
-        }, content = content)
+        dragHandle = dragHandle, content = content)
+}
+
+@Composable
+internal fun TurnDragHandle(modifier: Modifier = Modifier) {
+    Box(modifier.padding(vertical = 6.dp).size(40.dp, 4.dp)
+        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .20f), RoundedCornerShape(2.dp)))
 }
 
 @Composable
@@ -117,33 +123,49 @@ internal fun ChatTurnActions(msg: Message, chat: Conversation, vm: HubViewModel,
     val copyText = rememberPlainTextCopier(R.string.turn_text_copied)
     val group = chat.versions[msg.id]
     Column(Modifier.fillMaxWidth()) {
-        FlowRow(Modifier.fillMaxWidth().testTag("turn-actions-${msg.id}").alpha(.72f),
+        FlowRow(Modifier.fillMaxWidth().testTag("turn-actions-${msg.id}"),
             horizontalArrangement = Arrangement.spacedBy(6.dp, if (user) Alignment.End else Alignment.Start),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (user || msg.text.isNotBlank()) {
-                TurnIcon(R.drawable.lucide_copy, if (user) R.string.turn_copy else R.string.turn_copy_reply,
-                    enabled = msg.text.isNotBlank()) { copyText(msg.text) }
+            Row(Modifier.alpha(.72f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (user || msg.text.isNotBlank()) {
+                    TurnIcon(R.drawable.lucide_copy, if (user) R.string.turn_copy else R.string.turn_copy_reply,
+                        enabled = msg.text.isNotBlank() || (user && msg.stickers.isNotEmpty())) {
+                        copyText(msg.stickerInputText())
+                    }
+                }
+                if (user) TurnIcon(R.drawable.lucide_pencil, R.string.turn_edit, !busy) { open(msg, TurnSheet.Edit) }
+                TurnIcon(R.drawable.lucide_refresh_cw, if (user) R.string.turn_resend else R.string.turn_retry,
+                    !busy && chat.canRetryChatMessage(msg)) { open(msg, TurnSheet.Retry) }
+                TurnIcon(R.drawable.lucide_ellipsis, if (user) R.string.turn_more else R.string.turn_more_reply) {
+                    open(msg, TurnSheet.More)
+                }
             }
-            if (user) TurnIcon(R.drawable.lucide_pencil, R.string.turn_edit, !busy) { open(msg, TurnSheet.Edit) }
-            TurnIcon(R.drawable.lucide_refresh_cw, if (user) R.string.turn_resend else R.string.turn_retry,
-                !busy && chat.canRetryChatMessage(msg)) { open(msg, TurnSheet.Retry) }
-            TurnIcon(R.drawable.lucide_ellipsis, if (user) R.string.turn_more else R.string.turn_more_reply) {
-                open(msg, TurnSheet.More)
-            }
-            if (group != null) ReplyVersionSwitcher(group.selected, group.others.size + 1, enabled = !busy) { index ->
+            if (group != null) ReplyVersionSwitcher(group.selected, group.others.size + 1,
+                modifier = Modifier.alpha(.72f), enabled = !busy) { index ->
                 vm.chooseMessageVersion(msg.id, index)
             }
+            TurnTimestamp(msg, Modifier.align(Alignment.CenterVertically))
         }
         if (!user) ReplyUsageButton(msg, Modifier.testTag("turn-usage-row-${msg.id}"))
     }
 }
 
 @Composable
-internal fun TurnTimestamp(msg: Message) {
-    val fullDate = messageTime(msg.createdAt, includeDate = true)
-    Text(messageTime(msg.createdAt), Modifier.testTag("turn-time-${msg.id}").semantics { contentDescription = fullDate },
-        style = MaterialTheme.typography.labelSmall, fontSize = 11.sp, letterSpacing = 0.sp,
-        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+internal fun TurnTimestamp(msg: Message, modifier: Modifier = Modifier, inSheet: Boolean = false) {
+    val tag = modifier.testTag("turn-time-${msg.id}")
+    val text: String
+    val label: Modifier
+    if (inSheet) {
+        text = messageTime(msg.createdAt)
+        val fullDate = messageTime(msg.createdAt, includeDate = true)
+        label = tag.semantics { contentDescription = fullDate }
+    } else {
+        val timestamps = TurnTimeFormatter.current()
+        text = remember(msg.createdAt, timestamps) { timestamps.format(msg.createdAt) }
+        label = tag
+    }
+    Text(text, label, style = MaterialTheme.typography.labelSmall, fontSize = 11.sp, letterSpacing = 0.sp,
+        maxLines = if (inSheet) 1 else 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f))
 }
 
@@ -165,64 +187,6 @@ private fun Conversation.retryModelLabel(target: Message, catalog: ModelCatalog)
     val provider = catalog.providers.find { it.id == route.providerId }
     val model = provider?.models?.find { it.id == route.modelId }
     return "${provider?.name ?: route.providerId} · ${model?.name ?: route.modelId}"
-}
-
-@Composable
-private fun AssistantReplyEditor(msg: Message, chat: Conversation, vm: HubViewModel, busy: Boolean, close: () -> Unit) {
-    var text by rememberSaveable(chat.id, msg.id) { mutableStateOf(msg.text) }
-    var saveBeforeReopen by rememberSaveable(chat.id, msg.sourceId) { mutableStateOf(false) }
-    val saveFirst = stringResource(R.string.reply_edit_save_before_reopen)
-    val saveFailed = stringResource(R.string.reply_edit_save_failed)
-    var submitting by remember { mutableStateOf(false) }
-    var issue by remember(text) { mutableStateOf<String?>(null) }
-    val catalog by vm.providers.catalog.collectAsState()
-    val scope = rememberCoroutineScope()
-    val valid = !busy && !submitting && text.isNotBlank()
-    TurnActionSheet(close) {
-        Column(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * .8f).dp)
-            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(enabled = valid && chat.canContinueAfter(msg), onClick = {
-                    val before = vm.state.value
-                    if (before.current != chat || submitting) return@TextButton
-                    val submittedText = text
-                    val selectedCatalog = catalog
-                    submitting = true
-                    scope.launch {
-                        try {
-                            val problem = continueEditedReply(vm, before, selectedCatalog, msg, submittedText)
-                            if (problem == null) close() else issue = problem
-                        } catch (_: ChangedChatContext) {
-                            saveBeforeReopen = true
-                            issue = saveFirst
-                        } finally {
-                            submitting = false
-                        }
-                    }
-                }) { Text(stringResource(R.string.turn_save_continue)) }
-                Text(stringResource(R.string.turn_edit), Modifier.weight(1f), textAlign = TextAlign.Center,
-                    fontSize = 18.sp, fontWeight = LocalChatStrongWeight.current ?: FontWeight.Medium)
-                TextButton(enabled = valid, onClick = {
-                    if (vm.state.value.current != chat || submitting) return@TextButton
-                    if (saveBeforeReopen) {
-                        val submitted = text
-                        submitting = true
-                        scope.launch {
-                            try {
-                                if (vm.saveRecoveredReply(chat, msg, submitted)) close() else issue = saveFailed
-                            } finally {
-                                submitting = false
-                            }
-                        }
-                    } else if (vm.editMessage(msg.id, text)) close()
-                }) { Text(stringResource(R.string.settings_save)) }
-            }
-            (issue ?: saveFirst.takeIf { saveBeforeReopen })?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), enabled = !submitting, minLines = 4, maxLines = 16,
-                textStyle = if (chat.mode == Mode.Chat) LocalTextStyle.current.forChatText() else LocalTextStyle.current)
-        }
-    }
 }
 
 /** Owned by the timeline, not a lazy item that can be disposed when the edit keyboard resizes it. */
@@ -254,9 +218,9 @@ internal fun ChatTurnOverlay(msg: Message, chat: Conversation, vm: HubViewModel,
                     TurnAuthor(msg, assistant)
                 }
                 if (user) SheetGroup {
-                    if (msg.text.isNotBlank()) {
+                    if (msg.text.isNotBlank() || msg.stickers.isNotEmpty()) {
                         val copyText = rememberPlainTextCopier(R.string.turn_text_copied)
-                        SheetAction(R.string.turn_copy, R.drawable.lucide_copy) { copyText(msg.text); close() }
+                        SheetAction(R.string.turn_copy, R.drawable.lucide_copy) { copyText(msg.stickerInputText()); close() }
                         SheetDivider()
                     }
                     SheetAction(R.string.turn_edit, R.drawable.lucide_pencil, !busy) { show(TurnSheet.Edit) }
@@ -341,7 +305,10 @@ internal fun ChatTurnOverlay(msg: Message, chat: Conversation, vm: HubViewModel,
             }
         }
         TurnSheet.Edit -> if (!user) AssistantReplyEditor(msg, chat, vm, busy, close) else {
-            var input by rememberSaveable(chat.id, msg.id) { mutableStateOf(msg.text) }
+            var editing by rememberSaveable(chat.id, msg.id, stateSaver = TextFieldValue.Saver) {
+                mutableStateOf(TextFieldValue(msg.text, TextRange(msg.text.length)))
+            }
+            val input = editing.text
             val before = vm.state.collectAsState().value
             val catalog = vm.providers.catalog.collectAsState().value
             val canResend = retryAllowed
@@ -349,76 +316,88 @@ internal fun ChatTurnOverlay(msg: Message, chat: Conversation, vm: HubViewModel,
             val routeIssue = if (canResend && chat.mode == Mode.Chat) catalog.retryChatRouteIssue(msg, original) else null
             val scope = key(chat.id, msg.id, sheet) { rememberCoroutineScope() }
             var preparing by remember(chat.id, msg.id, sheet) { mutableStateOf(false) }
-            var issue by remember(chat.id, msg.id, sheet, input) { mutableStateOf<String?>(null) }
+            var issue by remember(chat.id, msg.id, sheet) { mutableStateOf<String?>(null) }
+            val change: (TextFieldValue) -> Unit = {
+                if (it.text != editing.text) issue = null
+                editing = it
+            }
             val dismiss = { scope.coroutineContext.cancelChildren(); close() }
-            val valid = !busy && !preparing && (input.isNotBlank() || msg.attachments.isNotEmpty())
-            // Let Material size the editor once. Platform wrap-content sizing can keep
-            // remeasuring the dialog when the actions and the editor disagree on width.
-            AlertDialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false),
-                modifier = Modifier.padding(horizontal = 16.dp), title = { Text(stringResource(R.string.turn_edit)) },
-                text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = input, onValueChange = { input = it }, enabled = !preparing, minLines = 2, maxLines = 8,
-                        textStyle = if (chat.mode == Mode.Chat) LocalTextStyle.current.forChatText()
-                            else LocalTextStyle.current.copy(fontSize = MaterialTheme.typography.bodyLarge.fontSize))
-                    if (chat.mode == Mode.Chat && chat.messages.lastOrNull()?.id != msg.id) {
-                        val searchSettings by vm.webSearch.settings.collectAsState()
-                        val chatModel = catalog.selectedEntry(Mode.Chat)
-                        val editedDraft = before.draft.copy(text = input, attachments = msg.attachments)
-                        val usesImage = chatModel != null && chatModel.second.chatProtocol() == null &&
-                            selectedTool(Mode.Chat, editedDraft, searchSettings.localEnabled)?.startsWith("图片生成") == true
-                        val imageModel = if (usesImage) catalog.selectedEntry(Mode.Image) else null
-                        if (chatModel != null) Text(stringResource(R.string.turn_branch_model, chatModel.routeLabel))
-                        if (imageModel != null) Text(stringResource(R.string.turn_branch_image_model, imageModel.routeLabel))
-                        val problem = when {
-                            chatModel == null -> stringResource(R.string.model_settings_unavailable)
-                            usesImage && imageModel == null -> stringResource(R.string.turn_branch_image_unavailable)
-                            else -> issue
-                        }
-                        if (problem != null) Text(problem, color = MaterialTheme.colorScheme.error)
-                        val changed = stringResource(R.string.turn_branch_model_changed)
-                        TextButton(enabled = valid && chatModel != null && (!usesImage || imageModel != null), onClick = {
-                            if (before.current.id != chat.id) {
-                                issue = changed
-                            } else if (!preparing) {
-                                val text = input
-                                issue = null
-                                preparing = true
-                                scope.launch {
-                                    try {
-                                        val error = sendEditedBranch(vm, before, catalog, msg.id, text)
-                                        if (error == null) close() else issue = error
-                                    } finally {
-                                        preparing = false
-                                    }
-                                }
+            fun canSubmit(text: String) = !busy && !preparing &&
+                (text.isNotBlank() || msg.attachments.isNotEmpty() || msg.stickers.isNotEmpty())
+            val valid = canSubmit(input)
+            // The IME can deliver its last edit and the button click in the same frame.
+            // Read the live field at the action, not the previous frame's label.
+            val save = {
+                val text = editing.text
+                if (canSubmit(text) && vm.state.value.current == chat && vm.editMessage(msg.id, text)) close()
+            }
+            val resend = {
+                val text = editing.text
+                val liveCatalog = vm.providers.catalog.value
+                if (canResend && canSubmit(text) && vm.state.value.current == chat &&
+                    (chat.mode != Mode.Chat || liveCatalog.retryChatRouteIssue(msg, original) == null) &&
+                    vm.editMessage(msg.id, text)) {
+                    vm.regenerate(msg.id)
+                    close()
+                }
+            }
+            val model = if (canResend) chat.retryModelLabel(msg, catalog) else null
+            if (chat.mode == Mode.Chat) {
+                val allowBranch = chat.messages.lastOrNull()?.id != msg.id
+                val searchSettings by vm.webSearch.settings.collectAsState()
+                val chatModel = catalog.selectedEntry(Mode.Chat).takeIf { allowBranch }
+                val editedDraft = before.draft.copy(text = input, attachments = msg.attachments, stickers = msg.stickers)
+                val usesImage = chatModel != null && chatModel.second.chatProtocol() == null &&
+                    selectedTool(Mode.Chat, editedDraft, searchSettings.localEnabled)?.startsWith("图片生成") == true
+                val imageModel = if (usesImage) catalog.selectedEntry(Mode.Image) else null
+                val problem = when {
+                    !allowBranch -> null
+                    chatModel == null -> stringResource(R.string.model_settings_unavailable)
+                    usesImage && imageModel == null -> stringResource(R.string.turn_branch_image_unavailable)
+                    else -> issue
+                }
+                val changed = stringResource(R.string.turn_branch_model_changed)
+                UserMessageEditor(
+                    original = msg, input = editing, change = change, valid = valid, preparing = preparing,
+                    dismiss = dismiss, save = save, resend = resend.takeIf { canResend }, resendModel = model,
+                    routeProblem = routeIssue?.let { stringResource(if (it == UNKNOWN_CHAT_RETRY_ROUTE)
+                        R.string.turn_retry_route_unknown else R.string.turn_resend_unavailable) },
+                    allowBranch = allowBranch, branchModel = chatModel?.routeLabel, imageModel = imageModel?.routeLabel,
+                    branchProblem = problem, branchAvailable = chatModel != null && (!usesImage || imageModel != null)
+                ) {
+                    val text = editing.text
+                    // A last-moment edit can change which model the branch needs.
+                    val liveImage = chatModel != null && chatModel.second.chatProtocol() == null &&
+                        selectedTool(Mode.Chat, editedDraft.copy(text = text),
+                            vm.webSearch.settings.value.localEnabled)?.startsWith("图片生成") == true
+                    if (before.current != chat || vm.state.value.current != chat ||
+                        catalog != vm.providers.catalog.value || liveImage != usesImage) {
+                        issue = changed
+                    } else if (allowBranch && chatModel != null && (!usesImage || imageModel != null) && canSubmit(text)) {
+                        issue = null
+                        preparing = true
+                        scope.launch {
+                            try {
+                                val error = sendEditedBranch(vm, before, catalog, msg.id, text)
+                                if (error == null) close() else issue = error
+                            } finally {
+                                preparing = false
                             }
-                        }) {
-                            Icon(Icons.AutoMirrored.Outlined.CallSplit, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.turn_send_in_branch))
                         }
                     }
-                    if (canResend) {
-                        chat.retryModelLabel(msg, catalog)?.let { label ->
-                            Text(stringResource(R.string.turn_save_send_model, label), style = MaterialTheme.typography.labelMedium)
-                        }
-                        if (routeIssue != null) Text(stringResource(if (routeIssue == UNKNOWN_CHAT_RETRY_ROUTE)
-                            R.string.turn_retry_route_unknown else R.string.turn_resend_unavailable), color = MaterialTheme.colorScheme.error)
-                    }
-                } }, confirmButton = { Column(horizontalAlignment = Alignment.End) {
-                    TextButton(enabled = valid, onClick = {
-                        if (vm.state.value.current == chat && vm.editMessage(msg.id, input)) close()
-                    }) { Text(stringResource(R.string.settings_save)) }
-                    if (canResend) TextButton(enabled = valid && routeIssue == null, onClick = {
-                        val liveCatalog = vm.providers.catalog.value
-                        if (vm.state.value.current == chat &&
-                            (chat.mode != Mode.Chat || liveCatalog.retryChatRouteIssue(msg, original) == null) &&
-                            vm.editMessage(msg.id, input)) {
-                            vm.regenerate(msg.id)
-                            close()
-                        }
-                    }) { Text(stringResource(R.string.turn_save_send)) }
-                } }, dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.settings_cancel)) } })
+                }
+            } else {
+                AlertDialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false),
+                    modifier = Modifier.padding(horizontal = 16.dp), title = { Text(stringResource(R.string.turn_edit)) },
+                    text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = editing, onValueChange = change, minLines = 2, maxLines = 8,
+                            textStyle = LocalTextStyle.current.copy(fontSize = MaterialTheme.typography.bodyLarge.fontSize))
+                        model?.let { Text(stringResource(R.string.turn_save_send_model, it), style = MaterialTheme.typography.labelMedium) }
+                    } }, confirmButton = { Column(horizontalAlignment = Alignment.End) {
+                        TextButton(enabled = valid, onClick = save) { Text(stringResource(R.string.settings_save)) }
+                        if (canResend) TextButton(enabled = valid, onClick = resend) { Text(stringResource(R.string.turn_save_send)) }
+                    } }, dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.settings_cancel)) } })
+            }
         }
         TurnSheet.Retry, TurnSheet.Delete, TurnSheet.DeleteOthers, TurnSheet.DeleteAll -> {
             val action = sheet

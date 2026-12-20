@@ -72,7 +72,7 @@ private fun SavedWorkspace.transform(application: Boolean, attachment: (Attachme
         id = m.id, role = m.role, text = m.text, createdAt = m.createdAt, model = m.model,
         sourceId = m.sourceId, sourceCreatedAt = m.sourceCreatedAt, promptSourceId = m.promptSourceId,
         status = if (m.status.isActive) Generation.Stopped else m.status,
-        attachments = m.attachments.map(::portableAttachment), prompt = m.prompt, thought = m.thought,
+        attachments = m.attachments.map(::portableAttachment), stickers = m.stickers, prompt = m.prompt, thought = m.thought,
         parameters = if (m.remoteModel != null && m.imageInvocation == null) portableChatParameters(m.parameters::get) else emptyMap(),
         tool = m.tool, imageKeys = m.imageKeys.map(image), replyTo = m.replyTo, remoteModel = route(m.remoteModel),
         imageInvocation = m.imageInvocation?.let { ImageInvocation(it.model, emptyMap(), route(it.remoteModel)) },
@@ -86,7 +86,7 @@ private fun SavedWorkspace.transform(application: Boolean, attachment: (Attachme
         contextStart = c.contextStart, titleSourceId = c.titleSourceId, versions = c.versions.mapValues { (_, group) -> group.copy(others = group.others.map(::message)) },
         modelRoutes = c.modelRoutes?.mapValues { (_, r) -> RemoteModel(r.providerId, r.modelId) })
     return SavedWorkspace(history.map(::conversation), drafts.mapValues { (_, d) ->
-        Draft(d.text, d.attachments.map(::portableAttachment), d.search, d.imageTool)
+        Draft(d.text, d.attachments.map(::portableAttachment), d.search, d.imageTool, d.stickers.map(MessageSticker::snapshot))
     }, unsent?.let(::conversation), assistants.map {
         if (application) LocalAssistant(it.id, it.name, it.sidebarGroup, it.systemPrompt, route(it.chatModel), it.avatarText, it.contextLimit, it.manualPanelTools)
         else LocalAssistant(it.id, it.name, it.sidebarGroup)

@@ -41,11 +41,17 @@ internal fun HubState.canSendDraft(submitted: HubState, liveCatalog: ModelCatalo
 /** Validate the selection shown in the composer, preserving the draft on configuration errors. */
 internal suspend fun sendDraft(
     vm: HubViewModel, providers: ProviderStore, before: HubState, catalog: ModelCatalog, fromDictation: Boolean,
+    onQueued: () -> Unit = {},
 ): String? = sendDraft(providers, before, catalog, vm.state,
     localSearchEnabled = { vm.webSearch.settings.value.localEnabled },
     validateImage = vm::validateImage,
 ) { model, parameters, image, remoteModel ->
+    // A stale submission also returns no error. Only acknowledge a fresh local handoff.
+    val id = before.current.id
+    val pending = vm.awaitingSend(id)
     vm.send(model, parameters, image = image, remoteModel = remoteModel, restoreDraftOnError = fromDictation)
+    val live = vm.state.value
+    if (!fromDictation && !pending && live.current.id == id && (vm.awaitingSend(id) || live.isGenerating)) onQueued()
 }.let { issue -> vm.localizedSendIssue(catalog, issue) }
 
 internal suspend fun sendEditedBranch(
@@ -106,8 +112,8 @@ internal suspend fun sendEditedBranch(
     val chat = before.current
     if (chat.mode != Mode.Chat || chat.messages.lastOrNull()?.id == messageId) return STALE_SUBMISSION
     val message = chat.messages.find { it.id == messageId && it.role == Role.User } ?: return STALE_SUBMISSION
-    if (text.isBlank() && message.attachments.isEmpty()) return STALE_SUBMISSION
-    val draft = before.draft.copy(text = text, attachments = message.attachments)
+    if (text.isBlank() && message.attachments.isEmpty() && message.stickers.isEmpty()) return STALE_SUBMISSION
+    val draft = before.draft.copy(text = text, attachments = message.attachments, stickers = message.stickers)
     return sendPreparedDraft(providers, Mode.Chat, draft, catalog, localSearchEnabled, validateImage,
         stillCurrent = {
             val live = state.value

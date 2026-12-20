@@ -28,7 +28,6 @@ import io.hydrion.hub.model.Message
 import io.hydrion.hub.model.Mode
 import io.hydrion.hub.model.Role
 import io.hydrion.hub.ui.theme.HubShapes
-import io.hydrion.hub.ui.theme.HubStyle
 import androidx.compose.ui.text.font.FontWeight
 import io.hydrion.hub.ui.theme.ChatLabelWeight
 import io.hydrion.hub.ui.theme.ChatStrongWeight
@@ -42,31 +41,18 @@ internal val LocalMessageStyle = compositionLocalOf { MessageStyle() }
 // Shared message renderers also serve Timeline and Image. Only chat supplies these weights.
 internal val LocalChatProseWeight = staticCompositionLocalOf<FontWeight?> { null }
 internal val LocalChatStrongWeight = staticCompositionLocalOf<FontWeight?> { null }
-private val LocalChatScheme = compositionLocalOf<ColorScheme?> { null }
 
 @Composable
 fun ProvideMessageStyle(content: @Composable () -> Unit) {
     val context = LocalContext.current.applicationContext
     val store = remember(context) { MessageStyleStore.shared(context) }
     val style by store.style.collectAsStateWithLifecycle()
-    CompositionLocalProvider(LocalMessageStyleStore provides store, LocalMessageStyle provides style,
-        LocalChatScheme provides MaterialTheme.colorScheme, content = content)
+    CompositionLocalProvider(LocalMessageStyleStore provides store, LocalMessageStyle provides style, content = content)
 }
 
 internal fun String.messageColor() = Color(0xFF000000L or removePrefix("#").toLong(16))
 
-private val lightTimeline = lightColorScheme(
-    background = Color(0xFFFAFAFB), surface = Color.White, onSurface = Color(0xFF202124),
-    onBackground = Color(0xFF202124), onSurfaceVariant = Color(0xFF53565B),
-    primary = Color(0xFF325CBB), secondary = Color(0xFF53565B)
-)
-
-@Composable
-internal fun timelineScheme(tone: MessageTone, darkScheme: ColorScheme = MaterialTheme.colorScheme) =
-    if (tone == MessageTone.Light) lightTimeline else darkScheme
-
-@Composable
-private fun previewScheme(tone: MessageTone) = timelineScheme(tone, LocalChatScheme.current ?: MaterialTheme.colorScheme)
+internal fun timelineScheme(tone: MessageTone) = io.hydrion.hub.ui.conversationColors(tone)
 
 @Composable
 internal fun MessageCanvas(style: MessageStyle, modifier: Modifier, scheme: ColorScheme = timelineScheme(style.tone),
@@ -138,9 +124,8 @@ private val chatTintedShape = RoundedCornerShape(16.dp)
 private val replyChainShape = RoundedCornerShape(20.dp)
 
 private fun uneditedUserFill(scheme: ColorScheme, dark: Boolean): Color {
-    val stockAccent = if (dark) HubStyle.Blue else lightTimeline.primary
-    val stockCanvas = if (dark) HubStyle.Background else lightTimeline.background
-    if (scheme.primary == stockAccent && scheme.background == stockCanvas) {
+    val stock = timelineScheme(if (dark) MessageTone.Dark else MessageTone.Light)
+    if (scheme.primary == stock.primary && scheme.background == stock.background) {
         return if (dark) Color(0xFF232426) else Color(0xFFECF3F5)
     }
     return scheme.primary.copy(alpha = if (dark) .15f else .08f)
@@ -150,7 +135,7 @@ private fun uneditedUserFill(scheme: ColorScheme, dark: Boolean): Color {
 internal fun MessageStyle.userCardInEditor(): MessageCardStyle {
     val user = renderPalette.user
     if (!usesAutomaticUserTint) return user
-    val scheme = previewScheme(tone)
+    val scheme = timelineScheme(tone)
     val fill = uneditedUserFill(scheme, tone == MessageTone.Dark).compositeOver(scheme.background)
     return user.copy(background = String.format(Locale.ROOT, "#%06X", fill.toArgb() and 0xFFFFFF))
 }
@@ -187,7 +172,7 @@ internal fun ChatTintedSurface(target: ChatSurface, modifier: Modifier, content:
 @Composable
 internal fun AssistantBody(text: String, query: String, mode: Mode,
     fragments: Map<Int, RichFragment> = emptyMap(), images: Map<Int, RichImage> = emptyMap(), pageItem: String? = null,
-    proseWeight: FontWeight = ChatMessageWeight) {
+    proseWeight: FontWeight = ChatMessageWeight, stickers: AssistantStickers = AssistantStickers.Empty) {
     val style = LocalMessageStyle.current
     val colors = style.renderPalette.assistant
     val chat = mode == Mode.Chat
@@ -199,12 +184,12 @@ internal fun AssistantBody(text: String, query: String, mode: Mode,
         MessageCard(colors, Modifier.testTag("message-assistant-body"), shape = shape) {
             Box(Modifier.padding(horizontal = if (chat) 12.dp else 14.dp, vertical = if (chat) 12.dp else 10.dp)) {
                 MarkdownBody(text, query, if (chat) Modifier else Modifier.fillMaxWidth(), body, chat, fragments, images, pageItem,
-                    prose = prose)
+                    prose = prose, stickers = stickers)
             }
         }
     } else CompositionLocalProvider(LocalContentColor provides colors.text.messageColor()) {
         Box(Modifier.testTag("message-assistant-body")) {
-            MarkdownBody(text, query, Modifier.fillMaxWidth(), body, chat, fragments, images, pageItem, prose)
+            MarkdownBody(text, query, Modifier.fillMaxWidth(), body, chat, fragments, images, pageItem, prose, stickers)
         }
     }
 }
@@ -214,7 +199,7 @@ fun MessageStylePreview(style: MessageStyle, modifier: Modifier = Modifier) {
     val user = remember { Message(id = "preview-user", role = Role.User, text = "用户消息") }
     val assistant = remember { Message(id = "preview-assistant", role = Role.Assistant,
         text = "这是助手的回复。", thought = "这里展示思考内容。") }
-    MessageCanvas(style, modifier.fillMaxWidth().clip(HubShapes.Large), previewScheme(style.tone)) {
+    MessageCanvas(style, modifier.fillMaxWidth().clip(HubShapes.Large)) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { UserBubble(user, "", Mode.Chat) }
             ReplyTimeline(assistant, "", inlineSteps = false)

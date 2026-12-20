@@ -74,9 +74,10 @@ internal fun ChatTriggerText(label: ChatTriggerLabel, dark: Boolean, style: Text
         Text(label.name, style = style, color = nameInk,
             textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
         label.effort?.let { effort ->
+            val appearance = LocalMessageStyle.current
             val ink = when {
-                !LocalMessageStyle.current.colorCodeReasoningEffort -> Color.White
-                label.peak -> PeakEffortLabelColor
+                !appearance.colorCodeReasoningEffort -> if (!dark) nameInk else Color.White
+                label.peak -> colors.tertiary
                 dark -> HubStyle.ComposerHint
                 else -> colors.onSurfaceVariant
             }

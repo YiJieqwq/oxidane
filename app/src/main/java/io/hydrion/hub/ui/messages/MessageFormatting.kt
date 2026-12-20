@@ -32,11 +32,19 @@ private fun String.withoutFenceIndent(width: Int): String {
     return substring(index)
 }
 
-internal fun markdownBlocks(markdown: String): List<MarkdownBlock> = buildList {
+internal fun markdownBlocks(markdown: String): List<MarkdownBlock> = markdownBlocks(markdown, null)
+
+internal fun markdownBlocks(markdown: String,
+    onProse: ((block: Int, firstLine: Int, text: String) -> Unit)?): List<MarkdownBlock> = buildList {
     val lines = markdown.lines()
     val paragraph = mutableListOf<String>()
+    var paragraphStart = 0
     fun flush() {
-        if (paragraph.isNotEmpty()) add(MarkdownBlock.Paragraph(paragraph.joinToString("\n")))
+        if (paragraph.isNotEmpty()) {
+            val text = paragraph.joinToString("\n")
+            onProse?.invoke(size, paragraphStart, text)
+            add(MarkdownBlock.Paragraph(text))
+        }
         paragraph.clear()
     }
     var pos = 0
@@ -73,6 +81,7 @@ internal fun markdownBlocks(markdown: String): List<MarkdownBlock> = buildList {
             }
             title != null -> {
                 flush()
+                onProse?.invoke(size, pos - 1, title.groupValues[2])
                 add(MarkdownBlock.Heading(title.groupValues[2], title.groupValues[1].length))
             }
             trimmed.startsWith(">") -> {
@@ -81,11 +90,16 @@ internal fun markdownBlocks(markdown: String): List<MarkdownBlock> = buildList {
                 while (pos < lines.size && lines[pos].trimStart().startsWith(">")) {
                     quote += lines[pos++].trimStart().drop(1).trimStart()
                 }
-                add(MarkdownBlock.Quote(quote.joinToString("\n")))
+                val text = quote.joinToString("\n")
+                onProse?.invoke(size, pos - quote.size, text)
+                add(MarkdownBlock.Quote(text))
             }
             trimmed in listOf("---", "***", "___") -> { flush(); add(MarkdownBlock.Rule) }
             line.isBlank() -> flush()
-            else -> paragraph += bullet.replaceFirst(line, "$1• ")
+            else -> {
+                if (paragraph.isEmpty()) paragraphStart = pos - 1
+                paragraph += bullet.replaceFirst(line, "$1• ")
+            }
         }
     }
     flush()

@@ -27,7 +27,7 @@ import io.hydrion.hub.ui.tapInChat
 import io.hydrion.hub.ui.closeInteractionContext
 import io.hydrion.hub.ui.contextBack
 import io.hydrion.hub.ui.assertChatTextStyle
-import io.hydrion.hub.ui.assertFaintGlassTint
+import io.hydrion.hub.ui.assertComposerGlassTint
 import io.hydrion.hub.MainActivity
 import io.hydrion.hub.R
 import io.hydrion.hub.localtools.SkillDocument
@@ -684,10 +684,10 @@ class HostToolPanelTest {
             return layouts.single().layoutInput.style.color.toArgb()
         }
         val editorFill = composerFill()
-        assertFaintGlassTint(editorFill, "Editor before the opaque tools page")
+        assertComposerGlassTint(editorFill, "Editor before the opaque tools page")
         open()
         val darkFill = composerFill()
-        assertEquals("Tools panel backing", 0xFF353535.toInt(), darkFill)
+        assertEquals("Tools panel backing", 0xFF282C31.toInt(), darkFill)
         screen.onNodeWithTag("chat-tools-card:environment", true).assertDoesNotExist()
         fun workspaceInk(expectedFill: Int): Int {
             closeTools()
@@ -756,7 +756,7 @@ class HostToolPanelTest {
         val darkHeading = textInk(R.string.panel_agent_tools)
         enable("Time")
         val darkSelected = textInk(R.string.panel_time)
-        val workspaceFill = 0xFF1B2B3E.toInt()
+        val workspaceFill = 0xFF333840.toInt()
         assertTrue("Workspace options keep their own backing and contrast",
             ColorUtils.calculateContrast(workspaceInk(workspaceFill), workspaceFill) >= 4.5)
         for (color in listOf(darkPlain, darkHeading, darkSelected)) {
@@ -772,7 +772,7 @@ class HostToolPanelTest {
         try {
             screen.runOnIdle { styles.update { it.copy(tone = MessageTone.Light) } }
             val lightFill = sectionFill("image")
-            assertEquals("Tools panel retains the light-message backing", 0xFF303030.toInt(), lightFill)
+            assertEquals("Tools panel retains the light-message backing", 0xFFE9ECEF.toInt(), lightFill)
             for (id in listOf("web", "shell", "agent-tools")) assertEquals(lightFill, sectionFill(id))
             checkScrolledFeather(lightFill)
             val selectedInk = textInk(R.string.panel_time)
@@ -780,11 +780,12 @@ class HostToolPanelTest {
             val plainInk = textInk(R.string.panel_time)
             val secondaryInk = textInk(R.string.panel_agent_tools)
             assertNotEquals("Enabled control keeps its accent", selectedInk, plainInk)
-            assertEquals(0xFFEDEDED.toInt(), darkPlain)
-            assertEquals(0xFFAFAFAF.toInt(), darkHeading)
-            assertEquals(0xFFF5F5F5.toInt(), plainInk)
-            assertEquals(0xFFADADAD.toInt(), secondaryInk)
-            assertEquals(darkSelected, selectedInk)
+            assertEquals(0xFFF0F2F5.toInt(), darkPlain)
+            assertEquals(0xFFC1C6CC.toInt(), darkHeading)
+            assertEquals(0xFF171D28.toInt(), plainInk)
+            assertEquals(0xFF444E5F.toInt(), secondaryInk)
+            assertEquals(0xFF9FCDF4.toInt(), darkSelected)
+            assertEquals(0xFF245E93.toInt(), selectedInk)
             val contrast = listOf(plainInk, secondaryInk, selectedInk, workspaceInk(lightFill))
                 .map { ColorUtils.calculateContrast(it, lightFill) }
             assertTrue("Plain, secondary, selected and unavailable text contrast: $contrast", contrast.all { it >= 4.5 })
@@ -803,7 +804,9 @@ class HostToolPanelTest {
             println("Light message style, text contrast (plain/secondary/selected/unavailable)=$contrast; icon=$iconContrast")
             screen.onNodeWithTag("composer-panel-dismiss").performTouchInput { click(percentOffset(.5f, .05f)) }
             screen.onNodeWithTag("chat-tools-page").assertDoesNotExist()
-            assertEquals("Light message tone uses the actual composer backing", composerFill(), lightFill)
+            val composer = composerFill()
+            assertTrue("Light glass uses the same tonal container",
+                ColorUtils.calculateContrast(composer, lightFill) <= 1.12 && android.graphics.Color.blue(composer) > android.graphics.Color.red(composer))
         } finally {
             screen.runOnIdle { styles.update { original } }
         }

@@ -112,7 +112,7 @@ class ComposerDraftTest {
                 vm.providers.configure(Mode.Chat, deepSeekProvider.models.first().id, emptyMap())
                 vm.setDraft("draft")
             }
-            screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_stickers)).assertIsNotEnabled().assertHasNoClickAction().assertToolInk(enabled = false)
+            screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_stickers)).assertIsEnabled().assertHasClickAction().assertToolInk(enabled = true)
             screen.onNodeWithContentDescription("发送消息").performClick()
             screen.onNodeWithTag("composer-error").assertIsDisplayed()
             screen.onNodeWithText("API Key", substring = true).assertIsDisplayed()

@@ -7,6 +7,7 @@ import io.hydrion.hub.R
 import io.hydrion.hub.model.*
 import io.hydrion.hub.provider.*
 import io.hydrion.hub.timeline.*
+import io.hydrion.hub.ui.returnFromTimeline
 import java.io.File
 import java.io.IOException
 import java.io.ByteArrayOutputStream
@@ -146,7 +147,7 @@ class RecordedToolJourneyTest : PlainChatFixture() {
                 if (value != null) assertTrue(visible(value, true))
                 assertFalse(visible(credential, true))
                 assertTrue(restarted.questions.pending.value.isEmpty())
-                tag("header-previous-page").performClick()
+                screen.returnFromTimeline()
                 assertEquals(at, inspect(thread, value, wasSent))
             }
             visit(delivered, "Orchard [redacted]", "Execution completed", true)

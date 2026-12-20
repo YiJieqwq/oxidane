@@ -151,7 +151,8 @@ internal fun decodeWorkspace(json: JSONObject, parameters: (JSONObject) -> Map<S
         val imageTool = draft.optString("imageTool", defaults.imageTool)
         Draft(draft.optString("text"), readAttachments(draft.optJSONArray("attachments")),
             draft.optString("search", defaults.search),
-            if (imageTool == "模型内置图片生成") CUSTOM_IMAGE_TOOL else imageTool)
+            if (imageTool == "模型内置图片生成") CUSTOM_IMAGE_TOOL else imageTool,
+            draft.readStickers(draft.optJSONObject(DRAFT_STICKER_REGISTRATIONS)))
     }, json.optJSONObject("unsent")?.let(::readPending), assistants,
         json.optString("selectedAssistant", LocalAssistant.Default.id),
         json.optJSONArray("otherUnsent").objects().map(::readPending),
@@ -163,7 +164,7 @@ internal fun encodeWorkspace(saved: SavedWorkspace): JSONObject {
     val drafts = JSONObject()
     for ((id, draft) in saved.drafts) {
         drafts.put(id, JSONObject().put("text", draft.text).put("attachments", writeAttachments(draft.attachments))
-            .put("search", draft.search).put("imageTool", draft.imageTool))
+            .put("search", draft.search).put("imageTool", draft.imageTool).withDraftStickers(draft.stickers))
     }
     return JSONObject().put("history", history).put("drafts", drafts).put("unsent", saved.unsent?.let(::writeConversation))
         .put("assistants", JSONArray(saved.assistants.map { JSONObject().put("id", it.id).put("name", it.name).put("sidebarGroup", it.sidebarGroup)
@@ -220,6 +221,43 @@ private fun readAttachments(array: JSONArray?) = array.objects().map {
         it.optInt("width").takeIf { width -> width > 0 }, it.optInt("height").takeIf { height -> height > 0 })
 }
 
+// Keep the pre-sticker JSON shape byte-compatible with the canonical thread package reader.
+// Snapshots have no attachment URIs, catalog lookups, grants, pack metadata or notes.
+private fun JSONObject.withStickers(stickers: List<MessageSticker>) = apply {
+    if (stickers.isEmpty()) return@apply
+    val ids = hashSetOf<String>()
+    put("stickers", JSONArray(stickers.map { item ->
+        require(ids.add(item.id))
+        JSONObject().put("id", item.id).put("stickerId", item.stickerId).put("code", item.code)
+            .put("emoji", item.emoji).put("preview", item.preview)
+    }))
+}
+
+// Keep the five-field snapshot readable by previous versions. Local selection
+// evidence is keyed by occurrence, never shared between two copies of a sticker.
+internal const val DRAFT_STICKER_REGISTRATIONS = "stickerRegistrations"
+
+private fun JSONObject.withDraftStickers(stickers: List<MessageSticker>) = withStickers(stickers).apply {
+    val registrations = JSONObject()
+    for (item in stickers) item.draftRegistration?.let { registrations.put(item.id, it) }
+    if (registrations.length() > 0) put(DRAFT_STICKER_REGISTRATIONS, registrations)
+}
+
+private fun JSONObject.readStickers(registrations: JSONObject? = null): List<MessageSticker> {
+    if (!has("stickers")) return emptyList()
+    val items = getJSONArray("stickers")
+    val ids = hashSetOf<String>()
+    return List(items.length()) { index ->
+        val row = items.getJSONObject(index)
+        require(row.length() == 5)
+        fun field(key: String) = requireNotNull(row.opt(key) as? String)
+        val id = field("id")
+        require(ids.add(id))
+        MessageSticker(id, field("stickerId"), field("code"), field("emoji"), field("preview"),
+            registrations?.opt(id) as? String)
+    }
+}
+
 private fun JSONObject.optional(key: String): String? = if (isNull(key)) null else getString(key)
 
 private fun TokenUsage.toStoredJson() = JSONObject()
@@ -265,6 +303,7 @@ internal fun writeMessage(m: Message): JSONObject = messageHeader(m.id, m.role)
     .put("source", m.sourceId).put("sourceAt", m.sourceCreatedAt).put("promptSource", m.promptSourceId)
     .put("text", m.text).put("status", m.status.name).put("createdAt", m.createdAt).put("model", m.model)
     .put("parameters", JSONObject(m.parameters)).put("attachments", writeAttachments(m.attachments)).put("prompt", m.prompt)
+    .withStickers(m.stickers)
     .put("thought", m.thought).put("tool", m.tool).put("imageKeys", JSONArray(m.imageKeys))
     .put("remoteModel", m.remoteModel?.toJson())
     .put("totalTokens", m.reportedUsage?.contextTokens).put("usage", m.usage?.toStoredJson())
@@ -297,6 +336,7 @@ internal fun readMessage(j: JSONObject, readParams: (JSONObject) -> Map<String, 
         promptSourceId = j.optional("promptSource"),
         model = j.optString("model"), parameters = readParams(parameters),
         attachments = readAttachments(j.optJSONArray("attachments")), prompt = j.optString("prompt"),
+        stickers = j.readStickers(),
         thought = j.optString("thought"), tool = j.optional("tool"), imageKeys = (0 until keys.length()).map { keys.getString(it) },
         remoteModel = j.readRoute("remoteModel"),
         totalTokens = j.count("totalTokens"), usage = j.optJSONObject("usage")?.readUsage(),

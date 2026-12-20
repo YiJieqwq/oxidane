@@ -36,6 +36,16 @@ internal fun ComposeTestRule.openConversationTimeline() {
     onNodeWithTag("thread-timeline").assertIsDisplayed()
 }
 
+/** Swipe the timeline body to return without dismissing a raised keyboard first. */
+internal fun ComposeTestRule.returnFromTimeline() {
+    val editorTop = onNodeWithTag("composer-capsule", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
+    onNodeWithTag("thread-timeline").performTouchInput {
+        val y = minOf(height * .28f, editorTop - 24f).coerceAtLeast(1f)
+        swipe(Offset(width * .18f, y), Offset(width * .8f, y), 360)
+    }
+    onNodeWithTag("thread-timeline").assertDoesNotExist()
+}
+
 internal fun AndroidComposeTestRule<*, MainActivity>.openChatTools() {
     val sticker = hasContentDescription(activity.getString(R.string.chat_stickers))
     fun ime(height: Int) = runOnUiThread {
