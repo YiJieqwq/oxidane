@@ -1761,8 +1761,16 @@ class ContextWindowInteractionTest {
                             Color.red(pixel) - Color.green(pixel)
                         }.sorted()[2]
                         assertTrue("Capsule protects its text: $tint vs $gapTint", tint < gapTint / 2)
-                        val clearY = tag("floating-header").fetchSemanticsNode().boundsInWindow.bottom.roundToInt() + 6
-                        assertEquals("No mask on the first full line", 0xFFC42C82.toInt(), scrolled.getPixel(gapX, clearY))
+                        // Measure from the visible capsule, excluding the header's transparent bottom padding.
+                        val edge = identity().fetchSemanticsNode().boundsInWindow.bottom.roundToInt()
+                        fun bubbleAt(dpBelow: Int) = scrolled.getPixel(gapX,
+                            edge + with(screen.density) { dpBelow.dp.roundToPx() })
+                        val bubble = 0xFFC42C82.toInt()
+                        val inside = bubbleAt(12)
+                        val visibleTint = (Color.red(inside) - Color.green(inside)).toFloat() /
+                            (Color.red(bubble) - Color.green(bubble))
+                        assertEquals("21% mask 12dp below the capsule, IME=$ime", .79f, visibleTint, .012f)
+                        assertEquals("No mask 48dp below the capsule, IME=$ime", bubble, bubbleAt(48))
                         val ink = (bounds.left until bounds.right).maxOf { x ->
                             (bounds.top until bounds.bottom).maxOf { row -> Color.green(scrolled.getPixel(x, row)) }
                         }
