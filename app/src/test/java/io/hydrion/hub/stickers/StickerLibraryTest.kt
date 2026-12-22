@@ -512,6 +512,36 @@ class StickerLibraryTest {
         haptics.expect(HapticFeedbackType.ToggleOff)
     }
 
+    @Test fun openSingleRemovalDialogCannotRemoveAReenabledPage() {
+        val item = install().first()
+        val peer = chat
+        peer.add("A", item)
+        val cells = peer.list("A")
+        val bytes = StickerStore(ui.activity).original(item).readBytes()
+        val page = peer.append("A", cells, LocalAtlas(bytes, atlasLabels(cells, mapOf(item.key to item))))
+        assertTrue(peer.setEnabled("A", page, true))
+        val vm = open()
+        waitFor("queued-sticker-saved-0")
+        tap("sticker-saved-0")
+        val prompt = ui.activity.getString(R.string.sticker_unstage_sheet)
+        ui.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            ui.onAllNodesWithText(prompt).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(peer.setEnabled("A", page, false))
+        assertTrue(peer.setEnabled("A", page, true))
+        val revision = vm.shelfRevision
+        ui.onNodeWithText(ui.activity.getString(R.string.sticker_unqueue)).performClick()
+        ui.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            vm.shelfRevision > revision
+        }
+        assertEquals(page, chat.listEnabled("A").single().sheet)
+        assertArrayEquals(bytes, chat.page("A", page).artwork)
+        tag("queued-sticker-saved-0").assertIsDisplayed()
+        haptics.expect()
+    }
+
     @Test fun newBatchesLockPagingAndKeepManualSelectionOrderAcrossPacksPastOnePage() {
         val items = install(28)
         chat.addAll("A", items.drop(4))

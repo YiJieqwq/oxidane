@@ -5,8 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -28,6 +28,8 @@ import io.hydrion.hub.ui.chrome.railNode
 import io.hydrion.hub.ui.chrome.railPointer
 import io.hydrion.hub.ui.chrome.railScrim
 import io.hydrion.hub.ui.chrome.railSegment
+import io.hydrion.hub.ui.chrome.railStrip
+import io.hydrion.hub.ui.chrome.timelineRailMotion
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 
@@ -45,8 +47,8 @@ private fun LongRange.position(number: Long) = (number - first) / (last - first 
 /** Navigation reads a few headings, then asks the list for a bounded window only when needed. */
 @Composable
 internal fun RecordedRailNavigator(thread: String, page: RecordedPage, zone: ZoneId, current: String?,
-    index: RecordedTimelineView, expandedTurns: Set<String>, track: PaddingValues, begin: () -> Unit, seek: (String) -> Unit,
-    finish: (Boolean) -> Unit, unavailable: () -> Unit) {
+    index: RecordedTimelineView, expandedTurns: Set<String>, track: PaddingValues, begin: (State<Boolean>) -> Unit,
+    seek: (String) -> Unit, finish: (Boolean) -> Unit, unavailable: () -> Unit) {
     val range = page.railRange ?: return
     val locale = LocalConfiguration.current.locales[0]
     val scopeLabel = stringResource(R.string.timeline_rail_navigation)
@@ -58,7 +60,10 @@ internal fun RecordedRailNavigator(thread: String, page: RecordedPage, zone: Zon
     val latestError by rememberUpdatedState(unavailable)
     val loaded = remember(page.cards) { page.cards.associateBy { it.turn.number } }
     var aim by remember { mutableStateOf<RailAim?>(null) }
-    val held = aim?.takeUnless { it.mode == SeekMode.Commit }
+    // A commit can await a different window. Restore the row strokes as soon as
+    // the overview goes away, even while the navigation bookmark is still live.
+    val previewing = remember { derivedStateOf { aim != null && aim?.mode != SeekMode.Commit } }
+    val held = if (previewing.value) aim else null
     val number = aim?.let { range.numberAt(it.fraction) }
     var lookup by remember { mutableStateOf<Pair<Long, RailPoint>?>(null) }
     val hit = number?.let { n -> loaded[n]?.turn?.let { RailPoint(n, it.id, it.observedAtMs.takeIf { t -> t >= 0 }) } }
@@ -95,12 +100,12 @@ internal fun RecordedRailNavigator(thread: String, page: RecordedPage, zone: Zon
         // Drag previews update current, so compare against the turn at finger-down.
         val previous = aim
         val starting = previous == null || previous.mode == SeekMode.Commit
-        if (starting) begin()
+        if (starting) begin(previewing)
         aim = RailAim(fraction, mode, if (starting) current else previous?.origin)
     }
     val scrim = if (held == null) Modifier else Modifier.background(railScrim)
     BoxWithConstraints(Modifier.fillMaxSize().then(scrim).padding(track)) {
-        val strip = Modifier.align(Alignment.CenterStart).padding(start = 8.dp).width(32.dp).fillMaxHeight()
+        val strip = railStrip(timelineRailMotion().side)
         val maxTicks = (maxHeight / 3.dp).toInt().coerceIn(1, MAX_RAIL_MARKERS)
         val dense = range.last - range.first >= maxTicks
         // On a dense rail a round stop's center can lie beyond the first or last turn's slot.
@@ -155,8 +160,9 @@ private fun FullRecordedRail(range: LongRange, cards: List<StoredTurnCard>, expa
     val node = MaterialTheme.colorScheme.onBackground
     val palette = remember(node) { RailInk(node) }
     val loadedNumbers = remember(cards) { cards.mapNotNull { it.turn.number }.toSet() }
-    Canvas(modifier.testTag("timeline-full-rail")) {
-        // Cover the local spine, leaving card contents and hit regions in place.
+    // The gaps around the terminal dots extend past their radii. Keep that ink
+    // inside the same track as the pointer and time labels.
+    Canvas(modifier.clipToBounds().testTag("timeline-full-rail")) {
         drawRect(background)
         val slot = (size.height / (range.last - range.first + 1.0)).toFloat()
         val radius = endRadius.toPx()

@@ -230,7 +230,10 @@ class StickerNotesTest {
         fun submit(thread: String, items: List<Sticker>, current: Boolean = true): List<String>? {
             var done = false
             var result: List<String>? = null
-            vm.addCandidates(thread, items, { current }) { result = it; done = true }
+            vm.addCandidates(thread, items, { current }) { rows ->
+                result = rows?.map { it.key }
+                done = true
+            }
             until { done }
             return result
         }

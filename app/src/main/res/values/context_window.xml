@@ -89,6 +89,8 @@
     <string name="timeline_no_events">No events recorded</string>
     <string name="thread_timeline_empty">No replies yet</string>
     <string name="timeline_rail_navigation">Navigate timeline</string>
+    <string name="timeline_rail_move_right">Move rail to the right</string>
+    <string name="timeline_rail_move_left">Move rail to the left</string>
     <string name="timeline_rail_first">Go to first turn</string>
     <string name="timeline_rail_last">Go to last turn</string>
     <string name="thread_data_unavailable">Thread data management unavailable</string>

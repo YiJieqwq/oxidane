@@ -11,8 +11,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
+import io.hydrion.hub.MainActivity
 import io.hydrion.hub.R
 import io.hydrion.hub.timeline.PlainChatFixture
 import io.hydrion.hub.timeline.query
@@ -24,7 +26,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 
-class PeerBackupDraftTest : PlainChatFixture() {
+// Queue recomposition on the test scheduler when a backup resumes from Dispatchers.IO.
+class PeerBackupDraftTest : PlainChatFixture(createAndroidComposeRule<MainActivity>()) {
     private var backupWindow by mutableStateOf<HubViewModel?>(null)
 
     @Composable override fun AppContent() {

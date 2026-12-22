@@ -38,6 +38,7 @@ import io.hydrion.hub.timeline.query.TimelineRecord
 import io.hydrion.hub.ui.messages.ReplyBlock
 import io.hydrion.hub.ui.messages.ReplyTimeline
 import io.hydrion.hub.ui.messages.ReplyAvatar
+import io.hydrion.hub.ui.messages.StepIndication
 import io.hydrion.hub.ui.messages.replyPlainText
 import io.hydrion.hub.ui.messages.replyBlocks
 import io.hydrion.hub.ui.messages.displayBlocks
@@ -248,6 +249,7 @@ private fun TimelineCards(chat: Conversation, assistant: LocalAssistant?, inbox:
     turns: List<TimelineTurn>, list: LazyListState, full: Boolean, search: ThreadPageSearch?, timestamps: TurnTimeFormatter) {
     val colors = MaterialTheme.colorScheme
     val hit = search?.current
+    val rail = timelineRailMotion()
     LazyColumn(Modifier.fillMaxSize().testTag("thread-timeline-list"), state = list,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp)) {
         if (turns.isEmpty()) item {
@@ -262,10 +264,11 @@ private fun TimelineCards(chat: Conversation, assistant: LocalAssistant?, inbox:
             if (target != null && target.id != turn.headingId) LaunchedEffect(target.id, search.visit) { expanded = true }
             val state = stringResource(if (expanded) R.string.turn_expanded else R.string.turn_collapsed)
             val stamp = remember(turn.first.createdAt, timestamps) { timestamps.format(turn.first.createdAt) }
-            TimelineCard(Modifier.fillMaxWidth().then(if (full) Modifier else Modifier.localTurnAxis(turn.axis, index == 0, last, colors.onSurface))
-                .padding(start = 24.dp, bottom = if (last) 0.dp else 12.dp)
+            TimelineCard(Modifier.fillMaxWidth().then(if (full) Modifier else Modifier.localTurnAxis(turn.axis, index == 0, last, colors.onSurface, rail))
+                .railInset(rail).padding(bottom = if (last) 0.dp else 12.dp)
                 .testTag("timeline-turn-" + turn.first.id)) {
-                Column(Modifier.fillMaxWidth().clickable(enabled = turn.replies.isNotEmpty(), role = UiRole.Button) { expanded = !expanded }
+                Column(Modifier.fillMaxWidth().clickable(interactionSource = null, indication = StepIndication,
+                    enabled = turn.replies.isNotEmpty(), role = UiRole.Button) { expanded = !expanded }
                     .semantics { stateDescription = state }.padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     TimelineHeading(turn.label, "#${index + 1}, $stamp", expanded,

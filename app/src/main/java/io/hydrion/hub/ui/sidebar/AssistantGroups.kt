@@ -1,10 +1,7 @@
 package io.hydrion.hub.ui.sidebar
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -29,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.hydrion.hub.R
 import io.hydrion.hub.model.LocalAssistant
+import io.hydrion.hub.ui.VerticalDisclosure
 
 @Composable
 internal fun AssistantGroups(assistants: List<LocalAssistant>, row: @Composable (LocalAssistant) -> Unit) {
@@ -44,17 +42,19 @@ internal fun AssistantGroups(assistants: List<LocalAssistant>, row: @Composable 
                 val open = name !in collapsed
                 val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
                 val angle by animateFloatAsState(if (open) (if (rtl) -90f else 90f) else 0f, tween(260), label = "Group")
-                Row(Modifier.fillMaxWidth().clickable { collapsed = ArrayList(if (open) collapsed + name else collapsed - name) }
-                    .heightIn(min = 40.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                        stringResource(if (open) R.string.drawer_expanded else R.string.drawer_collapsed),
-                        Modifier.size(16.dp).rotate(angle))
-                    Text(name, Modifier.padding(start = 8.dp), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                AnimatedVisibility(open, enter = expandVertically(tween(260)), exit = shrinkVertically(tween(260))) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        members.forEach { key(it.id) { row(it) } }
+                Column {
+                    Row(Modifier.fillMaxWidth().clickable { collapsed = ArrayList(if (open) collapsed + name else collapsed - name) }
+                        .heightIn(min = 40.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                            stringResource(if (open) R.string.drawer_expanded else R.string.drawer_collapsed),
+                            Modifier.size(16.dp).rotate(angle))
+                        Text(name, Modifier.padding(start = 8.dp), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    VerticalDisclosure(open, durationMillis = 260) {
+                        Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            members.forEach { key(it.id) { row(it) } }
+                        }
                     }
                 }
             }

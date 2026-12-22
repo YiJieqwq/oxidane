@@ -7,6 +7,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.material3.*
@@ -39,7 +40,6 @@ import io.hydrion.hub.ui.theme.HubStyle
 import io.hydrion.hub.model.Mode
 import io.hydrion.hub.model.LocalAssistant
 import io.hydrion.hub.ui.messages.LocalMessageStyle
-import io.hydrion.hub.ui.messages.MessageTone
 import io.hydrion.hub.ui.sidebar.AssistantAvatar
 
 internal object ChatHeaderLayout {
@@ -58,7 +58,8 @@ internal fun Header(
     onRename: () -> Unit, onPin: () -> Unit, onFind: () -> Unit, onDelete: () -> Unit,
     contextWindow: ContextWindowState, page: Int = 0, onPage: (Int) -> Unit = {},
     onExportThread: (() -> Unit)? = null, backdrop: ChatBackdrop? = null,
-    profile: ThreadProfileState? = null, onControls: (() -> Unit)? = null, status: @Composable (Dp) -> Unit = {},
+    profile: ThreadProfileState? = null, onControls: (() -> Unit)? = null,
+    timelineRail: TimelineRailSetting? = null, status: @Composable (Dp) -> Unit = {},
 ) {
     val chat = mode == Mode.Chat
     Box(
@@ -99,7 +100,14 @@ internal fun Header(
                 action(R.string.drawer_new, painterResource(R.drawable.ic_compose), click = onNew)
                 if (chat) {
                     if (page == 0) action(R.string.conversation_timeline, painterResource(R.drawable.ic_turn_timeline)) { onPage(1) }
-                    else action(R.string.thread_home, painterResource(R.drawable.lucide_message_circle_more)) { onPage(0) }
+                    else {
+                        action(R.string.thread_home, painterResource(R.drawable.lucide_message_circle_more)) { onPage(0) }
+                        if (timelineRail != null) {
+                            val label = if (timelineRail.side == TimelineRailSide.Left) R.string.timeline_rail_move_right
+                                else R.string.timeline_rail_move_left
+                            action(label, rememberVectorPainter(Icons.Outlined.SwapHoriz), timelineRail::switch)
+                        }
+                    }
                 }
                 if (!locked) {
                     action(if (chat) R.string.header_image_mode else R.string.drawer_chat,
@@ -164,14 +172,12 @@ private fun ConversationIdentity(assistant: LocalAssistant, title: String, chat:
     val gap = 6.dp
     val end = 16.dp
     val room = (available - start - avatarTarget - gap - end).coerceAtLeast(0.dp)
-    val style = LocalMessageStyle.current
-    val liveGlass = backdrop != null && style.blueGlassHeader
+    val liveGlass = backdrop != null && LocalMessageStyle.current.blueGlassHeader
     val colors = MaterialTheme.colorScheme
     // Preserve contrast over photographs in both light and dark modes.
     val statusInk = if (liveGlass) colors.onSecondaryContainer else colors.onSurfaceVariant
     HeaderSurface(Modifier.widthIn(max = available).testTag("header-identity")
-        .onGloballyPositioned { window.anchor = it.boundsInRoot() }, backdrop,
-        textGlass = liveGlass && style.tone == MessageTone.Dark, identity = true) {
+        .onGloballyPositioned { window.anchor = it.boundsInRoot() }, backdrop, identity = true) {
         // Inset, avatar gutter and trailing padding belong to the same capsule.
         if (profile != null) Spacer(Modifier.matchParentSize().clearAndSetSemantics {}.enter(false))
         Row(Modifier.heightIn(min = ChatHeaderLayout.ActionSize).padding(start = start, end = end)

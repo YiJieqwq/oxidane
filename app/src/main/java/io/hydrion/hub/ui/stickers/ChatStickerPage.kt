@@ -49,13 +49,13 @@ import kotlinx.coroutines.CancellationException
 import io.hydrion.hub.stickers.*
 import kotlinx.coroutines.launch
 
-private data class StagedPack(
+private class StagedPack(
     val id: String,
     val title: String,
     val cover: Sticker,
     val cells: List<IndexedValue<ChatSticker>>,
 ) {
-    val ids = cells.map { it.value.id }
+    val ids = cells.map { it.value.selectionKey }
 }
 
 @Composable
@@ -85,10 +85,10 @@ internal fun ChatStickerPage(
     val selected = selection()
     val selecting = selected != null && entries.isNotEmpty()
     val visibleIds = if (selecting && isCurrent()) drag.preview ?: selected else selected
-    val picked = remember(shelf, visibleIds) { visibleIds.orEmpty().mapNotNull(shelf.byId::get) }
-    val order = remember(picked) { picked.mapIndexed { i, entry -> entry.id to i + 1 }.toMap() }
+    val picked = remember(shelf, visibleIds) { visibleIds.orEmpty().mapNotNull(shelf.bySelection::get) }
+    val order = remember(shelf, picked) { picked.mapIndexed { i, entry -> entry.selectionKey to i + 1 }.toMap() }
     // Saved pages and grants are immutable unless the user confirms their removal.
-    val pending = remember(picked) { picked.filter { it.sheet == null } }
+    val pending = remember(shelf, picked) { picked.filter { it.sheet == null } }
     val grid = rememberLazyGridState()
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -140,7 +140,7 @@ internal fun ChatStickerPage(
         if (!isCurrent() || busy) return
         val ids = selection()
         when {
-            ids != null -> select(if (entry.id in ids) ids - entry.id else ids + entry.id)
+            ids != null -> select(if (entry.selectionKey in ids) ids - entry.selectionKey else ids + entry.selectionKey)
             entry.enabled -> scope.launch {
                 try {
                     val sticker = vm.prepareSticker(thread, entry)
@@ -152,7 +152,7 @@ internal fun ChatStickerPage(
                 }
             }
             entry.sheet != null -> opened = entry.sheet
-            else -> select(listOf(entry.id))
+            else -> select(listOf(entry.selectionKey))
         }
     }
     BackHandler(enabled = selecting && isCurrent() && !preview) { cancel() }
@@ -265,7 +265,7 @@ internal fun ChatStickerPage(
                         items(pack.cells.size, key = { pack.cells[it].value.id }) { i ->
                             val (index, entry) = pack.cells[i]
                             val item = vm.saved[entry.key] ?: return@items
-                            val rank = order[entry.id] ?: 0
+                            val rank = order[entry.selectionKey] ?: 0
                             val codeColor = if (rank == 0) caption else listColors.selectedCode
                             Candidate(vm, item, entry, index, rank, codeColor, selecting, !busy, inspect,
                                 manage = { if (isCurrent()) opened = entry.sheet },

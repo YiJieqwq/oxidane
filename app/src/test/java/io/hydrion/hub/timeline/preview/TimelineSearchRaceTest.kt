@@ -3,11 +3,13 @@ package io.hydrion.hub.timeline.preview
 import android.os.Looper
 import android.view.ViewGroup
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.input.TextFieldValue
 import io.hydrion.hub.MainActivity
+import io.hydrion.hub.R
 import io.hydrion.hub.model.Message
 import io.hydrion.hub.model.Role
 import io.hydrion.hub.timeline.*
@@ -15,7 +17,9 @@ import io.hydrion.hub.ui.ChatReadingAnchor
 import io.hydrion.hub.ui.ConversationReadingPosition
 import io.hydrion.hub.ui.LocalConversationReading
 import io.hydrion.hub.ui.LocalThreadPageSearch
+import io.hydrion.hub.ui.LocalTimelinePreviewTotal
 import io.hydrion.hub.ui.ThreadPageSearch
+import io.hydrion.hub.ui.composer.TimelineSearchField
 import io.hydrion.hub.ui.theme.HydrionTheme
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
@@ -36,6 +40,44 @@ class TimelineSearchRaceTest {
     @Test fun clearWhileLoadingAnotherWindowKeepsTheReadingPosition() = race("")
 
     @Test fun replaceWithNoHitsWhileLoadingAnotherWindowKeepsTheReadingPosition() = race("is:turn id:99")
+
+    @Test fun draggingShowsOnlyTheLoadedRevisionTotalAndNeverStartsASearch() {
+        val store = CopyReader()
+        val search = ThreadPageSearch()
+        val revision = mutableLongStateOf(1)
+        val release = CompletableDeferred<Unit>()
+        screen.runOnIdle { screen.activity.findViewById<ViewGroup>(android.R.id.content).removeAllViews() }
+        screen.setContent {
+            HydrionTheme {
+                CompositionLocalProvider(LocalTimelinePreviewTotal provides { search.totalTurns = it }) {
+                    val current = revision.longValue
+                    TurnPageList(store.threadId, refresh = current, read = { _, before, resources, zone ->
+                        if (current == 2L) release.await()
+                        store.timelinePage(store.threadId, null, TurnWindow.Before(before), resources, zone)
+                            .copy(totalTurns = if (current == 1L) 27 else 28)
+                    })
+                    TimelineSearchField(search, R.string.timeline_search_hint, opened = 0f,
+                        active = false, transferFocus = false)
+                }
+            }
+        }
+        val total = screen.onNodeWithTag("page-search-total", true)
+        await { search.totalTurns == 27 }
+        total.assertTextEquals("27")
+        try {
+            screen.runOnIdle { revision.longValue = 2L }
+            screen.waitForIdle()
+            total.assertDoesNotExist()
+        } finally { release.complete(Unit) }
+        await { search.totalTurns == 28 }
+        total.assertTextEquals("28")
+        screen.onNodeWithTag("page-search-editor", true).assertDoesNotExist()
+        screen.runOnIdle {
+            assertEquals(null, search.scopeThread)
+            assertEquals(null, search.scan)
+            assertEquals(0, search.items.size)
+        }
+    }
 
     private fun race(replacement: String) {
         val store = CopyReader()

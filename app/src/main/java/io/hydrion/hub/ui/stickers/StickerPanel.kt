@@ -24,6 +24,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -42,8 +45,12 @@ import io.hydrion.hub.ui.chrome.glassTint
 import io.hydrion.hub.ui.conversationColors
 import io.hydrion.hub.ui.chrome.rememberChatBackdrop
 import io.hydrion.hub.ui.composer.BlockPanelTouches
+import io.hydrion.hub.ui.composer.ChatFieldMetrics
+import io.hydrion.hub.ui.messages.ChatEdgeBrushes
+import io.hydrion.hub.ui.messages.EdgeFadeStyle
 import io.hydrion.hub.ui.messages.LocalMessageStyle
 import io.hydrion.hub.ui.messages.MessageTone
+import io.hydrion.hub.ui.messages.chatFadeBands
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -68,10 +75,27 @@ internal val stickerPanelShape
 internal val stickerPanelSurface
     @Composable get() = MaterialTheme.colorScheme.surfaceContainerLow
 
+// Fade only the blurred transcript, before the glass tint and keys. Keep the same reach as
+// an empty folded chat dock even while the IME moves or the draft grows above the panel.
+private fun Modifier.foldedChatFade(background: Color, navigation: WindowInsets) = drawWithCache {
+    val nav = navigation.getBottom(this)
+    val gap = ChatFieldMetrics.dockGap(ChatFieldMetrics.restingInset(0f), nav.toDp(), chat = true)
+    val dock = nav + gap.roundToPx() + ChatFieldMetrics.SingleRowHeight.roundToPx()
+    val bands = chatFadeBands(size.height, 0f, dock.toFloat(), null, null, density, EdgeFadeStyle.Chat)
+    val brushes = ChatEdgeBrushes(background)
+    onDrawWithContent {
+        drawContent()
+        if (bands.bottomLength > 0f) {
+            drawRect(brushes.bottom(bands, size.height), Offset(0f, size.height - bands.bottomLength),
+                Size(size.width, bands.bottomLength))
+        }
+    }
+}
+
 /** Keep row ownership and grant evidence from the same successful read. */
 internal class StagingShelf(val entries: List<ChatSticker>) {
     val byKey = entries.associateBy { it.key }
-    val byId = entries.associateBy { it.id }
+    val bySelection = entries.associateBy { it.selectionKey }
 }
 
 internal typealias UnstageSelection = (List<ChatSticker>, (Boolean) -> Unit) -> Unit
@@ -180,7 +204,7 @@ internal fun StickerPanel(
         val keys = batchKeys.orEmpty()
         batchKeys = null
         if (keys.isNotEmpty() && dock.visible && isCurrent()) {
-            val added = keys.mapNotNull { read.byKey[it]?.takeIf { row -> row.sheet == null }?.id }
+            val added = keys.filter { it in read.bySelection }
             if (added.isNotEmpty()) selected = (selected.orEmpty() + added).distinct()
         }
     }
@@ -197,7 +221,7 @@ internal fun StickerPanel(
         LaunchedEffect(loadedShelf, library, revision) {
             if (shelf !== loadedShelf || vm.saved !== library || vm.loadingLibrary ||
                 vm.shelfRevision != revision) return@LaunchedEffect
-            selected = if (candidates.entries.isEmpty()) null else selected?.filter(candidates.byId::containsKey)
+            selected = if (candidates.entries.isEmpty()) null else selected?.filter(candidates.bySelection::containsKey)
         }
     }
     fun current() = dock.visible && isCurrent()
@@ -280,7 +304,7 @@ internal fun StickerPanel(
     fun unstage(item: Sticker) {
         if (!current()) return
         val entry = candidates.byKey[item.key] ?: return
-        if (entry.sheet != null) removal = entry else vm.removeCandidates(thread, setOf(entry.id)) { changed(false) }
+        if (entry.sheet != null) removal = entry else removeSelected(listOf(entry)) {}
     }
     fun toggle(item: Sticker) {
         if (!current() || shelf == null) return
@@ -334,7 +358,8 @@ internal fun StickerPanel(
                     val surface = stickerPanelSurface
                     val tint = if (glass == null) surface else {
                         // A wider blur keeps transcript strokes out of the keys.
-                        glass.Sample(Modifier.matchParentSize(), editor = true, blurRadius = if (dark) 14.dp else 6.dp)
+                        val sample = Modifier.matchParentSize().foldedChatFade(palette.background, WindowInsets.navigationBars)
+                        glass.Sample(sample, editor = true, blurRadius = if (dark) 14.dp else 6.dp)
                         surface.glassTint(dark)
                     }
                     Spacer(Modifier.matchParentSize().background(tint))
@@ -399,7 +424,9 @@ internal fun StickerPanel(
         removal?.let { entry ->
             ConfirmRemove(stringResource(R.string.sticker_unstage_sheet),
                 confirmLabel = stringResource(R.string.sticker_unqueue), onRemove = {
-                if (current()) vm.removeFromChat(thread, entry) { stageChanged(false) }
+                if (current()) vm.unstageSelection(thread, listOf(entry), ::current) { success ->
+                    if (success) stageChanged(false)
+                }
                 removal = null
             }, close = { removal = null })
         }
@@ -427,8 +454,9 @@ internal fun StickerPanel(
         )
         if (importing) TelegramImport(vm, inspect = { detail = it }, export = { export(it, true) }, close = ::closeImport)
         detail?.let { item ->
+            val remove = remember(item) { ::unstage }
             StickerDetails(vm, item, queued = item.key in queued, queue = { queue(item) },
-                export = { export(listOf(item), false) }, removeFromChat = if (inChat && !importing) ::unstage else null
+                export = { export(listOf(item), false) }, removeFromChat = if (inChat && !importing) remove else null
             ) { detail = null }
         }
     }

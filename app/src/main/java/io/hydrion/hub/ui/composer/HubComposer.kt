@@ -82,7 +82,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -246,16 +245,13 @@ internal fun HubComposer(
     modelClock: PanelTravelClock? = null,
     modelHeaderBottom: Float = 0f,
     backdrop: ChatBackdrop? = null,
+    stickerBackdrop: ChatBackdrop? = backdrop,
     panelContent: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
-    val darkComposer = colors.onSurface.luminance() > colors.surfaceContainerHigh.luminance()
+    val darkComposer = colors.isDarkComposer
     val darkChat = colors.darkChatPanel
-    val glyphAccent = when {
-        darkChat -> HubStyle.DarkChatInk
-        darkComposer -> Color.White
-        else -> colors.onSurface
-    }
+    val glyphAccent = colors.composerControlInk
     val glyphLine = if (darkComposer) glyphAccent else colors.onSurfaceVariant
     val chat = state.current.mode == Mode.Chat
     val assistantName = remember(state.current.assistantId, state.assistants) { state.composerAssistantName }
@@ -621,8 +617,7 @@ internal fun HubComposer(
         minOf(expansion, width.value)
     }
     val normalSide = lerp(restingInset, expandedSide, widthExpansion)
-    val compactGap = ChatFieldMetrics.dockGap(dockInset, with(density) { nav.toDp() })
-    val restingGap = if (chat) maxOf(28.dp, compactGap + 6.dp) else compactGap
+    val restingGap = ChatFieldMetrics.dockGap(dockInset, with(density) { nav.toDp() }, chat)
     val normalGap = lerp(restingGap, 12.25.dp, expansion)
     var lastEditorSide by remember { mutableStateOf(normalSide) }
     var lastEditorGap by remember { mutableStateOf(normalGap) }
@@ -673,7 +668,10 @@ internal fun HubComposer(
         Modifier.animateContentSize(tween(DraftLineResizeMillis, easing = EaseOutCubic), Alignment.TopStart)
     } else Modifier
     val bottomGap = lerp(editorGap, restingGap, compact * (1f - pageProgress))
-    ComposerDockColumn(modifier, editorInset, bottomGap, modelLabel, compactShell) { sideInset, editorWidth ->
+    val mediaRowHeight = 48.dp
+    val minimumEditorHeight = mediaRowHeight + controlRowHeight
+    ComposerDockColumn(modifier, editorInset, bottomGap, modelLabel, compactShell,
+        stickerSpace, minimumEditorHeight) { sideInset, editorWidth, editorHeight ->
         importError?.takeIf { !morphingEditor && !controlsOpen }?.let { error ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(error, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.error)
@@ -692,6 +690,10 @@ internal fun HubComposer(
                 if (!hardwareKeyboardOnly) keyboard?.show()
             }
         }
+        val glassFace = colors.surfaceContainerHigh.takeIf {
+            chat && darkChat && backdrop != null && pageProgress == 0f && compact == 0f
+        }
+        val promptInk = remember(glassFace) { Modifier.glassPromptInk(glassFace) }
         MorphingComposerSurface(
             editorGestures = if (imePush != null && chatPicker != null)
                 editorGestures.pushComposerOnContact(imePush, PaddingValues(0.dp), enabled = canDrag,
@@ -709,8 +711,8 @@ internal fun HubComposer(
             hasSearch = timelineSearch != null,
             search = {
                 if (timelineSearch != null) TimelineSearchField(timelineSearch, R.string.timeline_search_hint,
-                    timelineSearch.items.size, expansion,
-                    active = pageSearch != null, transferFocus = transferFocus)
+                    opened = expansion, active = pageSearch != null, transferFocus = transferFocus,
+                    captionAlpha = (2f * timelineFraction - 1f).coerceAtLeast(0f), glassFace = glassFace)
             },
         ) {
             ComposerPanelBody(panelClock, panelRequested, returningToEditor, sideInset, expandedSide, bottomGap,
@@ -732,34 +734,42 @@ internal fun HubComposer(
                     )
                 }) else panelContent) {
                 EffortDockBody(chatPicker, modelLabel, darkComposer, editorWidth, compact, pageProgress) {
-                    if (!dictating) {
+                    val panelDraft = stickerSpace > 0.dp && chat && !morphingEditor && !dictating
+                    // On short landscape windows the tray and text can share a row. Keep
+                    // the same text field and scroll its contents above the action row.
+                    val inlineTray = panelDraft && hasTray && editorHeight < minimumEditorHeight + mediaRowHeight
+                    val trayWidth = if (inlineTray) minOf(220.dp, editorWidth * .42f) else 0.dp
+                    val remove: (String) -> Unit = { id ->
+                        if (!morphingEditor && tools?.active != true && chatPicker?.page == null && compact == 0f) {
+                            editDraftMedia { vm.removeAttachment(id) }
+                        }
+                    }
+                    @Composable fun chatTray(slot: Modifier) {
+                        DraftAttachmentTray(draft.attachments, chat = true, hasText = draft.text.isNotEmpty(),
+                            modifier = slot.graphicsLayer { alpha = trayAlpha }, onRemove = remove,
+                            stickers = draft.stickers, removeSticker = { id ->
+                                if (acceptsDraftInput() && compact == 0f) editDraftMedia { vm.removeSticker(id) }
+                            })
+                    }
+                    if (!dictating && !inlineTray) {
                         // Measure the input and toolbar first, including in short windows above the IME.
                         val tray = Modifier.weight(1f, fill = false).fillMaxWidth().then(
                             if (morphingEditor) draftFade.clearAndSetSemantics { }.revealHeight(1f - contentProgress, 0.dp)
                             else Modifier
                         )
-                        val remove: (String) -> Unit = { id ->
-                            if (!morphingEditor && tools?.active != true && chatPicker?.page == null && compact == 0f) {
-                                editDraftMedia { vm.removeAttachment(id) }
-                            }
-                        }
                         if (chat) {
                             // Keep the measured slot as it closes, but only paint the live draft.
                             Box(tray.animateContentSize(tween(AttachmentResizeMillis), Alignment.CenterStart)) {
-                                if (hasTray) {
-                                    DraftAttachmentTray(draft.attachments, chat = true, hasText = draft.text.isNotEmpty(),
-                                        modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = trayAlpha }, onRemove = remove,
-                                        stickers = draft.stickers, removeSticker = { id ->
-                                            if (acceptsDraftInput() && compact == 0f) editDraftMedia { vm.removeSticker(id) }
-                                        })
-                                }
+                                if (hasTray) chatTray(Modifier.fillMaxWidth())
                             }
                         } else if (draft.attachments.isNotEmpty()) {
                             DraftAttachmentTray(draft.attachments, chat = false, hasText = draft.text.isNotEmpty(),
                                 modifier = tray, onRemove = remove)
                         }
                     }
-                    Box(Modifier.fillMaxWidth()) {
+                    val editorLimit = if (panelDraft && hasTray && !inlineTray)
+                        Modifier.heightIn(max = editorHeight - mediaRowHeight) else Modifier
+                    Box(Modifier.fillMaxWidth().then(editorLimit)) {
                         // Keep the native input connection alive beneath the one-line voice controls.
                         val editorLayer = if (dictating) Modifier.height(48.dp)
                             .clearAndSetSemantics { }.drawWithContent { } else Modifier
@@ -778,7 +788,7 @@ internal fun HubComposer(
                                     }
                                     focused = nowFocused
                                 },
-                                modifier = Modifier,
+                                modifier = if (panelDraft) Modifier.weight(1f, fill = false) else Modifier,
                             ) { draftFocusModifier ->
                                 LaunchedEffect(editorFocus, pageSearch) {
                                     if (pageSearch != null) return@LaunchedEffect
@@ -794,7 +804,8 @@ internal fun HubComposer(
                                     readOnly = !writableDraft,
                                     onValueChange = { if (!stickers.visible && !dictation.isActive && acceptsDraftInput()) updateDraft(it) },
                                     modifier = Modifier.fillMaxWidth().padding(
-                                        start = lerp(FoldedTextStart, OpenTextStart, toolbar), end = lerp(FoldedTextStart, OpenTextEnd, toolbar)
+                                        start = lerp(FoldedTextStart, OpenTextStart, toolbar) + trayWidth,
+                                        end = lerp(FoldedTextStart, OpenTextEnd, toolbar)
                                     ).chatModelPickerPreImeBack(pickerOpen && !browsing && !morphingEditor) { chatPicker?.systemBack() }
                                         .then(draftFocusModifier)
                                         .semantics {
@@ -823,13 +834,16 @@ internal fun HubComposer(
                                                         else editorTextStyle.copy(fontSize = 17.sp)
                                                     val hintColor = if (chat || !darkChat) composerHintColor() else HubStyle.ComposerHint
                                                     PanelPromptText(inputHint, color = hintColor, style = hintStyle,
-                                                        modifier = Modifier.align(ChatFieldMetrics.hintAlignment(toolbar)).panelPromptOrigin(), fromEditor = true)
+                                                        modifier = Modifier.align(ChatFieldMetrics.hintAlignment(toolbar))
+                                                            .panelPromptOrigin().then(promptInk), fromEditor = true)
                                                 }
                                                 editor()
                                             }
                                         }
                                     },
                                 )
+                                if (inlineTray) chatTray(Modifier.align(Alignment.CenterStart)
+                                    .width(trayWidth).heightIn(max = mediaRowHeight))
                             }
                             Spacer(Modifier.height(controlRowHeight * toolbar))
                         }
@@ -859,7 +873,8 @@ internal fun HubComposer(
                                     translationY = size.height * contentProgress
                                     scaleX = 1f - .36f * contentProgress
                                     scaleY = scaleX
-                                    alpha = (1f - contentProgress) * (1f - timelineFraction / .64f).coerceAtLeast(0f)
+                                    // Clear the bottom tools before the shrinking surface clips the glyphs.
+                                    alpha = (1f - contentProgress) * (1f - 4f * timelineFraction).coerceAtLeast(0f)
                                 }.testTag("composer-action-row")
                                 .padding(start = ToolbarTouchOutset, end = ToolbarTouchOutset + if (chat) 2.dp else 0.dp),
                         ) { leading, trailing ->
@@ -1033,7 +1048,7 @@ internal fun HubComposer(
     }
     if (stickerSpace > 0.dp) {
         if (stickerOpen) {
-            StickerPanel(stickers, backdrop, Modifier.fillMaxWidth().height(stickerSpace),
+            StickerPanel(stickers, stickerBackdrop, Modifier.fillMaxWidth().height(stickerSpace),
                 edit = { emoji ->
                     if (stickers.visible && acceptsDraftInput() && fieldValue.text == vm.state.value.draft.text) {
                         val edited = fieldValue.editEmoji(emoji)

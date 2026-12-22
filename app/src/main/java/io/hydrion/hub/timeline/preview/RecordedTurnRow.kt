@@ -23,7 +23,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -40,10 +39,14 @@ import io.hydrion.hub.ui.chrome.RailInk
 import io.hydrion.hub.ui.chrome.TimelineCard
 import io.hydrion.hub.ui.chrome.TimelineDetails
 import io.hydrion.hub.ui.chrome.TimelineHeading
+import io.hydrion.hub.ui.chrome.TimelineRailMotion
+import io.hydrion.hub.ui.chrome.railInset
 import io.hydrion.hub.ui.chrome.railNode
 import io.hydrion.hub.ui.chrome.railSegment
+import io.hydrion.hub.ui.chrome.timelineRailMotion
 import io.hydrion.hub.ui.pageSearchTarget
 import io.hydrion.hub.ui.messages.ReplyVersionSwitcher
+import io.hydrion.hub.ui.messages.StepIndication
 import io.hydrion.hub.ui.messages.replyToolIcon
 import java.util.Locale
 import java.math.BigDecimal
@@ -53,8 +56,6 @@ private val neutralInk = Color(0xFF89909C)
 private val markerBand = 12.dp
 internal val turnEndRadius = 4.dp
 internal val turnEndInset = markerBand / 2 - turnEndRadius
-
-private fun DrawScope.railCenter() = if (layoutDirection == LayoutDirection.Ltr) 8.dp.toPx() else size.width - 8.dp.toPx()
 
 internal fun PhaseInk?.color(): Color = when (this) {
     PhaseInk.CONNECTION -> Color(0xFF74D6C5)
@@ -66,35 +67,38 @@ internal fun PhaseInk?.color(): Color = when (this) {
 
 internal fun turnRailWidth(expanded: Boolean) = if (expanded) 6.dp else 4.dp
 
-private fun Modifier.cardRail(card: StoredTurnCard, palette: RailInk, width: State<Dp>) = drawBehind {
-    val x = railCenter()
-    if (card.railBands.isEmpty()) railSegment(x, 0f, size.height, palette.phase(neutralInk), width = width.value)
+private fun Modifier.cardRail(card: StoredTurnCard, palette: RailInk, width: State<Dp>, motion: TimelineRailMotion) = drawBehind {
+    val x = motion.side.x(size.width, 8.dp.toPx())
+    if (card.railBands.isEmpty()) railSegment(x, 0f, size.height, motion.fade(palette.phase(neutralInk)), width = width.value)
     else for (band in card.railBands) {
         railSegment(x, (band.from * size.height).roundToInt().toFloat(),
-            (band.to * size.height).roundToInt().toFloat(), palette.phase(band.ink.color()),
+            (band.to * size.height).roundToInt().toFloat(), motion.fade(palette.phase(band.ink.color())),
             insetStart = band.from > 0, insetEnd = band.to < 1, width = width.value)
     }
 }
 
 @Composable
-private fun RailStop(stroke: DividerStroke, tag: String, endpoint: Boolean) {
+private fun RailStop(stroke: DividerStroke, tag: String, endpoint: Boolean, visible: Boolean) {
     val ink = MaterialTheme.colorScheme.onBackground
+    val motion = timelineRailMotion()
     Canvas(Modifier.fillMaxWidth().height(markerBand).testTag(tag)) {
-        railNode(Offset(railCenter(), center.y), (if (endpoint) turnEndRadius else 3.dp).toPx(), ink,
+        if (!visible) return@Canvas
+        railNode(Offset(motion.side.x(size.width, 8.dp.toPx()), center.y),
+            (if (endpoint) turnEndRadius else 3.dp).toPx(), motion.fade(ink),
             complete = stroke == DividerStroke.SOLID)
     }
 }
 
 @Composable
 internal fun RecordedTurnRow(card: StoredTurnCard, expanded: Boolean, version: String?, first: Boolean, last: Boolean,
-    showRecordedStatus: Boolean = false, onSelect: (Int) -> Unit, toggle: () -> Unit) {
+    showRecordedStatus: Boolean = false, showRail: Boolean = true, onSelect: (Int) -> Unit, toggle: () -> Unit) {
     val id = card.turn.id
     val dividers = turnDividers(first, card.outcome)
     Column(Modifier.fillMaxWidth()) {
-        dividers.opening?.let { RailStop(it, "preview-opening:$id", endpoint = true) }
+        dividers.opening?.let { RailStop(it, "preview-opening:$id", endpoint = true, visible = showRail) }
         val preview = remember(card, version) { card.previewVersion(version) }
-        PreviewTurnCard(preview, expanded, version, showRecordedStatus, onSelect, toggle)
-        RailStop(dividers.closing, "preview-end:$id", endpoint = last)
+        PreviewTurnCard(preview, expanded, version, showRecordedStatus, showRail, onSelect, toggle)
+        RailStop(dividers.closing, "preview-end:$id", endpoint = last, visible = showRail)
     }
 }
 
@@ -108,7 +112,8 @@ private fun Outcome?.label() = when (this) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PreviewTurnCard(card: StoredTurnCard, expanded: Boolean, version: String?, showRecordedStatus: Boolean, onSelect: (Int) -> Unit, toggle: () -> Unit) {
+private fun PreviewTurnCard(card: StoredTurnCard, expanded: Boolean, version: String?, showRecordedStatus: Boolean,
+    showRail: Boolean, onSelect: (Int) -> Unit, toggle: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val style = MaterialTheme.typography
     val id = card.turn.id
@@ -123,9 +128,12 @@ private fun PreviewTurnCard(card: StoredTurnCard, expanded: Boolean, version: St
     val rail = remember(colors.onBackground) { RailInk(colors.onBackground) }
     val railWidth = animateDpAsState(turnRailWidth(expanded),
         animationSpec = MotionScheme.expressive().fastEffectsSpec(), label = "Expanded timeline rail")
-    Box(Modifier.fillMaxWidth().testTag("preview-rail:$id").cardRail(card, rail, railWidth).padding(start = 24.dp)) {
+    val motion = timelineRailMotion()
+    val spine = if (showRail) Modifier.cardRail(card, rail, railWidth, motion) else Modifier
+    Box(Modifier.fillMaxWidth().testTag("preview-rail:$id").then(spine).railInset(motion)) {
         TimelineCard(Modifier.fillMaxWidth().testTag("preview-card:$id")) {
-            Box(Modifier.fillMaxWidth().testTag("preview-toggle:$id").clickable(role = Role.Button, onClick = toggle)
+            Box(Modifier.fillMaxWidth().testTag("preview-toggle:$id")
+                .clickable(interactionSource = null, indication = StepIndication, role = Role.Button, onClick = toggle)
                 .semantics { stateDescription = status }.padding(horizontal = 14.dp, vertical = 11.dp)) {
                 Column(Modifier.fillMaxWidth().pageSearchTarget(id), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     TimelineHeading(card.title(resources), card.labels.stamp, expanded,

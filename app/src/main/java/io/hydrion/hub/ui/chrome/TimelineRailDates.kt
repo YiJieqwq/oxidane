@@ -5,10 +5,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
-import androidx.compose.material3.ShapeDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,9 +23,9 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.hydrion.hub.R
 import io.hydrion.hub.ui.TurnTimeFormatter
@@ -101,6 +100,9 @@ internal val heldRailBackground: Color
 
 internal data class RailLabel(val fraction: Float, val label: String)
 
+private val railCenter = 24.dp
+private val railLabelStart = railCenter + 40.dp
+
 @Composable
 internal fun RailHints(fraction: Float, time: Long?, marks: List<RailLabel>, zone: ZoneId,
     modifier: Modifier, pending: Boolean = false) {
@@ -109,15 +111,14 @@ internal fun RailHints(fraction: Float, time: Long?, marks: List<RailLabel>, zon
         else time?.let(stamp::format) ?: stringResource(R.string.thread_not_recorded)
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
-    val tipShape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 18.dp, bottomEnd = 18.dp)
     // Animate the grip only on entry. The time and vertical position track the pointer without lag.
     val reveal = remember { Animatable(0f) }
     LaunchedEffect(Unit) { reveal.animateTo(1f, MotionScheme.expressive().fastSpatialSpec()) }
     val background = heldRailBackground
+    val side = timelineRailMotion().side
     Box(modifier) {
         Canvas(Modifier.matchParentSize().clipToBounds().testTag("timeline-rail-dates")) {
-            val rtl = layoutDirection == LayoutDirection.Rtl
-            val x = if (rtl) size.width - 24.dp.toPx() else 24.dp.toPx()
+            val x = side.x(size.width, railCenter.toPx())
             for (mark in marks) {
                 val y = size.height * mark.fraction
                 // In dense threads the first and last marks would obscure the actual terminal nodes.
@@ -133,26 +134,29 @@ internal fun RailHints(fraction: Float, time: Long?, marks: List<RailLabel>, zon
                 Size(2 * (half + gap), handle + 2 * gap), CornerRadius(half + gap))
             val grip = colors.onPrimaryContainer
             drawRoundRect(grip, Offset(x - half, top), Size(2 * half, handle), CornerRadius(half))
-            val join = if (rtl) x - 14.dp.toPx() else x
+            // Run under the rounded cap so the line stays connected when the label
+            // is clamped at either end of the track.
+            val length = (railLabelStart - railCenter + 16.dp).toPx()
+            val join = if (side == TimelineRailSide.Right) x - length else x
             drawRoundRect(grip, Offset(join, top + handle / 2 - 1.dp.toPx()),
-                Size(14.dp.toPx(), 2.dp.toPx()), CornerRadius(1.dp.toPx()))
+                Size(length, 2.dp.toPx()), CornerRadius(1.dp.toPx()))
         }
         Layout(modifier = Modifier.matchParentSize(), content = {
             for (mark in marks) {
                 Text(mark.label, Modifier.testTag("timeline-rail-date-mark")
-                    .background(colors.surfaceContainerHigh, ShapeDefaults.Small)
-                    .border(.5.dp, colors.outlineVariant, ShapeDefaults.Small)
+                    .background(colors.surfaceContainerHigh, CircleShape)
+                    .border(.5.dp, colors.outlineVariant, CircleShape)
                     .padding(horizontal = 8.dp, vertical = 3.dp),
                     style = type.labelSmallEmphasized.copy(fontFeatureSettings = "tnum"),
                     color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(bubble, Modifier.testTag("timeline-rail-time")
-                .background(colors.primary, tipShape)
+                .background(colors.primary, CircleShape)
                 .padding(horizontal = 12.dp, vertical = 7.dp),
                 style = type.labelLargeEmphasized.copy(fontFeatureSettings = "tnum"),
-                color = colors.onPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                color = colors.onPrimary, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }) { children, bounds ->
-            val x = 38.dp.roundToPx().coerceAtMost(bounds.maxWidth)
+            val x = railLabelStart.roundToPx().coerceAtMost(bounds.maxWidth)
             val limits = Constraints(maxWidth = (bounds.maxWidth - x - 8.dp.roundToPx()).coerceAtLeast(0), maxHeight = bounds.maxHeight)
             val tip = children.last().measure(limits)
             fun top(fraction: Float, height: Int) = (fraction * bounds.maxHeight - height / 2f)
@@ -160,15 +164,16 @@ internal fun RailHints(fraction: Float, time: Long?, marks: List<RailLabel>, zon
             val tipTop = top(fraction, tip.height)
             val labels = children.dropLast(1).map { it.measure(limits) }
             val gap = 4.dp.roundToPx()
+            fun labelX(width: Int) = if (side == TimelineRailSide.Right) bounds.maxWidth - x - width else x
             layout(bounds.maxWidth, bounds.maxHeight) {
                 var lastBottom = -gap
                 for ((i, label) in labels.withIndex()) {
                     val y = top(marks[i].fraction, label.height)
                     if (y < lastBottom + gap || (y < tipTop + tip.height + gap && y + label.height + gap > tipTop)) continue
-                    label.placeRelative(x, y)
+                    label.place(labelX(label.width), y)
                     lastBottom = y + label.height
                 }
-                tip.placeRelative(x, tipTop)
+                tip.place(labelX(tip.width), tipTop)
             }
         }
     }

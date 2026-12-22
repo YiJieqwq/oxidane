@@ -2,13 +2,18 @@ package io.hydrion.hub.timeline
 
 import android.view.View
 import android.view.WindowInsetsAnimation
+import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import io.hydrion.hub.model.*
+import io.hydrion.hub.ui.messages.MessageStyleStore
+import io.hydrion.hub.ui.messages.MessageTone
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -46,6 +51,97 @@ class StickerKeyboardHandoffTest : PlainChatFixture() {
 
     @Test fun returningToTheKeyboardWhileTheSystemStillReportsClosingKeepsTheTailStill() =
         handoff("reverse", "A draft with a selection", middle = false, reverse = true)
+
+    @Config(qualifiers = "en-rUS-w407dp-h906dp-night-xxhdpi")
+    @Test fun stationaryPanelSamplesTheNewlyRevealedTranscriptAfterImeExit() {
+        val app = isolatedApp()
+        val chat = Conversation(messages = listOf(
+            // Keep a uniform bubble behind the panel, including the last partial row at 1/4 scale.
+            Message(role = Role.User, text = "A wide message under the panel." + "\n".repeat(60) + "End."),
+            Message(role = Role.Assistant, text = "End of conversation.")))
+        val store = ThreadChatStore(AppRestoreStore.current(app).threads(app.filesDir))
+        assertTrue(store.write(HistoryChanges().full(SavedWorkspace(history = listOf(chat)))))
+        val vm = attach(app, null, ResponsesTransport { error("Unexpected model request") })
+        val styles = MessageStyleStore.shared(screen.activity)
+        val original = styles.style.value
+        fun tint(color: String) = screen.runOnIdle {
+            styles.update {
+                val dark = it.dark.copy(user = it.dark.user.copy(background = color))
+                it.copy(tone = MessageTone.Dark, blueGlassHeader = true, dark = dark)
+            }
+        }
+        try {
+            screen.runOnIdle { vm.openConversation(chat.id) }
+            tint("#2FC8E7")
+            tag("message-timeline").performTouchInput {
+                swipe(percentOffset(.5f, .28f), percentOffset(.5f, .54f), 400)
+            }.performScrollToIndex(0)
+            fun keyboard(px: Int) = screen.runOnUiThread {
+                ViewCompat.dispatchApplyWindowInsets(content, insets(px, 60))
+            }
+            keyboard(0)
+            screen.mainClock.advanceTimeBy(450)
+            val folded = tag("message-timeline").fetchSemanticsNode().boundsInRoot.bottom.toInt() - top("composer-capsule")
+            screen.onNode(hasSetTextAction() and hasContentDescription("消息输入框")).performClick()
+            keyboard(1055)
+            tag("chat-sticker-button").performTouchInput { click() }
+            val panel = tag("sticker-panel").assertIsDisplayed()
+            // Draw the first panel frame before the keyboard moves. Layout alone does
+            // not populate the backdrop layer on a deferred renderer.
+            screen.mainClock.advanceTimeBy(450)
+            val initial = panel.captureToImage()
+            val dock = panel.fetchSemanticsNode().boundsInRoot
+            assertEquals(dock.height.toInt(), initial.height)
+            assertEquals(dock.top, tag("message-timeline").fetchSemanticsNode().boundsInRoot.bottom, 1f)
+            // Keep the dock fixed while only its source grows, just as during IME dismissal.
+            for (height in listOf(850, 400, 0)) {
+                keyboard(height)
+                screen.waitForIdle()
+                assertEquals(dock, panel.fetchSemanticsNode().boundsInRoot)
+            }
+            assertEquals(dock.bottom, tag("message-timeline").fetchSemanticsNode().boundsInRoot.bottom, 1f)
+            val cool = panel.captureToImage().toPixelMap()
+            tint("#EB5466")
+            val warm = panel.captureToImage().toPixelMap()
+            // Compare the colour between keys. At footer height, exclude its own tinted pills.
+            val tabs = tag("sticker-tab-Chat").fetchSemanticsNode().boundsInRoot.translate(-dock.topLeft)
+            val action = tag("sticker-corner").fetchSemanticsNode().boundsInRoot.translate(-dock.topLeft)
+            fun transmission(y: Int, current: PixelMap = warm): Float {
+                val row = if (y >= tabs.top && y < tabs.bottom) tabs.right.toInt() until action.left.toInt()
+                    else cool.width / 2 until cool.width * 6 / 7
+                val changes = row.map { x ->
+                    minOf(cool[x, y].blue - current[x, y].blue, current[x, y].red - cool[x, y].red)
+                }.sorted()
+                return changes[changes.size * 3 / 4]
+            }
+            val grid = transmission(cool.height * 30 / 100)
+            assertTrue("Insufficient colour beneath the grid: $grid", grid > .08f)
+            // Use the empty, folded composer measured before opening the IME. The raised editor
+            // and the panel itself must not lengthen this fade, even as the source grows.
+            fun check(distance: Int, fraction: Float) {
+                assertEquals("Transmission at $distance px from bottom", grid * fraction,
+                    transmission(cool.height - distance), .018f)
+            }
+            val reach = with(screen.density) { 48.dp.roundToPx() }
+            check(folded + reach, 1f)
+            check(folded + reach / 2, .90f)
+            check(folded, .65f)
+            check(folded / 2, .24f)
+            check(4, .05f)
+
+            // Another window can change the finish while this dock stays at the same coordinates.
+            fun switchFinish(glass: Boolean): Float {
+                screen.runOnIdle { styles.update { it.copy(blueGlassHeader = glass) } }
+                screen.mainClock.advanceTimeBy(450)
+                assertEquals(dock, panel.fetchSemanticsNode().boundsInRoot)
+                return transmission(cool.height - folded, panel.captureToImage().toPixelMap())
+            }
+            assertEquals("Solid panel", 0f, switchFinish(false), .01f)
+            assertEquals("Restored glass", grid * .65f, switchFinish(true), .02f)
+        } finally {
+            screen.runOnIdle { styles.update { original } }
+        }
+    }
 
     private fun handoff(
         name: String, draft: String, middle: Boolean, navigation: Int = 60, immediate: Boolean = false,

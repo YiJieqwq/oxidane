@@ -1,17 +1,24 @@
 package io.hydrion.hub.timeline
 
 import android.graphics.Color
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -19,20 +26,27 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.drawToBitmap
+import androidx.lifecycle.Lifecycle
 import io.hydrion.hub.MainActivity
 import io.hydrion.hub.ui.TouchRecorder
 import io.hydrion.hub.R
 import io.hydrion.hub.timeline.preview.ChatTimelinePage
 import io.hydrion.hub.timeline.preview.page
 import io.hydrion.hub.model.*
+import io.hydrion.hub.ui.ChatReadingAnchor
 import io.hydrion.hub.ui.ConversationReadingPosition
 import io.hydrion.hub.ui.LocalConversationReading
 import io.hydrion.hub.ui.LocalTimelineBars
+import io.hydrion.hub.ui.chrome.ConversationTimeline
+import io.hydrion.hub.ui.chrome.TimelineRailHost
+import io.hydrion.hub.ui.chrome.TimelineRailSetting
+import io.hydrion.hub.ui.chrome.rememberTimelineRailSetting
 import io.hydrion.hub.ui.openConversationTimeline
 import io.hydrion.hub.ui.returnFromTimeline
 import io.hydrion.hub.ui.theme.HubStyle
@@ -48,6 +62,10 @@ import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.SensorEventBuilder
+import org.robolectric.shadows.ShadowSensor
+import org.robolectric.shadows.ShadowViewRootImpl
 
 private const val IME_WINDOW = "en-rUS-w407dp-h904dp-night-xxhdpi"
 
@@ -200,14 +218,8 @@ class ChatTimelineRailTest : PlainChatFixture(createAndroidComposeRule<MainActiv
         }
     }
 
-    @Test @Config(qualifiers = "en-rUS-w360dp-h720dp-night-mdpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun railTicksOnlyWhenCommittingADifferentTurn() {
-        val app = isolatedApp()
-        val store = ThreadChatStore(AppRestoreStore.current(app).threads(app.filesDir))
-        val (chat, _) = recordedThreads(store, 3)
-        val reading = ConversationReadingPosition { true }
-        val feedback = TouchRecorder()
-        val events = feedback.pulses
+    private fun recordedRail(store: ThreadChatStore, chat: Conversation,
+        reading: ConversationReadingPosition, feedback: TouchRecorder): SemanticsNodeInteraction {
         screen.runOnIdle {
             screen.activity.setContent {
                 CompositionLocalProvider(LocalHapticFeedback provides feedback, LocalConversationReading provides reading) {
@@ -219,7 +231,53 @@ class ChatTimelineRailTest : PlainChatFixture(createAndroidComposeRule<MainActiv
             shadowOf(Looper.getMainLooper()).idle()
             screen.onAllNodesWithTag("timeline-rail", true).fetchSemanticsNodes().isNotEmpty()
         }
-        val rail = screen.onNodeWithTag("timeline-rail", true)
+        return screen.onNodeWithTag("timeline-rail", true)
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w360dp-h720dp-night-mdpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun firstRailTapIsSilentWhenThePagerSettlesAfterTheCardsAreMeasured() {
+        val app = isolatedApp()
+        val store = ThreadChatStore(AppRestoreStore.current(app).threads(app.filesDir))
+        val (chat, _) = recordedThreads(store, 21)
+        val middle = chat.messages.filter { it.role == Role.User }[10]
+        val atRest = mutableStateOf(false)
+        val reading = ConversationReadingPosition { atRest.value }.apply {
+            captureChat = { ChatReadingAnchor(middle.id, 0, middle.chatTurnId(), false) }
+        }
+        val feedback = TouchRecorder()
+        val rail = recordedRail(store, chat, reading, feedback)
+        val card = screen.onNodeWithTag("preview-card:" + middle.chatTurnId(), true)
+        val before = card.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+
+        // Only the pager settles. No scroll or layout change should be needed.
+        screen.runOnIdle { atRest.value = true }
+        assertEquals(before, card.fetchSemanticsNode().boundsInRoot)
+        val progress = rail.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+        screen.runOnIdle {
+            assertNull(reading.timelineTurn)
+            feedback.expect()
+        }
+        rail.performTouchInput { click(center) }
+        screen.runOnIdle {
+            assertEquals(middle.chatTurnId(), reading.timelineTurn)
+            feedback.expect()
+        }
+        assertEquals(.5f, progress, .001f)
+        rail.performTouchInput { click(Offset(centerX, 1f)) }
+        screen.runOnIdle {
+            assertEquals(chat.messages.first().chatTurnId(), reading.timelineTurn)
+            feedback.expect(HapticFeedbackType.SegmentTick)
+        }
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w360dp-h720dp-night-mdpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun railTicksOnlyWhenCommittingADifferentTurn() {
+        val app = isolatedApp()
+        val store = ThreadChatStore(AppRestoreStore.current(app).threads(app.filesDir))
+        val (chat, _) = recordedThreads(store, 3)
+        val feedback = TouchRecorder()
+        val events = feedback.pulses
+        val rail = recordedRail(store, chat, ConversationReadingPosition { true }, feedback)
         fun expect(progress: Float, ticks: Int) {
             assertEquals(progress, rail.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current, .001f)
             screen.runOnIdle { assertEquals(List(ticks) { HapticFeedbackType.SegmentTick }, events) }
@@ -239,6 +297,216 @@ class ChatTimelineRailTest : PlainChatFixture(createAndroidComposeRule<MainActiv
         expect(1f, 1)
         rail.performTouchInput { up() }
         expect(1f, 2)
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-mdpi")
+    fun manualSwitchLocksDuringTouchAndRestoresThePhysicalEdgeInRtl() {
+        val app = isolatedApp()
+        val chat = Conversation(messages = listOf(Message("u", Role.User, "Question"),
+            Message("a", Role.Assistant, "Answer", replyTo = "u")))
+        val inbox = AskUserInbox({ chat.id }) { false }
+        val feedback = TouchRecorder()
+        val generation = mutableStateOf(0)
+        lateinit var setting: TimelineRailSetting
+        screen.runOnIdle {
+            screen.activity.setContent {
+                HydrionTheme {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl,
+                        LocalContext provides app, LocalHapticFeedback provides feedback) {
+                        key(generation.value) {
+                            setting = rememberTimelineRailSetting()
+                            TimelineRailHost(setting, shakeEnabled = false) { ConversationTimeline(chat, null, inbox) }
+                        }
+                    }
+                }
+            }
+        }
+        val rail = screen.onNodeWithTag("timeline-rail", true)
+        val time = screen.onNodeWithTag("timeline-rail-time", true)
+        fun axis() = rail.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.center.x
+        assertEquals(376f, axis(), 1f)
+        rail.performTouchInput { down(center) }
+        screen.runOnIdle { setting.switch() }
+        assertEquals(376f, axis(), 1f)
+        assertEquals(336f, time.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.right, 1f)
+        rail.performTouchInput { cancel() }
+        screen.runOnIdle { feedback.expect() }
+        assertEquals(376f, axis(), 1f)
+        screen.runOnIdle { setting.switch() }
+        assertEquals(24f, axis(), 1f)
+        val previous = setting
+        screen.runOnIdle { generation.value++ }
+        assertEquals(24f, axis(), 1f)
+        assertNotSame(previous, setting)
+        rail.performTouchInput { down(center) }
+        assertEquals(64f, time.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.left, 1f)
+        rail.performTouchInput { cancel() }
+        screen.runOnIdle { feedback.expect(HapticFeedbackType.SegmentTick) }
+    }
+
+    @Test @Config(sdk = [35], qualifiers = "en-rUS-w400dp-h869dp-night-mdpi")
+    fun shakingSwitchesOnlyOnTheFocusedTimelineAndNeverMovesAHeldRail() {
+        val app = isolatedApp()
+        val store = ThreadChatStore(AppRestoreStore.current(app).threads(app.filesDir))
+        val (chat, _) = recordedThreads(store, 13)
+        val manager = shadowOf(requireNotNull(screen.activity.applicationContext.getSystemService(SensorManager::class.java)))
+        val sensor = ShadowSensor.newInstance(Sensor.TYPE_ACCELEROMETER)
+        manager.addSensor(sensor)
+        val vm = attach(app, null, ResponsesTransport { error("Timeline navigation opened a transport") })
+        val rail = screen.onNodeWithTag("timeline-rail", true)
+        fun bounds() = rail.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        fun listeners(count: Int) {
+            screen.waitForIdle()
+            assertEquals(count, manager.listeners.count { manager.hasListener(it, sensor) })
+        }
+        fun focusWindow(focused: Boolean) {
+            // Dispatch through the window root so hasWindowFocus and the view tree
+            // observer used by Compose see the same state as the view callbacks.
+            screen.runOnUiThread {
+                Shadow.extract<ShadowViewRootImpl>(screen.activity.window.decorView.parent)
+                    .callWindowFocusChanged(focused)
+            }
+            screen.runOnIdle { assertEquals(focused, screen.activity.hasWindowFocus()) }
+        }
+        var nanos = 0L
+        fun shake() = screen.runOnIdle {
+            nanos = maxOf(nanos, SystemClock.elapsedRealtimeNanos()) + 1_000_000_000L
+            for (x in listOf(0f, 20f, -20f, 20f, -20f, 20f)) {
+                nanos += 90_000_000L
+                val sample = SensorEventBuilder.newBuilder().setSensor(sensor).setTimestamp(nanos)
+                    .setValues(floatArrayOf(x, 0f, 9.81f)).build()
+                manager.sendSensorEventToListeners(sample, sensor)
+            }
+        }
+        try {
+            screen.runOnIdle { vm.openConversation(chat.id) }
+            listeners(0)
+            screen.openConversationTimeline()
+            screen.waitUntil(15_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                screen.onAllNodesWithTag("timeline-rail", true).fetchSemanticsNodes().isNotEmpty()
+            }
+            listeners(1)
+            val left = bounds()
+            assertEquals(24f, left.center.x, 1f)
+            shake()
+            val right = bounds()
+            assertEquals(376f, right.center.x, 1f)
+            assertEquals(left.top, right.top, 0f)
+            assertEquals(left.bottom, right.bottom, 0f)
+            rail.performTouchInput { down(center) }
+            val label = screen.onNodeWithTag("timeline-rail-time", true)
+            try {
+                val tip = label.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertEquals(40f, right.center.x - tip.right, 1f)
+                shake()
+                assertEquals(right, bounds())
+                assertEquals(tip, label.fetchSemanticsNode().boundsInRoot)
+                rail.performTouchInput { moveTo(Offset(centerX, 1f)) }
+                shake()
+                assertEquals(right, bounds())
+                label.assertIsDisplayed()
+            } finally { rail.performTouchInput { cancel() } }
+            label.assertDoesNotExist()
+            assertEquals(right, bounds())
+            rail.performTouchInput { down(center) }
+            label.assertIsDisplayed()
+            shake()
+            assertEquals(right, bounds())
+            rail.performTouchInput { up() }
+            label.assertDoesNotExist()
+            // Committing the middle turn scrolls the terminal dot out of view. The
+            // resting track can resize vertically, but its physical edge must not change.
+            val committed = bounds()
+            assertEquals(right.center.x, committed.center.x, 0f)
+            assertEquals(right.width, committed.width, 0f)
+            focusWindow(false)
+            listeners(0)
+            focusWindow(true)
+            listeners(1)
+            screen.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+            listeners(0)
+            screen.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            listeners(1)
+            assertEquals(committed.center.x, bounds().center.x, 0f)
+            screen.onNodeWithTag("header-drawer-capsule", true).performTouchInput { click() }
+            listeners(0)
+            screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+            listeners(1)
+            shake()
+            assertEquals(left.center.x, bounds().center.x, 0f)
+            assertEquals(committed.height, bounds().height, 0f)
+            screen.returnFromTimeline()
+            listeners(0)
+            assertEquals("Saved before reading", vm.state.value.draft.text)
+        } finally {
+            manager.removeSensor(sensor)
+            screen.runOnUiThread { owner.viewModelStore.clear() }
+        }
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-mdpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun heldRailReplacesEveryLocalStrokeIncludingThoseBehindBothFloatingBars() {
+        val app = isolatedApp()
+        val store = ThreadChatStore(AppRestoreStore.current(app).threads(app.filesDir))
+        val (chat, _) = recordedThreads(store, 13)
+        screen.runOnIdle {
+            screen.activity.setContent {
+                CompositionLocalProvider(LocalTimelineBars provides PaddingValues(top = 72.dp, bottom = 84.dp)) {
+                    HydrionTheme { Surface { ChatTimelinePage(store, chat.id, store.revision) } }
+                }
+            }
+        }
+        fun tag(id: String) = screen.onNodeWithTag(id, true)
+        fun bounds(id: String) = tag(id).fetchSemanticsNode().boundsInWindow
+        screen.waitUntil(12_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            screen.onAllNodesWithTag("timeline-rail", true).fetchSemanticsNodes().isNotEmpty()
+        }
+        tag("thread-timeline-list").performScrollToIndex(4)
+        val viewport = bounds("thread-timeline-list")
+        val rail = tag("timeline-rail")
+        val track = bounds("timeline-rail")
+        val x = track.center.x.roundToInt()
+        assertEquals(viewport.top + 72, track.top, 1f)
+        assertEquals(viewport.bottom - 84, track.bottom, 1f)
+        // Compare to the same scanline in the empty gutter, 16 px away so the
+        // gradient's dither pattern has the same phase in both strips.
+        fun outside() = screen.runOnIdle {
+            val frame = screen.activity.window.decorView.drawToBitmap()
+            try {
+                fun ink(start: Float, end: Float) = (start.roundToInt() until end.roundToInt()).count { y ->
+                    (x - 4 until x + 4).any { col -> frame.getPixel(col, y) != frame.getPixel(col - 16, y) }
+                }
+                ink(viewport.top, track.top) to ink(track.bottom, viewport.bottom)
+            } finally { frame.recycle() }
+        }
+        val before = outside()
+        assertTrue("Expected local strokes beyond both ends: $before", before.first > 32 && before.second > 32)
+        rail.performTouchInput { down(center) }
+        try {
+            assertEquals(track, bounds("timeline-full-rail"))
+            assertEquals(0 to 0, outside())
+            val tip = bounds("timeline-rail-time")
+            assertEquals(40f, tip.left - track.center.x, 1f)
+            screen.runOnIdle {
+                val frame = screen.activity.window.decorView.drawToBitmap()
+                try {
+                    val middle = frame.getPixel(tip.left.roundToInt() + 6, tip.center.y.roundToInt())
+                    for (side in listOf(tip.left.roundToInt() + 3, tip.right.roundToInt() - 4)) {
+                        assertNotEquals("Rounded time label", middle, frame.getPixel(side, tip.top.roundToInt() + 3))
+                    }
+                } finally { frame.recycle() }
+            }
+            for (last in listOf(false, true)) {
+                rail.performTouchInput { moveTo(Offset(centerX, if (last) height - 1f else 1f)) }
+                val target = if (last) chat.messages.last { it.role == Role.User } else chat.messages.first()
+                tag("preview-card:" + target.chatTurnId()).assertIsDisplayed()
+                assertEquals(track, bounds("timeline-full-rail"))
+                assertEquals(0 to 0, outside())
+            }
+        } finally { rail.performTouchInput { cancel() } }
+        assertEquals(before, outside())
     }
 
     @Test @Config(qualifiers = "en-rUS-w400dp-h869dp-night-mdpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)

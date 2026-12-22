@@ -1,13 +1,9 @@
 package io.hydrion.hub.ui.messages
 
-import android.animation.ValueAnimator
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.EaseInCubic
 import androidx.compose.animation.core.EaseOutCubic
 import androidx.compose.animation.core.LinearEasing
@@ -77,7 +73,9 @@ import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import io.hydrion.hub.R
 import io.hydrion.hub.ui.LocalThreadPageSearch
+import io.hydrion.hub.ui.VerticalDisclosure
 import io.hydrion.hub.ui.pageSearchTarget
+import io.hydrion.hub.ui.uiMotionEnabled
 import android.content.res.Resources
 import io.hydrion.hub.model.*
 import io.hydrion.hub.provider.chatProtocol
@@ -124,7 +122,7 @@ internal fun ReplyUsageButton(msg: Message, modifier: Modifier = Modifier) {
         }
         if (visible.targetState || !visible.isIdle || visible.currentState) Popup(remember(gap) { UsagePosition(gap) }, onDismissRequest = { visible.targetState = false },
             properties = PopupProperties(focusable = true)) {
-            val duration = if (chatMotionEnabled()) 180 else 0
+            val duration = if (uiMotionEnabled()) 180 else 0
             AnimatedVisibility(visibleState = visible, enter = fadeIn(tween(duration, easing = EaseOutCubic)),
                 exit = fadeOut(tween(duration, easing = EaseInCubic))) {
                 ReplyUsagePanel(reading)
@@ -193,6 +191,11 @@ internal fun ReplyTimeline(msg: Message, query: String, chatId: String? = null, 
                 .associateBy { it.ticket.slot }
         }
     } else emptyMap()
+    // A find hit can move a row between the animated prefix and the visible tail.
+    // Own manual choices by reply revision and tool slot, outside both containers.
+    val openedTools = if (inlineSteps && calls.isNotEmpty()) key(msg.id, msg.sourceId) {
+        rememberSaveable { mutableStateOf(emptySet<Int>()) }
+    } else null
     if (separateUnordered) {
         if (msg.text.isNotBlank()) AssistantBody(msg.text, query, Mode.Chat, pageItem = "${msg.id}:body:0", proseWeight = proseWeight, stickers = stickers)
         Text(stringResource(R.string.timeline_unordered), style = MaterialTheme.typography.labelSmall,
@@ -234,7 +237,7 @@ internal fun ReplyTimeline(msg: Message, query: String, chatId: String? = null, 
             val followedByBody = inlineSteps && blocks.getOrNull(index + 1) is ReplyBlock.Body
             ReplyToolChain(msg.id, block, readingsByBlock[index], calls, query, msg.thought, forms.keys,
                 inlineSteps, followedByBody, msg.status == Generation.Generating, timeColumn,
-                (currentStep as? ReplyStep.Tool)?.slot, answerCard = { call ->
+                (currentStep as? ReplyStep.Tool)?.slot, openedTools, answerCard = { call ->
                 if (inbox != null) AskUserCard(call, forms[call.slot], inbox)
             }, openRecord = { selected = it }) { step, index, count, reading ->
                 val detail = remember(msg.thought, step.start, step.end) { msg.thought.substring(step.start, step.end) }
@@ -339,13 +342,13 @@ private fun stepReadings(steps: List<ReplyStep>, calls: Map<Int, ReplyToolCall>,
     val lifecycle = if (live) LocalLifecycleOwner.current.lifecycle else null
     val scale = if (live) rememberCoroutineScope().coroutineContext[MotionDurationScale] else null
     val motion = lifecycle != null && lifecycle.currentStateFlow.collectAsState().value.isAtLeast(Lifecycle.State.STARTED) &&
-        chatMotionEnabled(scale)
+        uiMotionEnabled(scale)
     var readings by remember(steps, clocks, motion) { mutableStateOf(measureSteps(steps, clocks, motion)) }
     if (lifecycle != null) {
         LaunchedEffect(steps, clocks, lifecycle, scale, motion) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
-                    readings = measureSteps(steps, clocks, chatMotionEnabled(scale))
+                    readings = measureSteps(steps, clocks, uiMotionEnabled(scale))
                     delay(100)
                 }
             }
@@ -358,7 +361,7 @@ private fun stepReadings(steps: List<ReplyStep>, calls: Map<Int, ReplyToolCall>,
 @Composable
 private fun animatedStepReadings(steps: List<ReplyStep>, readings: List<StepReading>,
     active: Boolean): List<StepReading> {
-    if (!active || readings.none { it.interval != null } || !chatMotionEnabled()) return readings
+    if (!active || readings.none { it.interval != null } || !uiMotionEnabled()) return readings
     val live = readings.any { it.animate }
     var previous: State<Float>? = null
     return readings.mapIndexed { i, reading ->
@@ -384,7 +387,7 @@ private fun animatedStepReadings(steps: List<ReplyStep>, readings: List<StepRead
 @Composable
 private fun ReplyToolChain(replyId: String, block: ReplyBlock.Chain, readings: List<StepReading>, calls: Map<Int, ReplyToolCall>, query: String, thought: String, pendingSlots: Set<Int>,
     inline: Boolean, followedByBody: Boolean, generating: Boolean, timeColumn: Dp?, currentTool: Int?,
-    answerCard: @Composable (ReplyToolCall) -> Unit, openRecord: (Int) -> Unit,
+    openedTools: MutableState<Set<Int>>?, answerCard: @Composable (ReplyToolCall) -> Unit, openRecord: (Int) -> Unit,
     thoughtRow: @Composable (ReplyStep.Thought, Int, Int, StepReading) -> Unit) {
     val hasThought = block.steps.any { it is ReplyStep.Thought }
     // The caller keys each chain by reply revision and its first step. A body delta
@@ -413,28 +416,39 @@ private fun ReplyToolChain(replyId: String, block: ReplyBlock.Chain, readings: L
     if (target != null) LaunchedEffect(target, search.visit) {
         if (block.steps.take(hidden).any { it.pageItemId(replyId) == target }) expanded = true
     }
-    val start = if (expanded) 0 else hidden
-    val count = block.steps.size - start
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (block.unplaced) Text(stringResource(R.string.turn_tool_position_unknown), fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         val tag = if (hasThought) "message-thought" else "message-tool-chain"
         val steps: @Composable () -> Unit = {
             Column(Modifier.padding(horizontal = if (inline) 0.dp else 12.dp, vertical = 4.dp)) {
-                if (hidden > 0) ChainFoldControl(expanded, hidden, plain = inline) { expanded = !expanded }
-                for (i in 0 until count) {
-                    val step = block.steps[start + i]
-                    val reading = readings[start + i]
-                    key(step.slot, step is ReplyStep.Thought) {
-                        when (step) {
-                            is ReplyStep.Thought -> thoughtRow(step, i, count, reading)
-                            is ReplyStep.Tool -> RecordedToolStep(calls.getValue(step.slot), reading, query, i, count,
-                                slot = step.slot, inline = inline, generating = generating, timeColumn = timeColumn, isCurrent = step.slot == currentTool, pendingForm = step.slot in pendingSlots,
-                                modifier = Modifier.pageSearchTarget(step.pageItemId(replyId)),
-                                answerCard = answerCard, openRecord = { openRecord(step.slot) })
+                val rows: @Composable (IntRange, Int) -> Unit = { indices, start ->
+                    val count = block.steps.size - start
+                    for (index in indices) {
+                        val step = block.steps[index]
+                        val reading = readings[index]
+                        key(step.slot, step is ReplyStep.Thought) {
+                            when (step) {
+                                is ReplyStep.Thought -> thoughtRow(step, index - start, count, reading)
+                                is ReplyStep.Tool -> RecordedToolStep(calls.getValue(step.slot), reading, query, index - start, count,
+                                    slot = step.slot, inline = inline, generating = generating, timeColumn = timeColumn,
+                                    isCurrent = step.slot == currentTool, pendingForm = step.slot in pendingSlots, openedTools = openedTools,
+                                    modifier = Modifier.pageSearchTarget(step.pageItemId(replyId)),
+                                    answerCard = answerCard, openRecord = { openRecord(step.slot) })
+                            }
                         }
                     }
                 }
+                if (hidden > 0) ChainFoldControl(expanded, hidden, plain = inline) { expanded = !expanded }
+                // Appending a step can increase the automatic cutoff. Keep existing rows in
+                // their original container while open, and never clip a pending form.
+                val prefix = if (expanded) minOf(remember { hidden }, hidden) else hidden
+                if (prefix > 0) {
+                    VerticalDisclosure(expanded) {
+                        Column { rows(0 until prefix, 0) }
+                    }
+                }
+                rows(prefix until block.steps.size, if (expanded) 0 else hidden)
             }
         }
         if (inline) {
@@ -461,7 +475,7 @@ internal fun ReplyToolCall.stepTitle(resources: Resources): String {
 @Composable
 private fun RecordedToolStep(call: ReplyToolCall, reading: StepReading, query: String, index: Int, count: Int,
     slot: Int, inline: Boolean, generating: Boolean, timeColumn: Dp?, isCurrent: Boolean, pendingForm: Boolean, modifier: Modifier,
-    answerCard: @Composable (ReplyToolCall) -> Unit, openRecord: () -> Unit) {
+    openedTools: MutableState<Set<Int>>?, answerCard: @Composable (ReplyToolCall) -> Unit, openRecord: () -> Unit) {
     val asking = call.name == ASK_USER
     val resources = androidx.compose.ui.platform.LocalContext.current.resources
     val icon = remember(call.name, call.arguments) { replyToolIcon(call.name, call.arguments) }
@@ -471,8 +485,12 @@ private fun RecordedToolStep(call: ReplyToolCall, reading: StepReading, query: S
     var sawRunning by remember(isCurrent) { mutableStateOf(false) }
     if (isCurrent && (call.state == ToolCallState.Running || pendingForm) && !sawRunning) SideEffect { sawRunning = true }
     val automatic = isCurrent && (call.state == ToolCallState.Running || sawRunning || reading.elapsedMs != null)
-    var override by rememberSaveable(isCurrent, automatic) { mutableStateOf<Boolean?>(null) }
-    val detailOpen = override ?: automatic
+    // A live override expires with its automatic state. Never promote it to a saved choice.
+    val liveOpen = if (isCurrent) {
+        if (openedTools != null && slot in openedTools.value) SideEffect { openedTools.value -= slot }
+        key(automatic) { rememberSaveable { mutableStateOf(automatic) } }
+    } else null
+    val detailOpen = liveOpen?.value ?: (slot in openedTools?.value.orEmpty())
     val record = if (inline && !asking) remember(call.name, call.arguments, call.result) {
         InlineToolRecord.from(call)
     } else null
@@ -488,7 +506,13 @@ private fun RecordedToolStep(call: ReplyToolCall, reading: StepReading, query: S
         } else call.stepTitle(resources)
     }
     val receipt = inline && asking && !pendingForm && call.state == ToolCallState.Completed && call.result != null
-    val toggleDetail: (() -> Unit)? = if (record == null && !receipt) null else fun() { override = !detailOpen }
+    val toggleDetail: (() -> Unit)? = if (openedTools == null || record == null && !receipt) null else fun() {
+        when {
+            liveOpen != null -> liveOpen.value = !detailOpen
+            detailOpen -> openedTools.value -= slot
+            else -> openedTools.value += slot
+        }
+    }
     TimelineStep(icon, label, query, index, count, modifier = modifier, status = stringResource(toolStatus(call.state)), reading = reading,
         showStatusWithTime = call.state != ToolCallState.Completed, timeColumn = timeColumn,
         chatStep = if (inline && !asking) ChatStepPresentation(ChatStepKind.Tool, slot,
@@ -501,7 +525,7 @@ private fun RecordedToolStep(call: ReplyToolCall, reading: StepReading, query: S
     if (asking && (!inline || pendingForm)) {
         if (inline) StepDetailDivider(Modifier.padding(start = stepIconColumn + stepColumnGap))
         Box(if (inline) Modifier else Modifier.stepContinuation(index + 1 < count)) { answerCard(call) }
-    } else if (receipt) ExpandingCardBody(detailOpen) {
+    } else if (receipt) VerticalDisclosure(detailOpen) {
         Column(Modifier.fillMaxWidth().testTag("step-inline-detail:tool:$slot")) {
             StepDetailDivider(Modifier.padding(start = stepIconColumn + stepColumnGap))
             answerCard(call)
@@ -511,7 +535,7 @@ private fun RecordedToolStep(call: ReplyToolCall, reading: StepReading, query: S
 
 @Composable
 private fun InlineStepDetail(open: Boolean, tag: String, content: @Composable () -> Unit) {
-    ExpandingCardBody(open) {
+    VerticalDisclosure(open) {
         Column(Modifier.fillMaxWidth().testTag("step-inline-detail:$tag").padding(stepBodyPadding),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             StepDetailDivider()
@@ -585,22 +609,6 @@ internal data object StepIndication : IndicationNodeFactory {
     })
 }
 
-private fun chatMotionEnabled(scale: MotionDurationScale?): Boolean =
-    (scale?.scaleFactor ?: 1f) > 0f && ValueAnimator.areAnimatorsEnabled()
-
-@Composable
-private fun chatMotionEnabled(): Boolean = chatMotionEnabled(rememberCoroutineScope().coroutineContext[MotionDurationScale])
-
-private val cardEasing = CubicBezierEasing(.2f, .8f, .2f, 1f)
-
-@Composable
-private fun ExpandingCardBody(visible: Boolean, content: @Composable () -> Unit) {
-    if (chatMotionEnabled()) {
-        AnimatedVisibility(visible, enter = expandVertically(tween(300, easing = cardEasing), expandFrom = Alignment.Top),
-            exit = shrinkVertically(tween(300, easing = cardEasing), shrinkTowards = Alignment.Top)) { content() }
-    } else if (visible) content()
-}
-
 private enum class ChatStepKind(val tag: String) { Thought("thought"), Tool("tool") }
 
 // Ocean role colors for the controls and inline detail inside chat Steps.
@@ -630,7 +638,7 @@ private fun TimelineStep(@DrawableRes icon: Int, label: String, query: String, i
     val colors = chatStepColors(dark)
     val ink = if (chatStep == null) LocalContentColor.current else colors.secondary
     val line = if (chatStep == null) ink.copy(alpha = .16f) else colors.outlineVariant
-    val stepMotion = chatStep != null && chatMotionEnabled() &&
+    val stepMotion = chatStep != null && uiMotionEnabled() &&
         LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value.isAtLeast(Lifecycle.State.STARTED)
     val highlight = if (chatStep == null && reading.animate) {
         rememberInfiniteTransition(label = "Running step").animateFloat(0f, 1f,
@@ -737,8 +745,8 @@ private fun TimelineStep(@DrawableRes icon: Int, label: String, query: String, i
             }
         }
     }
-    ExpandingCardBody(open && detail != null) {
-        if (detail == null) return@ExpandingCardBody
+    VerticalDisclosure(open && detail != null) {
+        if (detail == null) return@VerticalDisclosure
         Box(Modifier.fillMaxWidth().stepContinuation(index + 1 < count, line).padding(stepBodyPadding)) {
             val previewAction = Modifier.fillMaxWidth().clickable(interactionSource = null, indication = StepIndication,
                 role = UiRole.Button, onClickLabel = stringResource(R.string.turn_tool_details), onClick = { toggle?.invoke() })
@@ -826,7 +834,7 @@ internal fun ReplyTranslationBody(chatId: String, msg: Message, query: String, t
             if (run != null) TextButton(onClick = { translations.cancel(msg.id) }) {
                 Text(stringResource(if (run.failed) android.R.string.ok else R.string.settings_cancel))
             }
-            ExpandingCardBody(expanded) {
+            VerticalDisclosure(expanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (run?.failed == true) Text(stringResource(R.string.turn_translation_failed), color = MaterialTheme.colorScheme.error)
                     else if (run != null && value.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())

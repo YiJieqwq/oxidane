@@ -50,6 +50,7 @@ import kotlin.math.floor
  * capsules. The editor samples a separate narrow band at its current IME position. */
 internal class ChatBackdrop(private val page: GraphicsLayer, private val strip: GraphicsLayer, private val dark: Boolean) {
     private var origin by mutableStateOf(Offset.Zero)
+    private var sourceSize by mutableStateOf(IntSize.Zero)
     private var bottom by mutableFloatStateOf(0f)
     private val reduction = 4f
     private val glassRadius = 6.dp
@@ -79,8 +80,8 @@ internal class ChatBackdrop(private val page: GraphicsLayer, private val strip: 
         layer.colorFilter = filter
     }
 
-    private fun DrawScope.capture(layer: GraphicsLayer, start: Float, end: Float) {
-        val sampleSize = IntSize(ceil(page.size.width / reduction).toInt().coerceAtLeast(1),
+    private fun DrawScope.capture(layer: GraphicsLayer, start: Float, end: Float, width: Int = page.size.width) {
+        val sampleSize = IntSize(ceil(width / reduction).toInt().coerceAtLeast(1),
             ceil((end - start) / reduction).toInt().coerceAtLeast(1))
         layer.record(size = sampleSize) {
             scale(1f / reduction, pivot = Offset.Zero) {
@@ -139,14 +140,18 @@ internal class ChatBackdrop(private val page: GraphicsLayer, private val strip: 
         }
     }
 
-    val source = Modifier.onGloballyPositioned { origin = it.positionInRoot() }.drawWithCache {
+    val source = Modifier.onGloballyPositioned {
+        origin = it.positionInRoot()
+        sourceSize = it.size
+    }.drawWithCache {
         val radius = chatRadius.toPx()
-        val height = (bottom - origin.y + radius * 2).coerceIn(0f, size.height)
-        configure(strip, radius, chatFilter)
+        // The sticker and footer sources only feed local samples, with no header strip.
+        val height = if (bottom > 0f) (bottom - origin.y + radius * 2).coerceIn(0f, size.height) else 0f
+        if (height > 0f) configure(strip, radius, chatFilter)
         onDrawWithContent {
             page.record { this@onDrawWithContent.drawContent() }
             drawLayer(page)
-            capture(strip, 0f, height)
+            if (height > 0f) capture(strip, 0f, height)
         }
     }
 
@@ -165,7 +170,13 @@ internal class ChatBackdrop(private val page: GraphicsLayer, private val strip: 
                 val delta = origin - at
                 // Align the sample grid with the page during keyboard and draft motion.
                 val start = if (editor) floor((-delta.y - 2 * radius).coerceAtLeast(0f) / reduction) * reduction else 0f
-                if (editor) capture(band, start, (size.height - delta.y + 2 * radius).coerceAtMost(page.size.height.toFloat()))
+                if (editor) {
+                    // The panel can draw before a new layer's first recording, or stay still
+                    // as the IME uncovers more rows. Observe the measured size in both cases.
+                    val bounds = sourceSize
+                    val end = (size.height - delta.y + 2 * radius).coerceAtMost(bounds.height.toFloat())
+                    capture(band, start, end, bounds.width)
+                }
                 translate(delta.x, delta.y + start) { scale(reduction, pivot = Offset.Zero) { drawLayer(band) } }
             }
         })
@@ -183,9 +194,9 @@ internal fun rememberChatBackdrop(): ChatBackdrop? {
     return remember(page, strip, dark) { ChatBackdrop(page, strip, dark) }
 }
 
-// Reduce the green/magenta signal behind the two lines of type. Keep the
-// sampled luma and red-blue difference so light and warm/cool edges still pass.
-private val titleGlassFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
+// All three capsules use the title's contrast correction, so a flat colour
+// passing behind them keeps the same hue. Preserve luma and red-blue contrast.
+private val headerGlassFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
     val strength = .58f
     for (row in 0..2) {
         // Move G towards (R + B) / 2, sharing the correction by Rec. 709 weight.
@@ -198,14 +209,14 @@ private val titleGlassFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
 
 @Composable
 internal fun BoxScope.ChatFinish(
-    backdrop: ChatBackdrop, shape: Shape, tint: Color, editor: Boolean = false, textGlass: Boolean = false,
+    backdrop: ChatBackdrop, shape: Shape, tint: Color, editor: Boolean = false,
 ) {
     // The header already clips its contents. The editor has an independent foreground surface.
     val backing = Modifier.matchParentSize()
     Box(if (editor) backing.clip(shape) else backing) {
-        val sample = Modifier.matchParentSize()
-        backdrop.Sample(if (textGlass) sample.graphicsLayer { colorFilter = titleGlassFilter } else sample,
-            editor, chat = true)
+        val sample = if (!editor && LocalMessageStyle.current.tone == MessageTone.Dark)
+            backing.graphicsLayer { colorFilter = headerGlassFilter } else backing
+        backdrop.Sample(sample, editor, chat = true)
         Spacer(Modifier.matchParentSize().chromeCoating(shape, frosted = true, tint = tint))
     }
 }
@@ -243,18 +254,17 @@ internal fun Modifier.chromeCoating(
 
 @Composable
 internal fun HeaderSurface(
-    modifier: Modifier, backdrop: ChatBackdrop?, textGlass: Boolean = false,
+    modifier: Modifier, backdrop: ChatBackdrop?,
     identity: Boolean = false, content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = if (identity) RoundedCornerShape(20.dp) else CircleShape
-    val tint = if (identity) colors.surfaceContainerHigh else colors.secondaryContainer
-    val ink = if (identity) colors.onSurface else colors.onSecondaryContainer
+    val tint = colors.surfaceContainerHigh
     val glass = backdrop.takeIf { LocalMessageStyle.current.blueGlassHeader }
     val surface = if (glass == null) Modifier.background(tint, shape) else Modifier
-    CompositionLocalProvider(LocalContentColor provides ink) {
+    CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
         Box(modifier.then(surface).clip(shape), contentAlignment = Alignment.Center) {
-            if (glass != null) ChatFinish(glass, shape, tint, textGlass = textGlass)
+            if (glass != null) ChatFinish(glass, shape, tint)
             content()
         }
     }

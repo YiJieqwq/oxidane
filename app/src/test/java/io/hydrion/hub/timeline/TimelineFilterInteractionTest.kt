@@ -137,6 +137,57 @@ class TimelineFilterInteractionTest : PlainChatFixture(createAndroidComposeRule<
         problem.assertDoesNotExist()
     }
 
+    @Test fun moreMovesOnlyTheRailAndPreservesTheExpandedSearchHit() = withTimeline(6) { chat ->
+        fun menu() = tag("header-more").performTouchInput { click() }
+        fun item(id: Int) = screen.onNodeWithText(screen.activity.getString(id))
+        fun bounds(id: String) = tag(id).fetchSemanticsNode().boundsInRoot
+        val query = "is:turn id:1 OR is:turn id:6"
+        val id = chat.messages.first().chatTurnId()
+        val card = "preview-card:$id"
+        editor.performTouchInput { click() }.performTextReplacement(query)
+        await("page-search-count", "1/2")
+        await("page-match:$id")
+        val toggle = tag("preview-toggle:$id")
+        val expanded = hasStateDescription(screen.activity.getString(R.string.turn_expanded))
+        toggle.performTouchInput { click() }.assert(expanded)
+        val original = bounds(card)
+        val rail = bounds("timeline-rail")
+        val width = bounds("thread-timeline").width
+        assertEquals(24f, rail.center.x, 1f)
+        menu()
+        item(R.string.timeline_rail_move_left).assertDoesNotExist()
+        val right = item(R.string.timeline_rail_move_right).assertIsDisplayed()
+        screen.mainClock.autoAdvance = false
+        try {
+            right.performTouchInput { click() }
+            screen.mainClock.advanceTimeBy(96)
+            val midway = bounds(card)
+            assertTrue("Expected a partial slide: $original -> $midway",
+                midway.left < original.left && midway.left > original.left - 24)
+            assertEquals(original.width, midway.width, 0f)
+            assertEquals(original.top, midway.top, 0f)
+        } finally { screen.mainClock.autoAdvance = true }
+        val moved = bounds(card)
+        assertEquals(original.left - 24, moved.left, 0f)
+        assertEquals(original.width, moved.width, 0f)
+        assertEquals(original.top, moved.top, 0f)
+        assertEquals(width - 24, bounds("timeline-rail").center.x, 1f)
+        toggle.assert(expanded)
+        editor.assertTextContains(query)
+        tag("page-search-count").assertTextEquals("1/2")
+        tag("page-match:$id").assertIsDisplayed()
+        screen.returnFromTimeline()
+        menu()
+        item(R.string.timeline_rail_move_left).assertDoesNotExist()
+        item(R.string.timeline_rail_move_right).assertDoesNotExist()
+        item(R.string.conversation_timeline).performTouchInput { click() }
+        await("timeline-rail")
+        assertEquals(width - 24, bounds("timeline-rail").center.x, 1f)
+        menu()
+        item(R.string.timeline_rail_move_left).assertIsDisplayed().performTouchInput { click() }
+        assertEquals(rail.center.x, bounds("timeline-rail").center.x, 0f)
+    }
+
     @Test fun timelineSidebarKeepsTheQuerySelectedHitAndPositionWhenDismissed() = withTimeline(33) { chat ->
         val query = "is:turn id:1 OR is:turn id:33"
         val hit = "page-match:" + chat.messages[chat.messages.lastIndex - 1].chatTurnId()

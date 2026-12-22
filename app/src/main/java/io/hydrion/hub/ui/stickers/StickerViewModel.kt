@@ -229,7 +229,7 @@ internal class StickerViewModel(
     }
 
     fun addCandidates(
-        thread: String, items: List<Sticker>, isCurrent: () -> Boolean, onDone: (List<String>?) -> Unit,
+        thread: String, items: List<Sticker>, isCurrent: () -> Boolean, onDone: (List<ChatSticker>?) -> Unit,
     ) {
         val batch = items.distinctBy { it.key }
         viewModelScope.launch {
@@ -239,7 +239,7 @@ internal class StickerViewModel(
                     check(batch.all { saved[it.key] == it })
                     val added = withOriginals(batch) { chats.stageNew(thread, batch) }
                     if (added.isNotEmpty()) {
-                        recentStickers = (added.asReversed() + recentStickers).distinct().take(48)
+                        recentStickers = (added.asReversed().map { it.key } + recentStickers).distinct().take(48)
                         prefs.edit { putString("stickers", recentStickers.joinToString(" ")) }
                     }
                     shelfRevision++
@@ -260,10 +260,6 @@ internal class StickerViewModel(
         }
     }
 
-    fun removeFromChat(thread: String, entry: ChatSticker, onChanged: () -> Unit = {}) {
-        updateCandidates(onChanged = onChanged) { removeSticker(thread, entry.key, confirmedSheet = entry.sheet) }
-    }
-
     suspend fun enablePreview(thread: String, id: String, enabled: Boolean) = chatLock.withLock {
         val changed = withContext(Dispatchers.IO) { chats.setEnabled(thread, id, enabled) }
         shelfRevision++
@@ -275,10 +271,6 @@ internal class StickerViewModel(
         withContext(Dispatchers.IO) {
             store.draftSticker(chats.access(thread), entry, item)
         }
-    }
-
-    fun removeCandidates(thread: String, ids: Set<String>, onChanged: () -> Unit = {}) {
-        updateCandidates(onChanged = onChanged) { remove(thread, ids) }
     }
 
     /** Validate and remove the exact rows the user saw, including any confirmed sheet grants. */

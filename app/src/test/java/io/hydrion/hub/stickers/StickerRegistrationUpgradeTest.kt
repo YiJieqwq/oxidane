@@ -103,7 +103,7 @@ class StickerRegistrationUpgradeTest {
         assertTrue(upgraded.list("A").all { !it.enabled && it.sheet == null })
         assertThrows(IllegalStateException::class.java) { upgraded.page("A", id) }
         raw { db ->
-            assertEquals(4, db.version)
+            assertEquals(5, db.version)
             db.query("SELECT 1 FROM sheet").use { assertFalse(it.moveToFirst()) }
         }
     }
@@ -236,7 +236,7 @@ class StickerRegistrationUpgradeTest {
         assertTrue(cold.listEnabled("A").isEmpty())
         assertEquals(listOf(3, 1, 2), cold.list("A").map { it.slot })
         raw { db ->
-            assertEquals(4, db.version)
+            assertEquals(5, db.version)
             db.query("PRAGMA foreign_key_check").use { assertFalse(it.moveToFirst()) }
         }
     }

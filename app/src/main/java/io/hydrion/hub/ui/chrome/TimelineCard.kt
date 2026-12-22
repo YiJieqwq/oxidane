@@ -1,6 +1,5 @@
 package io.hydrion.hub.ui.chrome
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -14,7 +13,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,12 +63,10 @@ private fun TurnChevron(expanded: Boolean) {
     val colors = MaterialTheme.colorScheme
     val angle = animateFloatAsState(if (expanded) 180f else 0f,
         animationSpec = turnMotion.fastSpatialSpec(), label = "Turn disclosure")
-    val tint by animateColorAsState(if (expanded) colors.onPrimaryContainer else colors.onSurfaceVariant,
-        animationSpec = turnMotion.fastEffectsSpec(), label = "Turn disclosure ink")
-    val fill by animateColorAsState(if (expanded) colors.primaryContainer else colors.onSurface.copy(alpha = .07f),
-        animationSpec = turnMotion.fastEffectsSpec(), label = "Turn disclosure fill")
-    Box(Modifier.size(20.dp).background(fill, CircleShape), contentAlignment = Alignment.Center) {
-        Icon(Icons.Outlined.ExpandMore, null, Modifier.size(16.dp).graphicsLayer { rotationZ = angle.value }, tint = tint)
+    Box(Modifier.size(20.dp).background(colors.onSurface.copy(alpha = .07f), CircleShape),
+        contentAlignment = Alignment.Center) {
+        Icon(Icons.Outlined.ExpandMore, null, Modifier.size(16.dp).graphicsLayer { rotationZ = angle.value },
+            tint = colors.onSurfaceVariant)
     }
 }
 

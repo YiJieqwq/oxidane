@@ -51,12 +51,15 @@ import io.hydrion.hub.provider.chatTriggerLabel
 import io.hydrion.hub.provider.chatSpeedControls
 import io.hydrion.hub.provider.chatProtocol
 import io.hydrion.hub.provider.ProviderSettings
+import io.hydrion.hub.ui.chrome.ChatHeaderLayout
 import io.hydrion.hub.ui.chrome.Header
 import io.hydrion.hub.ui.chrome.ProfileEntry
 import io.hydrion.hub.ui.chrome.ThreadProfile
 import io.hydrion.hub.ui.chrome.ThreadProfileState
 import io.hydrion.hub.ui.chrome.rememberChatBackdrop
 import io.hydrion.hub.ui.chrome.ConversationTimelinePage
+import io.hydrion.hub.ui.chrome.TimelineRailHost
+import io.hydrion.hub.ui.chrome.rememberTimelineRailSetting
 import io.hydrion.hub.ui.chrome.InteractionContextWindow
 import io.hydrion.hub.ui.chrome.ThreadOverview
 import io.hydrion.hub.ui.composer.PanelWindow
@@ -176,6 +179,7 @@ private fun Workspace(vm: HubViewModel) {
     val pager = key(current.id) { rememberPagerState { if (current.mode == Mode.Chat) 2 else 1 } }
     val swipeOwner = remember(pager) { ChatSwipeOwner(pager) }
     val timelineSearch = key(current.id) { rememberThreadPageSearch() }
+    val timelineRail = rememberTimelineRailSetting()
     var environmentSettings by key(current.id) { rememberSaveable { mutableStateOf(false) } }
     var interactionContext by key(current.id, current.mode) { rememberSaveable { mutableStateOf(false) } }
     fun openThreadPage(destination: Int) {
@@ -378,6 +382,11 @@ private fun Workspace(vm: HubViewModel) {
                 val allowSwipe = allowNavigation && !contextWindow.open && !workspaceActive
                 val changingPage by remember(pager) { derivedStateOf { pager.changingPage } }
                 val chatBackdrop = rememberChatBackdrop()
+                // Only the sticker glass samples the conversation before its edge fades.
+                val stickerBackdrop = if (chatBackdrop != null && stickers.visible &&
+                    current.mode == Mode.Chat && current.messages.isNotEmpty()) {
+                    rememberChatBackdrop()
+                } else null
                 val stickerSpace = stickers.space(hostImeInsets, navigation)
                 ChatComposerLayers(
                     ime = imeInsets,
@@ -388,6 +397,7 @@ private fun Workspace(vm: HubViewModel) {
                     // A quick switch back can leave the old closing IME endpoint live for a few frames.
                     // Keep the transcript on the dock until the keyboard actually takes over.
                     replacingIme = stickers.visible || stickers.waitingForIme,
+                    stickerHeaderBottom = if (stickerSpace > 0.dp) contextWindow.anchor.bottom else null,
                     viewingProfile = profile.active,
                     pickerEntryImePx = if (tuning || modelBrowse.active || chatPicker.drawingBubble || chatPicker.controlsVisible)
                         chatPicker.editorImePx else null,
@@ -458,6 +468,7 @@ private fun Workspace(vm: HubViewModel) {
                                     )
                                     HubComposer(vm, state, chipLabel, selection.available,
                                         backdrop = chatBackdrop,
+                                        stickerBackdrop = stickerBackdrop ?: chatBackdrop,
                                         imePush = imePush,
                                         stickers = stickers, stickerSpace = stickerSpace,
                                         modelHeaderBottom = contextWindow.anchor.bottom,
@@ -527,7 +538,7 @@ private fun Workspace(vm: HubViewModel) {
                                     Header(
                                         mode = current.mode, locked = state.modeLocked, title = current.title, pinned = current.pinned,
                                         contextUsage = reading, contextWindow = contextWindow, page = pager.settledPage,
-                                        backdrop = chatBackdrop, profile = profile,
+                                        backdrop = chatBackdrop, profile = profile, timelineRail = timelineRail,
                                         onControls = if (toolsPage != null && pager.settledPage == 0 && allowNavigation) ({
                                             contextWindow.open = false
                                             toolsPage.open()
@@ -562,10 +573,15 @@ private fun Workspace(vm: HubViewModel) {
                         snackbarHost = { SnackbarHost(snackbar) }
                     ) { bars ->
                         ConversationPages(pager, allowSwipe && !swipeOwner.isChat, bars, modifier = chatBackdrop?.source ?: Modifier, timeline = {
-                            CompositionLocalProvider(LocalThreadPageSearch provides timelineSearch.takeIf {
-                                pager.settledPage == 1 && !pager.isScrollInProgress
-                            }) {
-                                ConversationTimelinePage(current, assistant, vm)
+                            CompositionLocalProvider(
+                                LocalThreadPageSearch provides timelineSearch.takeIf {
+                                    pager.settledPage == 1 && !pager.isScrollInProgress
+                                },
+                                LocalTimelinePreviewTotal provides { timelineSearch.totalTurns = it },
+                            ) {
+                                TimelineRailHost(timelineRail, shakeEnabled = detailBackActive && !changingPage && !interactionContext) {
+                                    ConversationTimelinePage(current, assistant, vm)
+                                }
                             }
                         }) {
                             val chatTouch = Modifier.pushComposerOnContact(imePush, bars,
@@ -575,6 +591,8 @@ private fun Workspace(vm: HubViewModel) {
                                 timelines.SaveableStateProvider(current.id) {
                                     MessageList(vm, state, find.query, hits.getOrNull(index), find.jump, floatingBars = bars,
                                         modifier = chatTouch,
+                                        stickerSource = stickerBackdrop?.source,
+                                        headerBottomGap = if (find.open) FindBarVerticalPadding else ChatHeaderLayout.TopPadding,
                                         composerBoundsInWindow = { chatPicker.composerBounds.takeUnless { covered } })
                                 }
                             } else if (current.mode == Mode.Chat) {
@@ -751,11 +769,13 @@ private fun RecentImageConversations(
     }
 }
 
+private val FindBarVerticalPadding = 2.dp
+
 @Composable
 private fun FindBar(query: String, onQuery: (String) -> Unit, index: Int, count: Int,
                     previous: () -> Unit, next: () -> Unit, onClose: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = FindBarVerticalPadding)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.large)
             .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically

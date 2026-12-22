@@ -334,6 +334,160 @@ class ChatStickerAuthorizationTest {
         assertEquals(other, book.list("U"))
     }
 
+    @Test fun aPeerReaddingTheOnlyStickerCannotInheritAnOldRemovalOrRegistration() {
+        val window = ChatStickerStore(app)
+        val peer = ChatStickerStore(app)
+        val item = items.first()
+        window.add("T", item)
+        val selected = window.list("T")
+        assertTrue(peer.toggle("T", item).removed)
+        assertTrue(peer.toggle("T", item).added)
+        val replacement = peer.list("T")
+        assertEquals(selected, replacement) // Same public sticker, pack and code.
+        assertFalse(window.removeSelection("T", selected))
+        assertThrows(IllegalArgumentException::class.java) {
+            window.appendPages("T", selected, sequenceOf(atlas(selected)), enable = true)
+        }
+        assertTrue(window.access("T").grants.isEmpty())
+        assertEquals(replacement, window.list("T"))
+        assertTrue(ChatStickerStore(app).removeSelection("T", replacement))
+        assertTrue(peer.list("T").isEmpty())
+    }
+
+    @Test fun aReaddedTailRejectsTheWholeOldBatchBeforeRevokingAnyGrant() {
+        val window = ChatStickerStore(app)
+        val peer = ChatStickerStore(app)
+        window.addAll("T", items)
+        val sheet = window.save("T", window.list("T").take(2))
+        window.setEnabled("T", sheet, true)
+        val before = window.access("T").grants
+        val selected = window.list("T")
+        assertTrue(peer.removeSelection("T", peer.list("T").takeLast(2)))
+        assertEquals(2, peer.addAll("T", items.takeLast(2)))
+        val replacement = peer.list("T")
+        assertEquals(selected, replacement)
+        assertFalse(window.removeSelection("T", selected))
+        assertEquals(replacement, window.list("T"))
+        assertEquals(before, window.access("T").grants)
+        assertTrue(window.removeSelection("T", selected.subList(2, 3)))
+        assertTrue(window.removeSelection("T", replacement.takeLast(2)))
+        assertEquals(selected.take(2), peer.list("T"))
+    }
+
+    @Test fun aSheetConfirmationCannotRevokeANewerGrantOfTheSamePage() {
+        val window = ChatStickerStore(app)
+        val peer = ChatStickerStore(app)
+        val item = items.first()
+        window.add("T", item)
+        val sheet = window.save("T", window.list("T"))
+        window.setEnabled("T", sheet, true)
+        val pending = checkNotNull(window.toggle("T", item).confirm)
+        peer.setEnabled("T", sheet, false)
+        peer.setEnabled("T", sheet, true)
+        assertFalse(window.removeSelection("T", listOf(pending)))
+        assertTrue(peer.isEnabled("T", setOf(sheet)))
+        val fresh = checkNotNull(window.toggle("T", item).confirm)
+        assertTrue(window.removeSelection("T", listOf(fresh)))
+        assertTrue(peer.list("T").isEmpty())
+    }
+
+    // Recreate the v105 table, including its ordinary INTEGER PRIMARY KEY.
+    private fun restoreV4Table() {
+        raw { db ->
+            db.execSQL("ALTER TABLE candidate RENAME TO original")
+            db.execSQL("""CREATE TABLE candidate(seq INTEGER PRIMARY KEY, thread TEXT NOT NULL,
+                sticker TEXT NOT NULL REFERENCES sticker(uuid), UNIQUE(thread,sticker))""")
+            db.execSQL("ALTER TABLE candidate ADD COLUMN sheet TEXT REFERENCES sheet(id) ON DELETE SET NULL")
+            db.execSQL("INSERT INTO candidate(seq,thread,sticker,sheet) SELECT seq,thread,sticker,sheet FROM original")
+            db.execSQL("DROP TABLE original")
+            db.execSQL("CREATE INDEX candidate_sheet ON candidate(sheet)")
+            db.version = 4
+        }
+    }
+
+    @Test fun v4UpgradeKeepsExistingRowsPagesGrantsAndEventsButNeverReusesTheLastRow() {
+        val original = ChatStickerStore(app)
+        original.addAll("T", items)
+        original.addAll("U", items)
+        val sheet = original.save("T", original.list("T").take(2).reversed())
+        original.setEnabled("T", sheet, true)
+        val grants = original.access("T").grants
+        val page = original.page("T", sheet)
+        val old = original.list("T")
+        val other = original.list("U")
+        original.appendStickerEvents("T", "a", listOf("event"), grants)
+        restoreV4Table()
+        val current = ChatStickerStore(app)
+        assertEquals(old, current.list("T"))
+        assertEquals(other, current.list("U"))
+        assertEquals(grants, current.access("T").grants)
+        assertEquals(mapOf("a" to listOf("event")), current.stickerEvents("T", setOf("a")))
+        assertArrayEquals(page.artwork, current.page("T", sheet).artwork)
+        assertEquals(page.nameTable(), current.page("T", sheet).nameTable())
+        val selected = current.list("U")
+        assertTrue(current.removeSelection("U", selected.takeLast(1)))
+        val reopened = ChatStickerStore(app)
+        reopened.add("U", items.last())
+        assertFalse(current.removeSelection("U", selected))
+        assertEquals(other, current.list("U"))
+        assertTrue(reopened.removeSelection("T", old.take(1)))
+        assertNull(current.list("T").first().sheet)
+        assertTrue(current.access("T").grants.isEmpty())
+        raw { db ->
+            assertEquals(5, db.version)
+            db.query("PRAGMA foreign_key_check").use { assertFalse(it.moveToFirst()) }
+        }
+    }
+
+    @Test fun v4UpgradeRollsBackTheTableSwapAndCanRetryAfterAnIndexConflict() {
+        val original = ChatStickerStore(app)
+        original.addAll("T", items)
+        val sheet = original.save("T", original.list("T").take(2))
+        original.setEnabled("T", sheet, true)
+        val grants = original.access("T").grants
+        val page = original.page("T", sheet)
+        val old = original.list("T")
+        restoreV4Table()
+        fun rows(db: SQLiteDatabase) =
+            db.query("SELECT seq,thread,sticker,sheet FROM candidate ORDER BY seq").use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) add(List(4) { if (cursor.isNull(it)) null else cursor.getString(it) })
+                }
+            }
+        val before = raw { db ->
+            // Fail only after copying rows, dropping the original table and renaming its replacement.
+            db.execSQL("DROP INDEX candidate_sheet")
+            db.execSQL("CREATE INDEX candidate_sheet ON sticker(asset)")
+            rows(db)
+        }
+        assertThrows(SQLiteException::class.java) { ChatStickerStore(app).list("T") }
+        raw { db ->
+            assertEquals(4, db.version)
+            assertEquals(before, rows(db))
+            db.query("SELECT sql FROM sqlite_master WHERE name='candidate'").use {
+                assertTrue(it.moveToFirst())
+                assertFalse(it.getString(0).contains("AUTOINCREMENT", ignoreCase = true))
+            }
+            db.query("SELECT seq FROM sheet_grant WHERE sheet=?", sheet).use {
+                assertTrue(it.moveToFirst())
+                assertEquals(grants.getValue(sheet), it.getLong(0))
+            }
+            db.query("SELECT image,names FROM sheet WHERE id=?", sheet).use {
+                assertTrue(it.moveToFirst())
+                assertArrayEquals(page.artwork, it.getBlob(0))
+                assertEquals(page.nameTable(), it.getString(1))
+            }
+            db.execSQL("DROP INDEX candidate_sheet")
+            db.execSQL("CREATE INDEX candidate_sheet ON candidate(sheet)")
+        }
+        val retried = ChatStickerStore(app)
+        assertEquals(old, retried.list("T"))
+        assertEquals(grants, retried.access("T").grants)
+        assertArrayEquals(page.artwork, retried.page("T", sheet).artwork)
+        assertTrue(retried.removeSelection("T", old.takeLast(1)))
+        raw { assertEquals(5, it.version) }
+    }
+
     @Test fun bulkRemovalAcceptsMoreThanOneBindWindowAndRejectsAPendingRowReplacedAtANewPosition() {
         val book = ChatStickerStore(app)
         val many = List(1001) { index ->

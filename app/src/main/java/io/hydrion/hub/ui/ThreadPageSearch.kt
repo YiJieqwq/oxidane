@@ -133,6 +133,8 @@ internal fun rememberThreadPageSearch(resolve: ((String) -> PageSearchResults)? 
     rememberSaveable(resolve, saver = remember(resolve) { ThreadPageSearch.saver(resolve) }) { ThreadPageSearch(resolve = resolve) }
 
 internal val LocalThreadPageSearch = compositionLocalOf<ThreadPageSearch?> { null }
+// A swiping page can report the total in its loaded window without activating search or hit navigation.
+internal val LocalTimelinePreviewTotal = compositionLocalOf<((Int?) -> Unit)?> { null }
 internal val LocalFollowPageSearch = compositionLocalOf { true }
 internal data class SearchHitViewport(
     val height: Int, val topCover: Int, val bottomCover: Int, val topSpacing: Int, val bottomSpacing: Int,
