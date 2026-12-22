@@ -352,7 +352,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         assertEquals(chat.bottom, timeline.bottom, 1f)
         val pageBounds = rect("conversation-pages")
         val position = 1f - (rect("thread-timeline").left - pageBounds.left) / pageBounds.width
-        checkFinish((position * 2f - 1f).coerceIn(0f, 1f))
+        checkFinish((position * 2f - .5f).coerceIn(0f, 1f))
         page.performTouchInput { moveTo(percentOffset(.91f, .31f), 200); up() }
         draft.assertIsNotFocused()
         assertEquals(originalDock, rect("composer-capsule"))
@@ -443,7 +443,11 @@ class ChatTimelineViewportTest : PlainChatFixture() {
             assertEquals("actual page at $target", target, position(), .009f)
         }
         fun checkChrome(p: Float) {
-            val f = (2f * p - 1f).coerceIn(0f, 1f)
+            val f = when {
+                p <= .25f -> 0f
+                p >= .75f -> 1f
+                else -> (p - .25f) / .5f
+            }
             val l = rect("header-drawer-capsule")
             val r = rect("header-actions-capsule")
             val h = rect("composer-capsule")
@@ -473,7 +477,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
                 moveTo(Offset(x, y), 150)
             }
             clock.advanceTimeBy(32)
-            for ((n, target) in listOf(.49f, .55f, .45f, .84f, .94f, .84f, .40f).withIndex()) {
+            for ((n, target) in listOf(.18f, .25f, .375f, .50f, .55f, .625f, .75f, .84f, .90f, .75f, .50f, .25f, .40f).withIndex()) {
                 move(target)
                 checkChrome(position())
                 checkLocked()
@@ -483,6 +487,11 @@ class ChatTimelineViewportTest : PlainChatFixture() {
                     screen.onAllNodesWithTag("timeline-rail", true).fetchSemanticsNodes().isNotEmpty()
                 }
                 frame("parked-${n + 1}-${(target * 100).roundToInt()}")
+                if (target == .75f) {
+                    // The preview count belongs to the entire conversation, not the current card window.
+                    tag("page-search-total").assertTextEquals("54")
+                    tag("page-search-editor").assertDoesNotExist()
+                }
                 if (target == .84f) {
                     val moreCenter = rect("header-more-icon").center
                     root.performTouchInput { down(1, moreCenter); up(1) }
@@ -521,7 +530,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
                     if (p <= .5f) beforeHalf = true else afterHalf = true
                 }
             }
-            assertTrue("40% release must animate across the shape threshold", beforeHalf && afterHalf)
+            assertTrue("40% release must animate across the midpoint", beforeHalf && afterHalf)
         } finally { clock.autoAdvance = true }
         rail()
         assertEquals("", tag("page-search-editor").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
@@ -529,11 +538,31 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_actions)).assertIsEnabled().assertHasClickAction()
         assertEquals(initialMore, rect("header-more-icon").center)
         tag("header-new-icon").assertDoesNotExist()
-        frame("parked-7-settled")
+        frame("parked-settled")
         tag("conversation-chip").performSemanticsAction(SemanticsActions.OnLongClick)
         tag("context-window").assertIsDisplayed()
         back()
-        screen.returnFromTimeline()
+        tag("context-window").assertDoesNotExist()
+        // Start a fresh gesture from a settled Timeline. The search editor owns
+        // input here, unlike the reversal of the still-held Home gesture above.
+        clock.autoAdvance = false
+        try {
+            x = width * .16f
+            root.performTouchInput {
+                down(Offset(x, y))
+                x += width * .12f
+                moveTo(Offset(x, y), 150)
+            }
+            clock.advanceTimeBy(32)
+            for (target in listOf(.82f, .75f, .625f, .50f, .375f, .25f, .22f)) {
+                move(target)
+                checkChrome(position())
+                checkLocked()
+            }
+            root.performTouchInput { up() }
+            clock.advanceTimeBy(800)
+        } finally { clock.autoAdvance = true }
+        tag("thread-timeline").assertDoesNotExist()
         screen.onNode(tagDraft).assertTextContains("Original unsent draft")
         assertEquals(dock, rect("composer-capsule"))
         // Same short distance as a rebounding drag, but fast enough to commit.

@@ -86,18 +86,18 @@ internal val StatusIconSize = 12.dp
 internal val StatusLabelGap = 4.dp
 
 @Composable
-internal fun WorkspaceLabel(label: String, ready: Boolean?, modifier: Modifier = Modifier) {
+internal fun WorkspaceLabel(label: String, ready: Boolean?, modifier: Modifier = Modifier, dotHalo: Boolean = true) {
     DockLabel(label, modifier, "workspace-label") {
-        StatusIcon("workspace", ready, showDot = ready != null) {
+        StatusIcon("workspace", ready, showDot = ready != null, dotHalo = dotHalo) {
             Icon(painterResource(R.drawable.ic_header_environment), null, Modifier.fillMaxSize())
         }
     }
 }
 
 @Composable
-internal fun ConnectionLabel(info: ConnectionInfo, caption: String, modifier: Modifier) {
+internal fun ConnectionLabel(info: ConnectionInfo, caption: String, modifier: Modifier, dotHalo: Boolean = true) {
     DockLabel(caption, modifier, "connection-label") {
-        StatusIcon("connection", info.state.good, showDot = true) {
+        StatusIcon("connection", info.state.good, showDot = true, dotHalo = dotHalo) {
             val color = LocalContentColor.current
             val accent = if (color.luminance() > .18f) Color(0xFF76C9FF) else Color(0xFF0864B6)
             Canvas(Modifier.fillMaxSize()) {
@@ -141,8 +141,7 @@ private fun DockLabel(label: String, modifier: Modifier, tag: String, icon: @Com
 }
 
 @Composable
-private fun StatusIcon(tag: String, good: Boolean?, showDot: Boolean, icon: @Composable () -> Unit) {
-    val colors = MaterialTheme.colorScheme
+private fun StatusIcon(tag: String, good: Boolean?, showDot: Boolean, dotHalo: Boolean, icon: @Composable () -> Unit) {
     val ink = LocalContentColor.current
     Box(Modifier.size(StatusIconSize).testTag("$tag-icon"), contentAlignment = Alignment.Center) {
         icon()
@@ -154,10 +153,13 @@ private fun StatusIcon(tag: String, good: Boolean?, showDot: Boolean, icon: @Com
                 false -> if (lightInk) Color(0xFFFF7474) else Color(0xFFBA1A1A)
                 null -> ink.copy(alpha = .52f)
             }
-            // Physical lower right even with a right-to-left label.
-            val halo = if (colors.darkChatPanel) HubStyle.DarkChatInset else colors.surfaceContainerHighest
+            val halo = if (dotHalo) {
+                val colors = MaterialTheme.colorScheme
+                Modifier.background(if (colors.darkChatPanel) HubStyle.DarkChatInset else colors.surfaceContainerHighest, CircleShape)
+            } else Modifier
+            // Keep identical lower-right placement and pixel rounding with or without the halo.
             Box(Modifier.align(AbsoluteAlignment.BottomRight).absoluteOffset(x = 1.5.dp, y = 1.5.dp)
-                .size(6.dp).background(halo, CircleShape).padding(1.dp)) {
+                .size(6.dp).then(halo).padding(1.dp)) {
                 Spacer(Modifier.fillMaxSize().testTag("$tag-status").background(dot, CircleShape))
             }
         }

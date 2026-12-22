@@ -487,7 +487,7 @@ internal fun SemanticsNodeInteraction.assertGlyphGray(label: String, expectedGra
         solidPixels >= 2 && abs(brightest - expectedGray) <= tolerance)
 }
 
-internal val ExpectedChatToolInk = Color.rgb(0xED, 0xED, 0xED)
+internal const val ExpectedChatToolInk = Color.WHITE
 
 internal fun SemanticsNodeInteraction.assertToolInk(enabled: Boolean, mode: Mode = Mode.Chat) {
     if (enabled) assertIsEnabled() else assertIsNotEnabled()

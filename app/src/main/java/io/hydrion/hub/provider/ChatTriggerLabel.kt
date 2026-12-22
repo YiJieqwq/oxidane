@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
-import io.hydrion.hub.ui.composer.darkChatPanel
+import io.hydrion.hub.ui.composer.composerControlInk
 import io.hydrion.hub.ui.messages.LocalMessageStyle
 import io.hydrion.hub.ui.theme.HubStyle
 
@@ -66,17 +66,13 @@ internal fun ModelCatalog.chatTriggerLabel(entry: Pair<ProviderModel, Provider>?
 internal fun ChatTriggerText(label: ChatTriggerLabel, dark: Boolean, style: TextStyle, gapPx: Int, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     Layout(modifier = modifier, content = {
-        val nameInk = when {
-            !dark -> colors.onSurface
-            colors.darkChatPanel -> HubStyle.DarkChatInk
-            else -> Color.White
-        }
+        val nameInk = colors.composerControlInk
         Text(label.name, style = style, color = nameInk,
             textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
         label.effort?.let { effort ->
             val appearance = LocalMessageStyle.current
             val ink = when {
-                !appearance.colorCodeReasoningEffort -> if (!dark) nameInk else Color.White
+                !appearance.colorCodeReasoningEffort -> nameInk
                 label.peak -> colors.tertiary
                 dark -> HubStyle.ComposerHint
                 else -> colors.onSurfaceVariant

@@ -35,7 +35,8 @@ import io.hydrion.hub.ui.theme.ChatLabelWeight
 @Composable
 internal fun ComposerDockColumn(
     modifier: Modifier, side: Dp, bottom: Dp, label: ChatTriggerLabel, compact: Float,
-    content: @Composable (inset: Dp, editorWidth: Dp) -> Unit,
+    stickerSpace: Dp, minimumEditorHeight: Dp,
+    content: @Composable (inset: Dp, editorWidth: Dp, editorHeight: Dp) -> Unit,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val density = LocalDensity.current
@@ -56,9 +57,14 @@ internal fun ComposerDockColumn(
         }
         val editorWidth = widthInside(side)
         val dockWidth = widthInside(inset)
-        Box(Modifier.fillMaxWidth().padding(bottom = bottom), contentAlignment = Alignment.BottomCenter) {
+        // Reserve the requested panel height, yielding only enough for the editor and
+        // its actions when the dock is tight. The panel gets the remainder of the column.
+        val available = (maxHeight - bottom).coerceAtLeast(0.dp)
+        val editorHeight = (available - stickerSpace).coerceAtLeast(minimumEditorHeight).coerceAtMost(available)
+        val cap = if (stickerSpace > 0.dp) Modifier.heightIn(max = editorHeight) else Modifier
+        Box(Modifier.fillMaxWidth().padding(bottom = bottom).then(cap), contentAlignment = Alignment.BottomCenter) {
             Column(Modifier.width(dockWidth)) {
-                content(inset, editorWidth)
+                content(inset, editorWidth, editorHeight)
             }
         }
     }

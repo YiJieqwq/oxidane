@@ -253,7 +253,6 @@ class ComposerPanelJourneyTest {
     private val expressiveBacking = 0xFF282C31.toInt()
     private val darkGlassOutline = 0xFF393E44.toInt()
     private val lightGlassOutline = 0xFFC5CAD1.toInt()
-    private val expressiveAction = 0xFF2B3037.toInt()
     private val controlRim = 0xFF414141.toInt()
     private val editorHint = 0xFFC1C6CC.toInt()
 
@@ -2187,8 +2186,11 @@ class ComposerPanelJourneyTest {
         tag(page).assertIsDisplayed()
         field.assertIsNotFocused()
         val docked = shell
-        tag("page-search-icon").performTouchInput { click() }
-        field.assertIsFocused()
+        val showsBeforeIcon = shows
+        tag("page-search-icon").assertHasNoClickAction().performTouchInput { click() }
+        field.assertIsNotFocused()
+        assertEquals("Magnifier never opens the keyboard", showsBeforeIcon, shows)
+        field.performClick().assertIsFocused()
         keyboard(250)
         val opened = shell
         assertEquals("Empty search opens an editor and a control row", 94.25f * ui.density.density, opened.height, 1f)
@@ -2220,6 +2222,10 @@ class ComposerPanelJourneyTest {
         field.assertTextContains(longQuery + longQuery)
         assertTrue("Query docks above navigation after IME hide", shell.bottom > single.bottom && shell.width < single.width)
         assertEquals("A five-line query stays readable when docked", capped.height, shell.height, 1f)
+        // 2,160 characters exceed the filter completion limit even while docked.
+        tag("timeline-filter").assertIsDisplayed().assertIsNotEnabled()
+        field.performTextReplacement(longQuery)
+        field.assertTextContains(longQuery)
         tag("timeline-filter").assertIsDisplayed().assertIsEnabled()
         println("$page search geometry (px), single=$single, wrapped=$stacked, at limit=$capped, parked=$shell")
         ui.runOnIdle { assertEquals(draft, vm.state.value.draft.text) }
@@ -5845,7 +5851,7 @@ class ComposerPanelJourneyTest {
             val base = pixel(20)
             val black = Color.red(base)
             if (area == editor) assertComposerGlassTint(base, "Composer over black")
-            else assertHeaderGlassTint(base, "Title over black", identity = true)
+            else assertHeaderGlassTint(base, "Title over black")
             val bubble = Color.red(pixel(60))
             val warm = pixel(100)
             val cool = pixel(140)
@@ -6193,7 +6199,7 @@ class ComposerPanelJourneyTest {
         assertEquals("Solid editor", expressiveBacking, backingPixel(shell, solid))
         assertEquals("Solid title", expressiveBacking, backingPixel(bounds("header-identity"), solid))
         for (id in listOf("header-drawer-capsule", "header-actions-capsule")) {
-            assertEquals("Solid $id", expressiveAction, backingPixel(bounds(id), solid))
+            assertEquals("Solid $id", expressiveBacking, backingPixel(bounds(id), solid))
         }
         glass(true)
         snapshot("01-chat", 1)
@@ -7516,7 +7522,7 @@ class ComposerPanelJourneyTest {
         val left = area.center.x - 3f * density - 12f * unit
         val top = area.center.y - 12f * unit
         fun pixel(x: Float, y: Float) = frame.getPixel((left + x * unit).toInt(), (top + y * unit).toInt())
-        val ink = Color.rgb(0xED, 0xED, 0xED)
+        val ink = Color.WHITE
         // The fill varies behind the icon. Compare at the same height and allow
         // one quantization step across the blurred background, never on the ink.
         fun checkClear(label: String, x: Float, y: Float) {
@@ -7624,6 +7630,8 @@ class ComposerPanelJourneyTest {
         val effort = source(level)
         val titleLayout = layout(title)
         val effortLayout = layout(effort)
+        assertEquals("Model and effort share the toolbar white", Color.WHITE, titleLayout.layoutInput.style.color.toArgb())
+        assertEquals(Color.WHITE, effortLayout.layoutInput.style.color.toArgb())
         assertEquals(14.sp, titleLayout.layoutInput.style.fontSize)
         assertEquals(FontWeight.Medium, titleLayout.layoutInput.style.fontWeight)
         assertEquals(14.sp, effortLayout.layoutInput.style.fontSize)

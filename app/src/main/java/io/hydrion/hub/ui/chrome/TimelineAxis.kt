@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -31,7 +30,6 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import java.time.ZoneId
 import kotlin.math.abs
@@ -68,28 +66,29 @@ internal fun DrawScope.railNode(point: Offset, radius: Float, ink: Color, comple
     }
 }
 
-private fun DrawScope.drawTurnBands(bands: TurnAxisBands, x: Float, top: Float, bottom: Float, colors: RailInk) {
+private fun DrawScope.drawTurnBands(bands: TurnAxisBands, x: Float, top: Float, bottom: Float, colors: RailInk, motion: TimelineRailMotion? = null) {
     if (bottom <= top) return
     var y = top
     for ((i, ink) in bands.colors.withIndex()) {
         val end = if (i == bands.colors.lastIndex) bottom else
             (top + (bottom - top) * (i + 1) / bands.colors.size).roundToInt().toFloat().coerceIn(top, bottom)
-        railSegment(x, y, end, colors.phase(ink), insetStart = i > 0, insetEnd = i < bands.colors.lastIndex)
+        val color = colors.phase(ink)
+        railSegment(x, y, end, motion?.fade(color) ?: color, insetStart = i > 0, insetEnd = i < bands.colors.lastIndex)
         y = end
     }
 }
 
-internal fun Modifier.localTurnAxis(bands: TurnAxisBands, first: Boolean, last: Boolean, ink: Color) = drawBehind {
-    val x = if (layoutDirection == LayoutDirection.Ltr) 8.dp.toPx() else size.width - 8.dp.toPx()
+internal fun Modifier.localTurnAxis(bands: TurnAxisBands, first: Boolean, last: Boolean, ink: Color, motion: TimelineRailMotion) = drawBehind {
+    val x = motion.side.x(size.width, 8.dp.toPx())
     val gap = if (last) 0f else 12.dp.roundToPx().toFloat()
     val bottom = (size.height - gap).coerceAtLeast(0f)
     val radius = minOf(4.dp.toPx(), bottom / 5)
     val start = if (first) radius * 2.5f else 0f
     val end = if (last) bottom - radius * 2.5f else bottom
-    drawTurnBands(bands, x, start, end, RailInk(ink))
-    if (first) railNode(Offset(x, radius), radius, ink, complete = true)
+    drawTurnBands(bands, x, start, end, RailInk(ink), motion)
+    if (first) railNode(Offset(x, radius), radius, motion.fade(ink), complete = true)
     val close = if (last) bottom - radius else bottom + gap / 2
-    railNode(Offset(x, close), if (last) radius else 3.dp.toPx(), ink, bands.completed)
+    railNode(Offset(x, close), if (last) radius else 3.dp.toPx(), motion.fade(ink), bands.completed)
 }
 
 /** Preview on down. Only a committed tap or an intentional vertical drag moves the list. */
@@ -121,9 +120,11 @@ internal fun Modifier.railPointer(threadId: String, identity: Any, edgeInset: Dp
     val point by rememberUpdatedState(onPoint)
     val finish by rememberUpdatedState(onFinish)
     val edge by rememberUpdatedState(edgeInset)
-    return pointerInput(threadId, identity) {
+    val motion = timelineRailMotion()
+    return pointerInput(threadId, identity, motion) {
         awaitEachGesture {
             val down = awaitFirstDown()
+            if (motion.moving) return@awaitEachGesture
             if (down.position.x !in 0f..size.width.toFloat() || down.position.y !in 0f..size.height.toFloat())
                 return@awaitEachGesture
             fun fraction(y: Float) = when {
@@ -165,8 +166,9 @@ private fun WholeThreadRail(count: Int, at: (Int) -> TurnAxisBands, list: LazyLi
     val palette = remember(ink) { RailInk(ink) }
     val page = heldRailBackground
     val positionInk = MaterialTheme.colorScheme.onPrimaryContainer
+    val side = timelineRailMotion().side
     Box(modifier) {
-        Canvas(Modifier.matchParentSize().graphicsLayer()) {
+        Canvas(Modifier.matchParentSize().graphicsLayer { clip = true }) {
             if (count == 0 || size.height < 1f) return@Canvas
             val height = size.height
             val x = center.x
@@ -226,7 +228,7 @@ private fun WholeThreadRail(count: Int, at: (Int) -> TurnAxisBands, list: LazyLi
             fun fraction(px: Int, start: Int, length: Int) = ((px - start).toFloat() / length.coerceAtLeast(1)).coerceIn(0f, 1f)
             val from = slot * (first.index + fraction(layout.viewportStartOffset, first.offset, first.size))
             val to = slot * (last.index + fraction(layout.viewportEndOffset, last.offset, last.size))
-            val markerX = center.x + (if (layoutDirection == LayoutDirection.Ltr) 9 else -9).dp.toPx()
+            val markerX = center.x + (if (side == TimelineRailSide.Left) 9 else -9).dp.toPx()
             val top = from.coerceIn(0f, height - 1f)
             railSegment(markerX, top, to.coerceIn(top + 1f, height), positionInk, width = 2.dp)
         }
@@ -240,7 +242,7 @@ internal fun TimelineAxisLayout(threadId: String, list: LazyListState, count: In
     Box(Modifier.fillMaxSize()) {
         content(held != null)
         if (count > 0) {
-            val strip = Modifier.align(Alignment.CenterStart).padding(start = 8.dp).width(32.dp).fillMaxHeight()
+            val strip = railStrip(timelineRailMotion().side)
             // Keep the input node mounted while the representation underneath the finger changes.
             if (held != null) {
                 Spacer(Modifier.matchParentSize().background(railScrim))

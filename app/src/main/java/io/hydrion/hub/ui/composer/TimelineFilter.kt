@@ -1,12 +1,16 @@
 package io.hydrion.hub.ui.composer
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
@@ -52,11 +56,13 @@ private val unavailableValues = mapOf(
     "type" to setOf("message_edit", "injection", "error"),
 )
 
+private const val MaxCompletionLength = 2048
+
 /** Manual insertion always appends. Automatic suggestions may replace one unquoted value. */
 internal fun timelineCompletions(input: TextFieldValue, manual: Boolean): List<FilterCompletion> {
     val text = input.text
     val pos = input.selection.min
-    if (text.length > 2048) return emptyList()
+    if (text.length > MaxCompletionLength) return emptyList()
     if (manual) return availableFields.keys.map { FilterCompletion(text.length, text.length, it, "") }
     if (!input.selection.collapsed) return emptyList()
     var start = 0
@@ -93,23 +99,38 @@ internal fun timelineCompletions(input: TextFieldValue, manual: Boolean): List<F
     return emptyList()
 }
 
+private enum class FilterMenu { Automatic, Manual, Outside, Closed }
+
 @Composable
 internal fun TimelineFilterButton(search: ThreadPageSearch, enabled: Boolean, focus: () -> Unit) {
     val input = search.input
-    var manual by remember(search, enabled, input) { mutableStateOf(false) }
-    var dismissed by remember(search, enabled, input) { mutableStateOf(false) }
+    var menu by remember(search, enabled, input) { mutableStateOf(FilterMenu.Automatic) }
+    val manual = menu == FilterMenu.Manual
     val suggestions = remember(input, manual) { timelineCompletions(input, manual) }
-    val open = enabled && !dismissed && suggestions.isNotEmpty() && (manual || search.focused)
-    val dismiss = { dismissed = true; manual = false }
+    val open = enabled && suggestions.isNotEmpty() && (manual || menu == FilterMenu.Automatic && search.focused)
+    val dismiss = { menu = FilterMenu.Closed }
     val colors = MaterialTheme.colorScheme
     BackHandler(enabled = open, onBack = dismiss)
-    Box {
-        IconButton(onClick = { if (open) dismiss() else { dismissed = false; manual = true; focus() } },
-            modifier = Modifier.size(40.dp, 48.dp).testTag("timeline-filter"), enabled = enabled) {
-            Icon(Icons.Outlined.Tune, stringResource(R.string.timeline_filter), Modifier.size(21.dp),
-                tint = if (open) colors.primary else colors.onSurfaceVariant)
+    // Android can dispatch OUTSIDE to a non-focusable popup before the same DOWN
+    // reaches its anchor. Close immediately, but keep that press owned until the
+    // next input frame, independently of the popup's exit animation.
+    if (menu == FilterMenu.Outside) LaunchedEffect(search, input) {
+        withFrameNanos { }
+        if (menu == FilterMenu.Outside) dismiss()
+    }
+    val closePress = if (open || menu == FilterMenu.Outside) Modifier.pointerInput(search, input) {
+        awaitEachGesture {
+            awaitFirstDown(pass = PointerEventPass.Initial).consume()
+            dismiss()
         }
-        DropdownMenu(expanded = open, onDismissRequest = dismiss, modifier = Modifier.width(258.dp)
+    } else Modifier
+    Box {
+        TimelineControlButton(onClick = { if (open) dismiss() else { menu = FilterMenu.Manual; focus() } },
+            enabled = enabled, highlighted = open, available = input.text.length <= MaxCompletionLength,
+            modifier = Modifier.testTag("timeline-filter").then(closePress)) {
+            Icon(Icons.Outlined.Tune, stringResource(R.string.timeline_filter), Modifier.size(21.dp))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { if (open) menu = FilterMenu.Outside }, modifier = Modifier.width(258.dp)
             .heightIn(max = 256.dp).testTag("timeline-suggestions"),
             properties = PopupProperties(focusable = false), shape = MaterialTheme.shapes.large,
             containerColor = colors.surfaceContainerHighest) {

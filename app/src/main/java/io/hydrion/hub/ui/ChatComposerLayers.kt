@@ -111,6 +111,7 @@ internal fun ChatComposerLayers(
     panelEntryImePx: Int? = null,
     sharePageIme: Boolean = false,
     replacingIme: Boolean = false,
+    stickerHeaderBottom: Float? = null,
     viewingProfile: Boolean = false,
     pickerEntryImePx: Int? = null,
     dockKey: Any? = null,
@@ -144,8 +145,16 @@ internal fun ChatComposerLayers(
         val needsAnchor = picker != null && trackPickerAnchor()
         val width = minOf(limits.maxWidth, ChatHeaderLayout.MaxWidth.roundToPx())
         val contentLimits = limits.copy(minWidth = width, maxWidth = width)
+        // The floating header is a sibling of the entire dock. Budget for it before
+        // measuring either child, including the first frame before its anchor is placed.
+        val reservedTop = stickerHeaderBottom?.let { bottom ->
+            val gap = ChatHeaderLayout.TopPadding.roundToPx()
+            val top = safe.exclude(consumed).getTop(this)
+            maxOf(bottom.toInt(), top + gap + ChatHeaderLayout.ActionSize.roundToPx()) + gap
+        } ?: 0
         val bar = subcompose(WorkspaceLayer.Composer, composer).single()
-            .measure(contentLimits.copy(minWidth = 0, minHeight = 0))
+            .measure(contentLimits.copy(minWidth = 0, minHeight = 0,
+                maxHeight = (limits.maxHeight - reservedTop).coerceAtLeast(0)))
         val editorTop = limits.maxHeight - bar.height
         // Keep the reading viewport stationary while handing off to the floating picker
         // and then to the full model browser.

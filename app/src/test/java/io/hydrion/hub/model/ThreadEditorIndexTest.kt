@@ -18,6 +18,36 @@ import org.robolectric.annotation.SQLiteMode
 class ThreadEditorIndexTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun newChatDropsOnlyItsOwnFreshUnsentDraftOnDisk() = runBlocking {
+        val root = temp.newFolder()
+        val history = Conversation(messages = listOf(Message(role = Role.User, text = "Existing turn")))
+        val kept = Draft("Existing reply draft")
+        check(ThreadChatStore(root).write(HistoryChanges().full(SavedWorkspace(
+            history = listOf(history), drafts = mapOf(history.id to kept)))))
+        val store = ThreadChatStore(root)
+        val changes = HistoryChanges()
+        val session = ConversationSession(this, FakeGenerationRepository {}, {
+            check(store.writeChat(changes.full(it)) is ChatWriteResult.Committed)
+        }, threadStore = store)
+        val initial = store.load()
+        session.restore(initial)
+        val pendingId = session.state.value.current.id
+        session.setDraft("Just typed")
+        val beforeNew = ThreadChatStore(root).load()
+        assertEquals(pendingId, beforeNew.unsent?.id)
+        assertEquals(Draft("Just typed"), beforeNew.drafts[pendingId])
+
+        session.newConversation()
+        assertNotEquals(pendingId, session.state.value.current.id)
+        assertEquals(Draft(), session.state.value.draft)
+        assertEquals(initial, ThreadChatStore(root).load())
+        val revision = store.revision.value
+        session.newConversation()
+        assertEquals("A blank editor needs no extra save", revision, store.revision.value)
+        session.openConversation(history.id)
+        assertEquals(kept, session.state.value.draft)
+    }
+
     @Test fun conflictingUnsentDraftRollsBackAndTheSameWindowCanThenSendAndDeleteItsOwnThread() = runBlocking {
         val root = temp.newFolder()
         fun window(): ConversationSession {

@@ -535,6 +535,26 @@ class StickerPreviewTest {
         assertTrue(chat.list("A").isEmpty())
     }
 
+    @Test fun openStagingMenuDoesNotTargetAReplacementAfterRefreshingTheSameShelf() {
+        open(inChat = true)
+        menu("sticker-candidate-0")
+        val peer = chat
+        val item = items.first()
+        assertTrue(peer.toggle("A", item).removed)
+        assertTrue(peer.toggle("A", item).added)
+        // A local operation refreshes the underlying grid while this menu is still open.
+        ui.runOnIdle { vm.addCandidate("A", items[1]) }
+        waitFor("sticker-candidate-1")
+        val revision = vm.shelfRevision
+        tag("sticker-peek-remove").performScrollTo().performClick()
+        ui.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            vm.shelfRevision > revision
+        }
+        assertEquals(items.take(2).map { it.key }, peer.list("A").map { it.key })
+        haptics.expect(listOf(HapticFeedbackType.LongPress, HapticFeedbackType.ContextClick))
+    }
+
     @Test @Config(qualifiers = "zh-rCN-w320dp-h568dp-night-xhdpi")
     fun stagingDetailsCanRemoveOnlyTheCandidateNotItsLibraryOriginal() {
         open(inChat = true)

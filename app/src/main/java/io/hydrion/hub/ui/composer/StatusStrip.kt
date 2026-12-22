@@ -189,10 +189,10 @@ internal fun HeaderStatus(name: String?, ready: Boolean?, connection: Connection
                     .testTag("status-environment").target(0).semantics {
                         contentDescription = "$work, $label"
                         if (status != null) stateDescription = status
-                    }.padding(end = halfGap))
+                    }.padding(end = halfGap), dotHalo = false)
             ConnectionLabel(connection, caption, Modifier.weight(1f).widthIn(min = linkWidth + allowance).testTag("status-network")
                 .target(1).semantics { contentDescription = "$network, ${connection.mode}"; stateDescription = link }
-                .padding(start = halfGap))
+                .padding(start = halfGap), dotHalo = false)
         }
     }
 }

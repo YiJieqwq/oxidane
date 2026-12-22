@@ -92,8 +92,8 @@ internal fun rememberLibraryBatch(thread: String): MutableState<LibraryBatch> {
     val batchSaver = remember(thread) {
         listSaver<LibraryBatch, String>(
             save = { if (it.active) listOf(thread, it.removing.toString()) + it.keys else emptyList() },
-            restore = { saved -> saved.takeIf { it.firstOrNull() == thread }?.let {
-                LibraryBatch(true, it.drop(2), it.getOrNull(1).toBoolean())
+            restore = { saved -> saved.takeIf { it.firstOrNull() == thread }?.let { values ->
+                values.getOrNull(1)?.toBooleanStrictOrNull()?.let { LibraryBatch(true, values.drop(2), it) }
             } },
         )
     }
@@ -125,7 +125,12 @@ internal fun StickerGridPage(
     val columns = stickerColumns(maxWidth)
     val colors = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
-    val queued = staged.byKey.keys
+    // Save a pending addition by asset. A removal must stay bound to the original shelf row
+    // even if the same sticker is staged again while this panel is being restored.
+    val queued = staged.bySelection.keys
+    fun selectionKey(item: Sticker) = staged.byKey[item.key]?.selectionKey ?: item.key
+    fun eligibleKey(key: String, removing: Boolean?) =
+        if (key in queued) removing != false else removing != true && key in vm.saved && key !in staged.byKey
     var batch by batchState
     var busy by remember(thread) { mutableStateOf(false) }
     val page = key(thread) { rememberCoroutineScope() }
@@ -133,14 +138,12 @@ internal fun StickerGridPage(
     val mode = batch.removing.takeIf { batch.keys.isNotEmpty() }
     val range = if (batch.active && isCurrent()) drag.preview else null
     val picked = remember(range, batch, vm.saved, queued) {
-        (range ?: batch.keys).filterTo(linkedSetOf()) { key ->
-            key in vm.saved && (mode == null || (key in queued) == mode)
-        }
+        (range ?: batch.keys).filterTo(linkedSetOf()) { eligibleKey(it, mode) }
     }
     val removing = picked.firstOrNull()?.let(queued::contains)
     LaunchedEffect(vm.saved, queued, vm.loadingLibrary, ready) {
         if (ready && !vm.loadingLibrary && batch.active) {
-            batch = batch.copy(keys = batch.keys.filter { it in vm.saved && (it in queued) == batch.removing })
+            batch = batch.copy(keys = batch.keys.filter { eligibleKey(it, batch.removing) })
         }
     }
     fun select(key: String) {
@@ -159,7 +162,7 @@ internal fun StickerGridPage(
         fun current() = page.isActive && isCurrent()
         if (!ready || busy || drag.held || !batch.active || batch.keys.isEmpty() || !current()) return
         if (batch.removing) {
-            val entries = batch.keys.map { staged.byKey[it] ?: return }
+            val entries = batch.keys.map { staged.bySelection[it] ?: return }
             busy = true
             remove(entries) { success ->
                 busy = false
@@ -167,7 +170,7 @@ internal fun StickerGridPage(
             }
             return
         }
-        val items = batch.keys.filterNot(queued::contains).mapNotNull(vm.saved::get)
+        val items = batch.keys.filterNot(staged.byKey::containsKey).mapNotNull(vm.saved::get)
         if (items.isEmpty()) return
         busy = true
         vm.addCandidates(thread, items, ::current) { added ->
@@ -176,7 +179,7 @@ internal fun StickerGridPage(
                 batch = LibraryBatch()
                 if (current()) {
                     if (added.isNotEmpty()) haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                    openChat(added)
+                    openChat(added.map { it.selectionKey })
                 }
             }
         }
@@ -298,7 +301,7 @@ internal fun StickerGridPage(
                     buildList<String?> {
                         for (shelf in shelves) if (shelf.items.isNotEmpty()) {
                             add(null)
-                            for (item in shelf.items) add(item.key.takeIf { mode == null || (it in queued) == mode })
+                            for (item in shelf.items) add(selectionKey(item).takeIf { mode == null || (it in queued) == mode })
                         }
                     }
                 }
@@ -323,8 +326,9 @@ internal fun StickerGridPage(
                     items(shelf.items.size, key = { "${shelf.id}-${shelf.items[it].key}" }) { index ->
                         val item = shelf.items[index]
                         val tag = if (pos == current) "sticker-saved-$index" else "sticker-saved-$pos-$index"
-                        val added = item.key in queued
-                        val checked = item.key in picked
+                        val key = selectionKey(item)
+                        val added = key in queued
+                        val checked = key in picked
                         val eligible = removing == null || removing == added
                         val hint = stringResource(if (added) R.string.sticker_unqueue else R.string.sticker_queue)
                         val shape = RoundedCornerShape(12.dp)
@@ -332,7 +336,7 @@ internal fun StickerGridPage(
                             .border(1.dp, colors.primary.copy(.55f), shape) else Modifier
                         val input = if (batch.active) {
                             Modifier.toggleable(checked, enabled = ready && !busy && eligible, role = Role.Checkbox) {
-                                if (batch.active && !busy && eligible && isCurrent()) select(item.key)
+                                if (batch.active && !busy && eligible && isCurrent()) select(key)
                             }
                         } else Modifier.stickerPreviewKey(item, onClick = {
                             if (!batch.active && !busy && isCurrent()) queue(item)

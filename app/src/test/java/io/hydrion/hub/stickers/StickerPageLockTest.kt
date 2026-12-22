@@ -175,6 +175,55 @@ class StickerPageLockTest {
         checkCommitted()
     }
 
+    @Test fun stagingConflictKeepsOnlyTheUnchangedPickUntilTheReplacementIsSelectedAgain() {
+        prepare()
+        tap("sticker-batch-apply")
+        await { dock.tab == StickerTab.Chat && visible("sticker-selection-count") }
+        tag("sticker-selection-count").assertTextEquals("2/2")
+        val peer = book
+        assertTrue(peer.toggle(thread, original[1]).removed)
+        assertTrue(peer.toggle(thread, original[1]).added)
+        val revision = vm.shelfRevision
+        tap("sticker-unqueue")
+        await { vm.shelfRevision > revision }
+        checkCommitted()
+        await { ui.onAllNodes(hasTestTag("sticker-selection-count") and hasText("1/2"), true)
+            .fetchSemanticsNodes().isNotEmpty() }
+        tag("sticker-candidate-0").assertIsOn()
+        tag("sticker-candidate-1").assertIsOff()
+        // The conflict notice temporarily covers the top-row controls.
+        ui.mainClock.advanceTimeBy(4100)
+        tap("sticker-candidate-1").assertIsOn()
+        tag("sticker-selection-count").assertTextEquals("2/2")
+        tap("sticker-unqueue")
+        await { visible("sticker-chat-browse") }
+        assertTrue(book.list(thread).isEmpty())
+    }
+
+    @Test fun restoredLibraryRemovalDoesNotSelectReaddedStickers() {
+        prepare()
+        tap("sticker-batch-apply")
+        await { dock.tab == StickerTab.Chat && visible("sticker-chat-cancel") }
+        tap("sticker-chat-cancel")
+        tap("sticker-tab-Stickers")
+        await { dock.tab == StickerTab.Stickers && visible("sticker-library-multi") }
+        tap("sticker-library-multi")
+        tap("sticker-saved-0").assertIsOn()
+        tap("sticker-saved-1").assertIsOn()
+        tag("sticker-batch-apply").assertIsEnabled()
+        val peer = book
+        assertTrue(peer.removeSelection(thread, peer.list(thread)))
+        assertEquals(2, peer.addAll(thread, original.take(2)))
+        restoreContent()
+        await { visible("queued-sticker-saved-0") && visible("queued-sticker-saved-1") }
+        tag("sticker-saved-0").assertIsOff()
+        tag("sticker-saved-1").assertIsOff()
+        tag("sticker-batch-apply").assertIsNotEnabled()
+        checkCommitted()
+        tap("sticker-saved-0").assertIsOn()
+        tag("sticker-batch-apply").assertIsEnabled()
+    }
+
     private fun duringAutomaticChange(reenter: Boolean) {
         prepare()
         val revision = vm.shelfRevision

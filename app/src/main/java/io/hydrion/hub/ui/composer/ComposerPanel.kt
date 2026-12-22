@@ -77,7 +77,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal val ColorScheme.darkChatPanel: Boolean
-    @Composable get() = LocalMessageStyle.current.tone == MessageTone.Dark && onSurface.luminance() > surfaceContainerHigh.luminance()
+    @Composable get() = LocalMessageStyle.current.tone == MessageTone.Dark && isDarkComposer
 
 private class PanelPull(val clock: () -> PanelTravelClock?, val requested: () -> Boolean) {
     fun progress() = clock()?.contentProgress ?: 0f

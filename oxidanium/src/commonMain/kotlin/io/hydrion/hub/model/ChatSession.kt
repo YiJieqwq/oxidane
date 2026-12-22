@@ -130,15 +130,16 @@ abstract class ChatSession(
     private fun recentOrNew(assistantId: String, history: List<Conversation> = screen.history): Conversation =
         history.firstOrNull { !it.archived && it.assistantId == assistantId } ?: parked[assistantId] ?: newChat(assistantId)
 
+    private fun keepsPending(item: Conversation, includeUnsent: Boolean = false): Boolean =
+        item.hasToolPanelSettings || (durableThreads || hasSeveral || includeUnsent || item.id == restoredUnsentId) &&
+            (item.id in drafts || item.id == restoredUnsentId || (hasSeveral && item.mode != Mode.Chat))
+
     fun snapshot(includeUnsent: Boolean = false): SavedWorkspace {
         val history = screen.history
         val savedDrafts = history.mapNotNull { item -> drafts[item.id]?.let { item.id to it } }.toMap().toMutableMap()
         val emptyThreads = parked.toMutableMap()
         if (!screen.modeLocked) emptyThreads[owner] = screen.current
-        val pending = emptyThreads.values.filter { item ->
-            item.hasToolPanelSettings || (durableThreads || hasSeveral || includeUnsent || item.id == restoredUnsentId) &&
-                (item.id in drafts || item.id == restoredUnsentId || (hasSeveral && item.mode != Mode.Chat))
-        }
+        val pending = emptyThreads.values.filter { keepsPending(it, includeUnsent) }
         pending.forEach { savedDrafts[it.id] = drafts[it.id] ?: Draft() }
         val resume = if (durableThreads || hasSeveral || includeUnsent || pending.isNotEmpty()) history.filter { lastThreads[it.assistantId] == it.id }
             .associate { it.assistantId to it.id } else emptyMap()
@@ -332,13 +333,16 @@ abstract class ChatSession(
     }
 
     fun newConversation() {
-        val discardStickerDraft = !screen.modeLocked && screen.draft.stickers.isNotEmpty()
-        if (!screen.modeLocked) drafts.remove(screen.current.id)
-        val discardRetained = !screen.modeLocked && screen.current.id == restoredUnsentId
-        if (discardRetained) restoredUnsentId = null
+        // Even a newly typed draft can already be on disk. Check before removing its evidence.
+        val current = screen.current.takeUnless { screen.modeLocked }
+        val discardPending = current != null && keepsPending(current)
+        if (current != null) {
+            drafts.remove(current.id)
+            if (current.id == restoredUnsentId) restoredUnsentId = null
+        }
         val pending = parked[owner]
         choose(pending ?: newChat(owner))
-        if (hasSeveral || discardRetained || discardStickerDraft || pending != null) save()
+        if (hasSeveral || discardPending || pending != null) save()
     }
 
     fun openConversation(id: String) {

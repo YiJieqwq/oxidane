@@ -43,9 +43,9 @@ internal fun assertFlatChatEdges(frame: Bitmap, bounds: IntRect, name: String, x
     }
 }
 
-internal fun assertHeaderGlassTint(face: Int, name: String, identity: Boolean = false) {
+internal fun assertHeaderGlassTint(face: Int, name: String) {
     val tint = Color.blue(face) - Color.red(face)
-    val role = if (identity) 9 else 12 // surfaceContainerHigh / secondaryContainer on the neutral canvas
+    val role = 9 // All three header capsules use surfaceContainerHigh over the same neutral canvas.
     assertTrue("$name M3 header over neutral content, B-R=$tint", abs(tint - role) <= 2)
 }
 

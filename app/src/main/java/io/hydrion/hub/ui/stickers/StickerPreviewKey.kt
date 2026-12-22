@@ -152,6 +152,8 @@ internal fun StickerPreviewWindow(content: @Composable () -> Unit) {
         }
         if (active != null) {
             val host = active.host
+            // The menu must remove the row that was previewed, even after a shelf refresh.
+            val remove = remember(active) { host.remove.value }
             val haptic by rememberUpdatedState(LocalHapticFeedback.current)
             LaunchedEffect(active, menu, window.overSticker) {
                 if (!menu) {
@@ -188,7 +190,7 @@ internal fun StickerPreviewWindow(content: @Composable () -> Unit) {
                         { select(stage) }
                     },
                     viewPack = { select { host.viewPack.value(active.item) } },
-                    remove = { select { host.remove.value(active.item) } },
+                    remove = { select { remove(active.item) } },
                 )
             }
         }

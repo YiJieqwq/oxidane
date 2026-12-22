@@ -27,11 +27,13 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.hydrion.hub.R
 import io.hydrion.hub.model.ReplyToolCall
+import io.hydrion.hub.ui.VerticalDisclosure
 import io.hydrion.hub.ui.theme.HubShapes
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -103,12 +105,7 @@ internal fun RecordedToolSheet(name: String, status: String, position: String?, 
             }
             item { RecordField(stringResource(R.string.turn_tool_status), status) }
             position?.let { item { RecordField(stringResource(R.string.turn_tool_offset_label), it) } }
-            item { TextButton(onClick = { showRecord = !showRecord }) {
-                Text(stringResource(if (showRecord) R.string.turn_hide_record else R.string.turn_show_record))
-            } }
-            if (showRecord) item { SelectionContainer {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { RawRecord(display) }
-            } }
+            item { RawRecordSection(display, showRecord, 8.dp) { showRecord = !showRecord } }
         }
     }
 }
@@ -153,13 +150,22 @@ private fun CommandRecordSheet(record: RecordedToolDetail.Shell, display: ReplyT
                     item { CommandOutput(record, showStderr) { showStderr = it } }
                     item { RecordField(stringResource(R.string.turn_tool_status), status) }
                     position?.let { item { RecordField(stringResource(R.string.turn_tool_offset_label), it) } }
-                    item { TextButton(onClick = { showRecord = !showRecord }) {
-                        Text(stringResource(if (showRecord) R.string.turn_hide_record else R.string.turn_show_record))
-                    } }
-                    if (showRecord) item { SelectionContainer {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { RawRecord(display) }
-                    } }
+                    item { RawRecordSection(display, showRecord, 12.dp) { showRecord = !showRecord } }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RawRecordSection(display: ReplyToolCall, expanded: Boolean, gap: Dp, toggle: () -> Unit) {
+    Column {
+        TextButton(onClick = toggle) {
+            Text(stringResource(if (expanded) R.string.turn_hide_record else R.string.turn_show_record))
+        }
+        VerticalDisclosure(expanded) {
+            SelectionContainer {
+                Column(Modifier.padding(top = gap), verticalArrangement = Arrangement.spacedBy(12.dp)) { RawRecord(display) }
             }
         }
     }

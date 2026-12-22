@@ -89,6 +89,8 @@
     <string name="timeline_no_events">事件未记录</string>
     <string name="thread_timeline_empty">暂无回复</string>
     <string name="timeline_rail_navigation">时间轴定位</string>
+    <string name="timeline_rail_move_right">切换到右侧轴</string>
+    <string name="timeline_rail_move_left">切换到左侧轴</string>
     <string name="timeline_rail_first">转到第一轮</string>
     <string name="timeline_rail_last">转到最后一轮</string>
     <string name="thread_data_unavailable">会话数据管理暂不可用</string>

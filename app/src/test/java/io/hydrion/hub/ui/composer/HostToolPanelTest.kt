@@ -165,8 +165,12 @@ class HostToolPanelTest {
         val field = hasSetTextAction() and hasText(label(R.string.runtime_name))
         screen.onNode(field).performTextReplacement(name)
         screen.onNode(hasText(label(R.string.settings_save)) and hasClickAction()).performScrollTo().performClick()
-        awaitUi { screen.onAllNodes(field).fetchSemanticsNodes().isEmpty() }
-        waitForText(name)
+        // A disabled editor can still expose the typed name while the catalog is saving.
+        // Wait for the saved row in the catalog, not the text inside the sheet.
+        val row = hasText(name) and hasAnyAncestor(hasScrollToIndexAction()) and hasClickAction() and isEnabled()
+        awaitUi { screen.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
+        screen.onNode(row).assertIsDisplayed()
+        screen.onNode(field).assertDoesNotExist()
     }
 
     @Test @Config(qualifiers = "zh-rCN-w407dp-h915dp")
@@ -392,7 +396,7 @@ class HostToolPanelTest {
         waitForText(label(R.string.container_add))
         screen.onNode(hasText(label(R.string.container_add)) and hasClickAction()).performClick()
         saveRuntimeName("Fixture container")
-        screen.onNodeWithContentDescription(label(R.string.env_add)).performClick()
+        screen.onNodeWithContentDescription(label(R.string.env_add)).assertIsDisplayed().assertIsEnabled().performClick()
         saveRuntimeName("Fixture environment")
         screen.onNode(hasContentDescription(label(R.string.settings_back)) and hasAnyAncestor(isDialog())).performClick()
         tap("Environment")

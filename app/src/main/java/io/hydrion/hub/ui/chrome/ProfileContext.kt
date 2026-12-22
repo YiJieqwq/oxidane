@@ -2,7 +2,6 @@ package io.hydrion.hub.ui.chrome
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -17,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.hydrion.hub.R
+import io.hydrion.hub.ui.VerticalDisclosure
 import io.hydrion.hub.ui.messages.ContextBar
 import io.hydrion.hub.ui.messages.UsageBand
 
@@ -38,7 +39,6 @@ internal fun ProfileContext(
     val parts = usage.profileParts
     val share = usage.share(usage.tokens)
     var details by remember(threadId) { mutableStateOf(false) }
-    var managing by remember(threadId) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().testTag("thread-context").clip(MaterialTheme.shapes.small)
         .clickable(role = Role.Button) { details = !details }.disclosureState(details).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -65,7 +65,7 @@ internal fun ProfileContext(
             ContextBar(bands, "context-segments")
         }
     }
-    AnimatedVisibility(details) {
+    VerticalDisclosure(details) {
         Column {
             ContextPartRows(usage, parts, numbers, compact = true)
             // Readable local text is separate from the model's input.
@@ -76,20 +76,7 @@ internal fun ProfileContext(
         }
     }
     Spacer(Modifier.height(8.dp))
-    ContextDisclosure(managing) { managing = !managing }
-    AnimatedVisibility(managing) {
-        Column {
-            ContextOption("auto", R.string.profile_auto_compress, R.drawable.ic_context_sparkle) {
-                Switch(checked = false, enabled = false, onCheckedChange = null)
-            }
-            ContextOption("compress", R.string.profile_compress_now, R.drawable.ic_context_compress) {
-                Icon(painterResource(R.drawable.lucide_ellipsis), null, Modifier.size(18.dp))
-            }
-            ContextOption("history", R.string.profile_compression_history, R.drawable.ic_context_history)
-            ContextOption("images", R.string.profile_image_context, R.drawable.lucide_image)
-            ContextOption("clear", R.string.profile_clear, R.drawable.ic_context_eraser) {}
-        }
-    }
+    ContextManagementCard(threadId)
 }
 
 @Composable
@@ -108,21 +95,38 @@ private fun ContextChevron(expanded: Boolean) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ContextDisclosure(expanded: Boolean, toggle: () -> Unit) {
+private fun ContextManagementCard(threadId: String) {
+    var expanded by remember(threadId) { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val fill by animateColorAsState(if (expanded) colors.secondaryContainer else colors.surfaceContainerHighest,
         motion.fastEffectsSpec(), label = "Context fill")
     val ink by animateColorAsState(if (expanded) colors.onSecondaryContainer else colors.onSurface,
         motion.fastEffectsSpec(), label = "Context ink")
-    FilledTonalButton(toggle, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        .testTag("profile-manage-context").disclosureState(expanded),
-        shapes = ButtonDefaults.shapes(MaterialTheme.shapes.large, MaterialTheme.shapes.small),
-        colors = ButtonDefaults.filledTonalButtonColors(containerColor = fill, contentColor = ink),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
-        Text(stringResource(R.string.profile_manage), Modifier.weight(1f),
-            style = MaterialTheme.typography.labelLargeEmphasized)
-        ContextChevron(expanded)
+    val inset = 14.dp
+    Column(Modifier.fillMaxWidth().testTag("profile-manage-card").clip(MaterialTheme.shapes.large).background(fill)) {
+        FilledTonalButton({ expanded = !expanded }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .testTag("profile-manage-context").disclosureState(expanded),
+            shapes = ButtonDefaults.shapes(MaterialTheme.shapes.large, MaterialTheme.shapes.small),
+            colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color.Transparent, contentColor = ink),
+            contentPadding = PaddingValues(horizontal = inset, vertical = 8.dp)) {
+            Text(stringResource(R.string.profile_manage), Modifier.weight(1f),
+                style = MaterialTheme.typography.labelLargeEmphasized)
+            ContextChevron(expanded)
+        }
+        VerticalDisclosure(expanded) {
+            Column(Modifier.padding(start = inset, top = 1.dp, end = inset, bottom = 6.dp)) {
+                ContextOption("auto", R.string.profile_auto_compress, R.drawable.ic_context_sparkle) {
+                    Switch(checked = false, enabled = false, onCheckedChange = null)
+                }
+                ContextOption("compress", R.string.profile_compress_now, R.drawable.ic_context_compress) {
+                    Icon(painterResource(R.drawable.lucide_ellipsis), null, Modifier.size(18.dp))
+                }
+                ContextOption("history", R.string.profile_compression_history, R.drawable.ic_context_history)
+                ContextOption("images", R.string.profile_image_context, R.drawable.lucide_image)
+                ContextOption("clear", R.string.profile_clear, R.drawable.ic_context_eraser) {}
+            }
+        }
     }
 }
 
@@ -133,8 +137,8 @@ private fun ContextOption(
 ) {
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface.copy(alpha = .45f)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("profile-context-" + name)
-            .semantics(mergeDescendants = true) { disabled() }, verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            .semantics(mergeDescendants = true) { disabled() }.padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(painterResource(icon), null, Modifier.size(19.dp))
             Text(stringResource(title), Modifier.weight(1f), fontSize = 14.sp, lineHeight = 19.sp)
             end()

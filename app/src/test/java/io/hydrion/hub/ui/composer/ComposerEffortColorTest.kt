@@ -90,6 +90,7 @@ class ComposerEffortColorTest {
         val style = suffix.style()
         assertEquals(level, expected[index], style.color)
         val modelStyle = source("Atlas").style()
+        assertEquals("Effort highlighting never tints the model name", Color.White, modelStyle.color)
         assertEquals(14.sp, modelStyle.fontSize)
         assertEquals(FontWeight.Medium, modelStyle.fontWeight)
         assertEquals(modelStyle.fontSize, style.fontSize)

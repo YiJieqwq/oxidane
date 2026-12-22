@@ -36,9 +36,11 @@ import io.hydrion.hub.ui.LocalSearchHitReveal
 import io.hydrion.hub.ui.SearchHitReveal
 import io.hydrion.hub.ui.LocalConversationReading
 import io.hydrion.hub.ui.LocalThreadPageSearch
+import io.hydrion.hub.ui.LocalTimelinePreviewTotal
 import io.hydrion.hub.ui.LocalTimelineBars
 import io.hydrion.hub.ui.PageSearchItem
 import io.hydrion.hub.ui.SearchHitViewport
+import io.hydrion.hub.ui.messages.EdgeFadeStyle
 import io.hydrion.hub.ui.messages.chatEdgeFades
 import io.hydrion.hub.ui.readingKey
 import java.time.ZoneId
@@ -52,7 +54,7 @@ internal data class RecordedPage(val at: Long, val first: String?, val last: Str
 
 private data class RailSearch(val needle: String, val visit: Int, val items: List<PageSearchItem>)
 private data class RailBookmark(val page: RecordedPage, val index: Int, val offset: Int, val pin: String?,
-    val reading: String?, val search: RailSearch?, val track: PaddingValues)
+    val reading: String?, val search: RailSearch?, val track: PaddingValues, val previewing: State<Boolean>)
 
 private val topReadingGap = 8.dp
 private val bottomReadingGap = 20.dp
@@ -158,9 +160,12 @@ internal fun TurnPageList(thread: String, read: suspend (RecordedPage?, Long, Re
             val layout = list.layoutInfo
             val position = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
             val viewport = Triple(layout.viewportSize.height, layout.beforeContentPadding, layout.afterContentPadding)
-            Triple(list.readingKey(preferWhole = true), position, viewport)
+            // A slow page swipe can settle after the list's last layout. Observe that
+            // transition too, so the first rail gesture starts at the measured turn.
+            val key = if (reading.timelineAtRest()) list.readingKey(preferWhole = true) else null
+            Triple(key, position, viewport)
         }.collect { (key, position, viewport) ->
-            if (key != null && reading.timelineAtRest() && bookmark == null) {
+            if (key != null && bookmark == null) {
                 if (lastVisible != null && previous != null && position != previous && viewport == previousViewport && pin == null)
                     reading.timelineTurn = key
                 lastVisible = key
@@ -170,6 +175,7 @@ internal fun TurnPageList(thread: String, read: suspend (RecordedPage?, Long, Re
         }
     }
     val search = LocalThreadPageSearch.current
+    val previewTotal = LocalTimelinePreviewTotal.current
     var followMatch by remember(search, search?.needle, search?.visit) { mutableStateOf(true) }
     val releaseFollow by rememberUpdatedState {
         if (bookmark == null) {
@@ -211,7 +217,8 @@ internal fun TurnPageList(thread: String, read: suspend (RecordedPage?, Long, Re
         if (search != null && preserved == null) railSearch = null
         search?.labelsOnly = navigate == null
         search?.scopeThread = thread
-        search?.totalTurns = currentWindow?.totalTurns
+        if (search != null) search.totalTurns = currentWindow?.totalTurns
+        else previewTotal?.invoke(currentWindow?.totalTurns)
         search?.scan = scan
         search?.publish(0, preserved?.items ?: index)
     }
@@ -292,7 +299,8 @@ internal fun TurnPageList(thread: String, read: suspend (RecordedPage?, Long, Re
         Box(Modifier.fillMaxSize()) {
             CompositionLocalProvider(LocalThreadPageSearch provides search.takeUnless { pauseMatch },
                 LocalFollowPageSearch provides (!queryUnchanged && followMatch), LocalSearchHitReveal provides reveal) {
-                LazyColumn(Modifier.fillMaxSize().then(trackManualScroll).testTag("thread-timeline-list").chatEdgeFades(bars, list, background), state = list,
+                LazyColumn(Modifier.fillMaxSize().then(trackManualScroll).testTag("thread-timeline-list")
+                    .chatEdgeFades(bars, list, background, EdgeFadeStyle.Timeline), state = list,
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = readingTop + topReadingGap, bottom = bottom + bottomReadingGap)) {
                     items(cards, key = { it.turn.id }) { card ->
                         val id = card.turn.id
@@ -306,8 +314,11 @@ internal fun TurnPageList(thread: String, read: suspend (RecordedPage?, Long, Re
                             expandedTurns += id
                         }
                         val current = live(card, expanded, zone)
+                        // Rows scroll behind the floating bars. Hide the entire local spine during
+                        // navigation, including the parts outside the fixed full-thread track.
                         RecordedTurnRow(current, expanded, version, first = id == window?.first, last = id == window?.last,
-                            showRecordedStatus = true, onSelect = { version = card.generations[it] }) {
+                            showRecordedStatus = true, showRail = bookmark?.previewing?.value != true,
+                            onSelect = { version = card.generations[it] }) {
                             expandedTurns = if (id in expandedTurns) expandedTurns - id else expandedTurns + id
                         }
                     }
@@ -329,9 +340,9 @@ internal fun TurnPageList(thread: String, read: suspend (RecordedPage?, Long, Re
                 }
                 val track = bookmark?.track ?: restingTrack
                 RecordedRailNavigator(thread, page, zone, pin ?: lastVisible, requireNotNull(page.reader),
-                    expandedTurns, track, begin = {
+                    expandedTurns, track, begin = { previewing ->
                         bookmark = RailBookmark(page, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset,
-                            pin, reading?.timelineTurn, railSearch, track)
+                            pin, reading?.timelineTurn, railSearch, track, previewing)
                         if (search != null && search.needle.isNotEmpty())
                             railSearch = RailSearch(search.needle, search.visit, preserved?.items ?: index)
                     }, seek = { id ->

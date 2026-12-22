@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.hydrion.hub.ui.ChatReadingAnchor
 import io.hydrion.hub.ui.LocalConversationReading
+import io.hydrion.hub.ui.VerticalDisclosure
 import io.hydrion.hub.ui.readingKey
 import io.hydrion.hub.model.*
 import io.hydrion.hub.R
@@ -104,6 +105,8 @@ fun MessageList(
     floatingBars: PaddingValues = PaddingValues(0.dp),
     composerBoundsInWindow: () -> IntRect? = { null },
     previewJumps: Flow<String> = emptyFlow(),
+    headerBottomGap: Dp = 0.dp,
+    stickerSource: Modifier? = null,
 ) {
     val messages = state.current.messages
     LaunchedEffect(state.current.id, messages) { vm.translations.retain(state.current.id, messages) }
@@ -191,11 +194,15 @@ fun MessageList(
     var actionSheet by rememberSaveable(state.current.id) { mutableStateOf<TurnSheet?>(null) }
     val open: (Message, TurnSheet) -> Unit = { target, sheet -> actionOwner = target.id; actionSheet = sheet }
     MessageCanvas(LocalMessageStyle.current, modifier.fillMaxSize(), chat = state.current.mode == Mode.Chat) {
+        // Capture the list before the edge fades. Include the canvas colour in the gaps between messages.
+        val transcript = stickerSource?.background(MaterialTheme.colorScheme.background) ?: Modifier
         val edges = if (state.current.mode == Mode.Chat) {
-            Modifier.chatEdgeFades(floatingBars, list, MaterialTheme.colorScheme.background, composerBoundsInWindow)
+            Modifier.chatEdgeFades(floatingBars, list, MaterialTheme.colorScheme.background,
+                EdgeFadeStyle.Chat, headerBottomGap, composerBoundsInWindow)
         } else Modifier
         LazyColumn(
-            state = list, modifier = Modifier.fillMaxSize().testTag("message-timeline").then(edges), contentPadding = padding,
+            state = list, modifier = Modifier.fillMaxSize().testTag("message-timeline").then(edges).then(transcript),
+            contentPadding = padding,
             verticalArrangement = Arrangement.spacedBy(if (state.current.mode == Mode.Chat) 24.dp else 14.dp)
         ) {
             itemsIndexed(messages, key = { _, msg -> msg.id }, contentType = { _, msg -> msg.role }) { _, msg ->
@@ -228,23 +235,27 @@ fun MessageList(
 }
 
 @Composable
-internal fun Modifier.chatEdgeFades(bars: PaddingValues, list: LazyListState, background: Color,
-    composerBoundsInWindow: () -> IntRect? = { null }): Modifier {
+internal fun Modifier.chatEdgeFades(
+    bars: PaddingValues, list: LazyListState, background: Color, style: EdgeFadeStyle,
+    headerBottomGap: Dp = 0.dp, composerBoundsInWindow: () -> IntRect? = { null },
+): Modifier {
     val origin = remember { mutableStateOf<IntOffset?>(null) }
     val brushes = remember(background) { ChatEdgeBrushes(background) }
     return this.onGloballyPositioned { origin.value = it.positionInWindow().round() }
-        .chatEdgeFades(bars, brushes, list, origin, composerBoundsInWindow)
+        .chatEdgeFades(bars, brushes, list, origin, style, headerBottomGap, composerBoundsInWindow)
 }
 
 private fun Modifier.chatEdgeFades(
     bars: PaddingValues, brushes: ChatEdgeBrushes, list: LazyListState, origin: State<IntOffset?>,
-    composerBoundsInWindow: () -> IntRect?,
+    style: EdgeFadeStyle, headerBottomGap: Dp, composerBoundsInWindow: () -> IntRect?,
 ) = drawWithCache {
     val capsule = origin.value?.let { offset -> composerBoundsInWindow()?.translate(-offset) }
         ?.takeIf { it.right > 0 && it.left < size.width }
+    // Scaffold includes the transparent padding below the last visible header control.
+    val headerEdge = bars.calculateTopPadding().toPx() - headerBottomGap.roundToPx()
     val bands = chatFadeBands(
-        size.height, bars.calculateTopPadding().toPx(), bars.calculateBottomPadding().toPx(),
-        capsule?.top?.toFloat(), capsule?.bottom?.toFloat(), density, floatingPills = true,
+        size.height, headerEdge, bars.calculateBottomPadding().toPx(),
+        capsule?.top?.toFloat(), capsule?.bottom?.toFloat(), density, style,
     )
     val bottomStart = size.height - bands.bottomLength
     val reveal = ChatEdgeFade.ScrollRevealDp.dp.toPx()
@@ -507,9 +518,11 @@ internal fun Thought(msg: Message, query: String, expanded: Boolean, onToggle: (
                 Text("思考过程", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                 Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, Modifier.size(18.dp))
             }
-            if (expanded) SelectionContainer {
-                Text(highlighted(msg.thought, query), Modifier.padding(start = 13.dp, end = 13.dp, bottom = 12.dp),
-                    style = MaterialTheme.typography.bodySmall)
+            VerticalDisclosure(expanded) {
+                SelectionContainer {
+                    Text(highlighted(msg.thought, query), Modifier.padding(start = 13.dp, end = 13.dp, bottom = 12.dp),
+                        style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
     }

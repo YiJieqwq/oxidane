@@ -30,6 +30,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.hydrion.hub.R
+import io.hydrion.hub.ui.VerticalDisclosure
 import io.hydrion.hub.ui.theme.HubShapes
 import io.hydrion.hub.ui.theme.capsuleEdge
 import io.hydrion.hub.provider.Header
@@ -128,19 +129,21 @@ fun MessageStyleSettings(onBack: () -> Unit) {
                         ColorRow(part, part.read(card), expanded = active, onClick = if (editable) {
                             { editing = if (active) null else part }
                         } else null)
-                        if (active) key(assistant, tone, part) {
-                            val defaults = defaultMessagePalette(tone)
-                            val initial = if (assistant) defaults.assistant else defaults.user
-                            HexColorEditor(part, part.read(card), part.read(initial)) { hex ->
-                                store.update { current ->
-                                    val palette = if (tone == MessageTone.Dark) current.dark else current.light
-                                    val changed = if (assistant) palette.copy(assistant = part.write(palette.assistant, hex))
-                                        else {
-                                            val user = if (current.tone == tone && current.usesAutomaticUserTint)
-                                                palette.user.copy(background = card.background) else palette.user
-                                            palette.copy(user = part.write(user, hex))
-                                        }
-                                    current.withPalette(tone, changed, userSelected = !assistant)
+                        key(assistant, tone, part) {
+                            VerticalDisclosure(active) {
+                                val defaults = defaultMessagePalette(tone)
+                                val initial = if (assistant) defaults.assistant else defaults.user
+                                HexColorEditor(part, part.read(card), part.read(initial), enabled = active) { hex ->
+                                    store.update { current ->
+                                        val palette = if (tone == MessageTone.Dark) current.dark else current.light
+                                        val changed = if (assistant) palette.copy(assistant = part.write(palette.assistant, hex))
+                                            else {
+                                                val user = if (current.tone == tone && current.usesAutomaticUserTint)
+                                                    palette.user.copy(background = card.background) else palette.user
+                                                palette.copy(user = part.write(user, hex))
+                                            }
+                                        current.withPalette(tone, changed, userSelected = !assistant)
+                                    }
                                 }
                             }
                         }

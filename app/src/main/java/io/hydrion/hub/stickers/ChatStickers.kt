@@ -33,6 +33,9 @@ internal data class ChatSticker(
 
     internal fun matchesRow(current: ChatSticker?) =
         current != null && this == current && source != null && source == current.source
+
+    // Used for saved selections only. The library UUID alone survives removal and re-staging.
+    internal val selectionKey: String get() = with(checkNotNull(source)) { "$id:$row:${sheet.orEmpty()}:$grant" }
 }
 
 /** The PNG and table stay in their saved order. Local asset keys are for resolving codes only. */
@@ -111,7 +114,20 @@ internal class ChatStickerStore(
                     db.resetLegacyAtlases(library)
                     db.version = 4
                 }
-                check(db.version == 4)
+                if (db.version == 4) {
+                    // A plain ROWID can be reused as soon as the last candidate is removed.
+                    // Keep every live row number and page reference, then never reuse one.
+                    db.execSQL("""CREATE TABLE next_candidate(seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                        thread TEXT NOT NULL, sticker TEXT NOT NULL REFERENCES sticker(uuid),
+                        sheet TEXT REFERENCES sheet(id) ON DELETE SET NULL, UNIQUE(thread,sticker))""")
+                    db.execSQL("""INSERT INTO next_candidate(seq,thread,sticker,sheet)
+                        SELECT seq,thread,sticker,sheet FROM candidate""")
+                    db.execSQL("DROP TABLE candidate")
+                    db.execSQL("ALTER TABLE next_candidate RENAME TO candidate")
+                    db.execSQL("CREATE INDEX candidate_sheet ON candidate(sheet)")
+                    db.version = 5
+                }
+                check(db.version == 5)
                 db.block()
             }
         }
@@ -120,23 +136,27 @@ internal class ChatStickerStore(
         addAll(thread, listOf(item))
     }
 
-    fun addAll(thread: String, items: List<Sticker>): Int = stageNew(thread, items).size
-
-    /** Selection must follow the actual inserts, even if another window
-     * staged part of this batch after the grid was drawn. */
-    fun stageNew(thread: String, items: List<Sticker>): List<String> = change(thread) { address ->
+    fun addAll(thread: String, items: List<Sticker>): Int = change(thread) { address ->
         require(thread.isNotBlank())
-        stage(address, items)
+        stage(address, items).size
+    }
+
+    /** Auto-select only this transaction's inserts. A later read by asset alone
+     * could pick up another window's replacement before the staging tab opens. */
+    fun stageNew(thread: String, items: List<Sticker>): List<ChatSticker> = change(thread) { address ->
+        require(thread.isNotBlank())
+        val added = stage(address, items).toHashSet()
+        if (added.isEmpty()) emptyList() else entries(address).filter { it.key in added }
     }
 
     // Read the committed row under the same transaction as the change. Two rapid
     // taps may arrive before the panel has observed the result of the first.
     fun toggle(thread: String, item: Sticker): ToggleResult = change(thread) { address ->
         require(thread.isNotBlank())
-        val current = query("""SELECT s.uuid,p.uuid,s.asset,s.zone,s.slot,c.sheet,g.sheet IS NOT NULL
+        val current = query("""SELECT s.uuid,p.uuid,s.asset,s.zone,s.slot,c.sheet,coalesce(g.seq,0),c.seq
             FROM candidate c JOIN sticker s ON s.uuid=c.sticker JOIN pack p ON p.zone=s.zone
             LEFT JOIN sheet_grant g ON g.sheet=c.sheet WHERE c.thread=? AND s.asset=?""",
-            address, item.key).use { if (it.moveToFirst()) it.entry(it.getInt(6) != 0) else null }
+            address, item.key).use { if (it.moveToFirst()) it.observedEntry(address) else null }
         when {
             current == null -> ToggleResult(added = stage(address, listOf(item)).isNotEmpty())
             current.sheet != null -> ToggleResult(confirm = current)
@@ -161,17 +181,17 @@ internal class ChatStickerStore(
     private fun Cursor.entry(enabled: Boolean) = ChatSticker(getString(0), getString(1), getString(2),
         getInt(3), getInt(4), getString(5), enabled)
 
+    private fun Cursor.observedEntry(address: String): ChatSticker {
+        val grant = getLong(6)
+        return entry(grant != 0L).observedIn(address, getLong(7), grant)
+    }
+
     private fun SQLiteDatabase.entries(address: String): List<ChatSticker> =
         query("""SELECT s.uuid,p.uuid,s.asset,s.zone,s.slot,c.sheet,coalesce(g.seq,0),c.seq FROM candidate c
             JOIN sticker s ON c.sticker=s.uuid JOIN pack p ON p.zone=s.zone
             LEFT JOIN sheet a ON a.id=c.sheet AND a.thread=c.thread LEFT JOIN sheet_grant g ON g.sheet=a.id
             WHERE c.thread=? ORDER BY c.seq""", address).use { rows ->
-            buildList {
-                while (rows.moveToNext()) {
-                    val grant = rows.getLong(6)
-                    add(rows.entry(grant != 0L).observedIn(address, rows.getLong(7), grant))
-                }
-            }
+            buildList { while (rows.moveToNext()) add(rows.observedEntry(address)) }
         }
 
     fun list(thread: String, inPageOrder: Boolean = false): List<ChatSticker> {
@@ -209,8 +229,8 @@ internal class ChatStickerStore(
             require(batch.isNotEmpty())
             // Consume each exact pending entry once. This also rejects stale or
             // repeated selections across page boundaries before the first write.
-            val pending = entries(address).filterTo(hashSetOf()) { it.sheet == null }
-            require(batch.all { pending.remove(it) })
+            val pending = entries(address).associateByTo(hashMapOf()) { it.id }
+            require(batch.all { it.sheet == null && it.matchesRow(pending.remove(it.id)) })
             val remaining = batch.iterator()
             val ids = pages.map { page ->
                 val id = UUID.randomUUID().toString()

@@ -45,8 +45,9 @@ import kotlin.math.abs
 
 internal val LocalTimelineBars = staticCompositionLocalOf<PaddingValues> { PaddingValues(0.dp) }
 
-/** Page zero is Home even when PagerState's nearest page changes in the middle of a drag. */
-internal val PagerState.chromeFraction get() = (-getOffsetDistanceInPages(0) * 2f - 1f).coerceIn(0f, 1f)
+/** Hold each editor for its outer quarter. Anchor to Home so reversing the drag
+ * retraces the same middle half even when the nearest page changes. */
+internal val PagerState.chromeFraction get() = ((-getOffsetDistanceInPages(0) - .25f) * 2f).coerceIn(0f, 1f)
 internal val PagerState.changingPage get() = isScrollInProgress || currentPageOffsetFraction != 0f
 
 /** Intercept new hit tests over controls without consuming drags from the enclosing pager. */

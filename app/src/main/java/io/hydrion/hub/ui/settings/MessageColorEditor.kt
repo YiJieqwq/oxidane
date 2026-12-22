@@ -69,7 +69,7 @@ internal fun ColorRow(part: ColorPart, hex: String, expanded: Boolean, onClick: 
 }
 
 @Composable
-internal fun HexColorEditor(part: ColorPart, value: String, defaultValue: String, onChange: (String) -> Unit) {
+internal fun HexColorEditor(part: ColorPart, value: String, defaultValue: String, enabled: Boolean, onChange: (String) -> Unit) {
     var input by rememberSaveable { mutableStateOf(value) }
     val normalized = normalizeMessageColor(input)
     val presets = remember(defaultValue) {
@@ -78,6 +78,7 @@ internal fun HexColorEditor(part: ColorPart, value: String, defaultValue: String
     Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
         OutlinedTextField(
             value = input,
+            enabled = enabled,
             onValueChange = { raw ->
                 input = raw
                 normalizeMessageColor(raw)?.let(onChange)
@@ -99,7 +100,7 @@ internal fun HexColorEditor(part: ColorPart, value: String, defaultValue: String
                 val color = preset.messageColor()
                 val active = preset == value
                 Box(
-                    Modifier.size(42.dp).selectable(active, role = Role.RadioButton, onClick = {
+                    Modifier.size(42.dp).selectable(active, enabled = enabled, role = Role.RadioButton, onClick = {
                         input = preset
                         onChange(preset)
                     }).semantics { contentDescription = "使用 $preset" },

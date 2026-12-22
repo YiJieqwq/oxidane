@@ -3,11 +3,15 @@ package io.hydrion.hub.provider
 import androidx.compose.ui.res.stringResource
 import io.hydrion.hub.R
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
@@ -17,12 +21,17 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.hydrion.hub.model.Mode
+import io.hydrion.hub.ui.VerticalDisclosure
+import io.hydrion.hub.ui.disclosureSpec
+import io.hydrion.hub.ui.uiMotionEnabled
 import io.hydrion.hub.ui.theme.HubShapes
 import io.hydrion.hub.ui.theme.IonMark
 import io.hydrion.hub.ui.theme.capsuleEdge
@@ -180,7 +189,12 @@ private fun LocalModelPicker(
                 )
             )
             Spacer(Modifier.height(8.dp))
-            LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
+            val list = rememberLazyListState()
+            val progress = animateFloatAsState(if (showConfigured) 1f else 0f,
+                if (uiMotionEnabled()) disclosureSpec() else snap(), label = "Configured models")
+            val includeConfigured by remember { derivedStateOf { showConfigured || progress.value > 0f } }
+            LazyColumn(Modifier.fillMaxWidth().weight(1f).revealConfiguredModels(list, progress),
+                state = list, contentPadding = PaddingValues(bottom = 16.dp)) {
                 if (choices.available.isNotEmpty()) {
                     item(key = "available-header") {
                         GroupHeader(stringResource(R.string.model_not_added), choices.available.size, showAvailable, { showAvailable = !showAvailable }) {
@@ -188,20 +202,18 @@ private fun LocalModelPicker(
                                 onModelsChange(addLocalModels(provider, choices.available.map { it.id }.toSet()))
                             }) { Text(if (query.isBlank()) stringResource(R.string.model_add_all) else stringResource(R.string.model_add_matches)) }
                         }
-                    }
-                    if (showAvailable) items(choices.available, key = { "available/${it.id}" }) { model ->
-                        ModelLine(model, provider.mode, false) {
-                            IconButton(onClick = { onModelsChange(addLocalModels(provider, setOf(model.id))) }) {
-                                Icon(Icons.Outlined.Add, stringResource(R.string.model_add_named, model.name), tint = colors.primary)
+                        VerticalDisclosure(showAvailable) {
+                            AvailablePresets(choices.available, provider.mode, showAvailable) { model ->
+                                onModelsChange(addLocalModels(provider, setOf(model.id)))
                             }
                         }
                     }
                 }
                 if (choices.configured.isNotEmpty()) {
-                    item(key = "configured-header") {
+                    item(key = ConfiguredHeader) {
                         GroupHeader(stringResource(R.string.model_added), choices.configured.size, showConfigured, { showConfigured = !showConfigured })
                     }
-                    if (showConfigured) items(choices.configured, key = { "configured/${it.id}" }) { model ->
+                    if (includeConfigured) items(choices.configured, key = { "configured/${it.id}" }) { model ->
                         ModelLine(model, provider.mode, model.id in defaultIds) {
                             Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Outlined.Check, stringResource(R.string.model_added_named, model.name), Modifier.size(18.dp), tint = colors.onSurfaceVariant)
@@ -216,6 +228,34 @@ private fun LocalModelPicker(
             }
         }
     }
+}
+
+@Composable
+private fun AvailablePresets(models: List<ProviderModel>, mode: Mode, enabled: Boolean, add: (ProviderModel) -> Unit) {
+    Column {
+        for (model in models) key(model.id) {
+            ModelLine(model, mode, false) {
+                IconButton(enabled = enabled, onClick = { add(model) }) {
+                    Icon(Icons.Outlined.Add, stringResource(R.string.model_add_named, model.name),
+                        tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+    }
+}
+
+private const val ConfiguredHeader = "configured-header"
+
+// This last section can contain a whole imported catalog. Clip its visible portion
+// below the heading so offscreen models keep their lazy composition and scroll keys.
+private fun Modifier.revealConfiguredModels(list: LazyListState, progress: State<Float>) = drawWithContent {
+    val fraction = progress.value
+    if (fraction == 1f) return@drawWithContent drawContent()
+    val rows = list.layoutInfo.visibleItemsInfo
+    val header = rows.find { it.key == ConfiguredHeader } ?: return@drawWithContent drawContent()
+    val top = (header.offset + header.size).coerceAtLeast(0)
+    val bottom = rows.last().let { (it.offset + it.size).coerceAtMost(size.height.toInt()) }
+    clipRect(bottom = top + (bottom - top) * fraction) { this@drawWithContent.drawContent() }
 }
 
 @Composable

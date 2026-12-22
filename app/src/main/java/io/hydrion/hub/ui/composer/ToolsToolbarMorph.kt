@@ -109,7 +109,7 @@ internal fun ToolsToolbarMorph(
         }
         val clear = stringResource(R.string.chat_tools_clear)
         val back = stringResource(if (modelSearch) R.string.chat_picker_back_to_controls else R.string.chat_tools_back)
-        val controlInk = if (darkChat) HubStyle.DarkChatInk else colors.onSurface
+        val controlInk = colors.composerControlInk
         val endpoint = Modifier.align(AbsoluteAlignment.CenterLeft)
         Box(endpoint.absoluteOffset { IntOffset(pose.attachmentX.roundToInt(), 0) }
             .width(slot).height(48.dp).testTag("chat-toolbar-attach-glyph-slot"), contentAlignment = Alignment.Center) {

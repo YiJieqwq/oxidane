@@ -907,6 +907,52 @@ class ContextWindowInteractionTest {
         }
     }
 
+    @Test fun profileDisclosuresKeepRowsFixedAndRevealFromTheTop() {
+        openFixture("Reading")
+        chip().performTouchInput { click() }
+        tag("thread-context-bar").assertIsDisplayed()
+        fun checkMotion(header: String, first: String, next: String) {
+            val toggle = tag(header).assertIsDisplayed()
+            val heading = toggle.fetchSemanticsNode().boundsInRoot
+            fun followingTop() = tag(next).fetchSemanticsNode().positionInRoot.y
+            fun tapAndSample() {
+                toggle.performTouchInput { click() }
+                // Let the subcomposed profile complete its Android layout after each frame.
+                repeat(5) {
+                    screen.mainClock.advanceTimeByFrame()
+                    screen.waitForIdle()
+                }
+            }
+            val closed = followingTop()
+            screen.mainClock.autoAdvance = false
+            try {
+                tapAndSample()
+                toggle.assert(hasStateDescription(screen.activity.getString(R.string.turn_expanded)))
+                val row = tag(first).assertIsDisplayed()
+                val opening = row.fetchSemanticsNode().boundsInRoot
+                val halfway = followingTop()
+                screen.mainClock.advanceTimeBy(400)
+                val opened = followingTop()
+                val resting = row.fetchSemanticsNode().boundsInRoot
+                assertTrue(closed < halfway && halfway < opened)
+                assertEquals(resting.topLeft, opening.topLeft)
+                assertEquals(resting.width, opening.width, 1f)
+                tapAndSample()
+                toggle.assert(hasStateDescription(screen.activity.getString(R.string.turn_collapsed)))
+                val closing = row.fetchSemanticsNode().boundsInRoot
+                assertTrue(followingTop() > closed && followingTop() < opened)
+                assertEquals(resting.topLeft, closing.topLeft)
+                assertEquals(resting.width, closing.width, 1f)
+                assertEquals(heading, toggle.fetchSemanticsNode().boundsInRoot)
+                screen.mainClock.advanceTimeBy(400)
+                row.assertDoesNotExist()
+                assertEquals(closed, followingTop(), 1f)
+            } finally { screen.mainClock.autoAdvance = true }
+        }
+        checkMotion("thread-context", "context-part-Cached", "profile-manage-card")
+        checkMotion("profile-manage-context", "profile-context-auto", "profile-environment")
+    }
+
     @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xxhdpi")
     fun profileShowsTheCurrentThreadsInputAndItsAvailableBreakdown() {
         openFixture("Reading")
@@ -961,6 +1007,22 @@ class ContextWindowInteractionTest {
         manage.assert(expanded)
         rows.last().performScrollTo().assertIsDisplayed()
         navigationFrame("profile-context-management")
+        val card = tag("profile-manage-card").assert(!hasClickAction())
+        val frame = card.fetchSemanticsNode().boundsInWindow.roundToIntRect()
+        val header = manage.fetchSemanticsNode().boundsInWindow.roundToIntRect()
+        val options = rows.map { it.fetchSemanticsNode().boundsInWindow.roundToIntRect() }
+        assertEquals(frame.top, header.top)
+        assertEquals(frame.width, header.width)
+        assertTrue(options.all { it.top >= header.bottom && it.bottom < frame.bottom &&
+            it.left > frame.left && frame.right - it.right == it.left - frame.left })
+        // The gutter belongs to the same surface from the heading through the last option.
+        paintedFrame { image ->
+            val x = (frame.left + options.first().left) / 2
+            val fill = image.getPixel(x, header.center.y)
+            assertNotEquals(image.getPixel(frame.left - 2, header.center.y), fill)
+            assertEquals(fill, image.getPixel(frame.center.x, header.bottom))
+            for (option in options) assertEquals(fill, image.getPixel(x, option.center.y))
+        }
         for (row in rows) {
             row.assertIsNotEnabled().assert(!hasClickAction()).performTouchInput { click() }
             screen.onNode(isDialog()).assertDoesNotExist()
@@ -968,6 +1030,7 @@ class ContextWindowInteractionTest {
         }
         manage.performScrollTo().performTouchInput { click() }
         rows.forEach { it.assertDoesNotExist() }
+        assertEquals(manage.fetchSemanticsNode().boundsInRoot, card.fetchSemanticsNode().boundsInRoot)
         context.assert(collapsed)
         navigationFrame("profile-summary")
         tag("thread-profile").assertIsDisplayed()
@@ -1063,7 +1126,7 @@ class ContextWindowInteractionTest {
         for (name in listOf("profile-back", "profile-more")) {
             val button = tag(name).assertIsDisplayed().fetchSemanticsNode().boundsInWindow.roundToIntRect()
             paintedFrame { image ->
-                assertHeaderGlassTint(image.getPixel(button.center.x, button.top + 5), name, identity = true)
+                assertHeaderGlassTint(image.getPixel(button.center.x, button.top + 5), name)
                 assertFlatChatEdges(image, button, name, density = screen.density.density)
             }
         }
@@ -1829,7 +1892,7 @@ class ContextWindowInteractionTest {
             tag("header-assistant-avatar").assert(hasStateDescription("This request’s input · Server reported · 200 / 1000"))
             child("200").assertDoesNotExist()
             child("Not bound").assertDoesNotExist()
-            val actionInk = 0xFFE6EBF2.toInt()
+            val actionInk = 0xFFF0F2F5.toInt()
             assertEquals(0xFFF0F2F5.toInt(), ink("Reading"))
             for (name in listOf("header-drawer-capsule", "header-actions-capsule")) {
                 checkHeaderButton(name)
@@ -1857,7 +1920,7 @@ class ContextWindowInteractionTest {
                 }
                 for ((name, area) in actionIcons) checkInk(name, area, actionInk)
                 val face = pixels.getPixel(plate.right - 6, plate.center.y)
-                assertHeaderGlassTint(face, "Dark title", identity = true)
+                assertHeaderGlassTint(face, "Dark title")
                 // The gap beside the avatar stays clear of glyphs at mdpi.
                 assertFlatChatEdges(pixels, plate, "Dark title", x = avatar.right + 3, density = screen.density.density)
                 assertGlassEditor(pixels, composer, "Composer")

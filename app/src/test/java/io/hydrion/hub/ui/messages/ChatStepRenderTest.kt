@@ -4,6 +4,9 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.view.WindowManager
 import android.view.inspector.WindowInspector
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -15,6 +18,7 @@ import io.hydrion.hub.R
 import io.hydrion.hub.model.*
 import io.hydrion.hub.provider.CONTEXT_WINDOW_PARAMETER
 import io.hydrion.hub.timeline.PlainChatFixture
+import io.hydrion.hub.ui.theme.HydrionTheme
 import java.io.File
 import java.text.NumberFormat
 import kotlin.math.roundToInt
@@ -123,6 +127,123 @@ class ChatStepRenderTest : PlainChatFixture() {
     private fun shell(slot: Int, title: String, command: String, output: String) =
         ReplyToolCall("workspace_shell", ToolCallState.Completed, 0, slot = slot,
             arguments = JSONObject().put("description", title).put("command", command).toString(), result = output)
+
+    private fun sample(slot: Int) = shell(slot, "Sample $slot", "echo $slot",
+        JSONObject().put("exitCode", 0).put("stdout", "Item $slot").toString())
+
+    @Test @Config(qualifiers = "en-rUS-w407dp-h915dp-night-xhdpi")
+    fun openedFirstToolRoundTripThroughFind() {
+        openShells(List(3, ::sample))
+        fun detail(slot: Int) = screen.onNodeWithTag("step-inline-detail:tool:$slot", useUnmergedTree = true)
+        screen.onNodeWithTag("step-inline-toggle:tool:0").performScrollTo().performClick()
+        detail(0).assertIsDisplayed()
+        screen.onNodeWithTag("header-more").performTouchInput { click() }
+        screen.onNode(hasText(screen.activity.getString(R.string.header_find)) and hasAnyAncestor(isPopup()))
+            .performTouchInput { click() }
+        detail(0).assertIsDisplayed()
+        screen.onNodeWithTag("chat-find-editor").performTextReplacement("workspace_shell")
+        screen.onNodeWithText("1/1").assertIsDisplayed()
+        detail(0).assertIsDisplayed()
+        detail(1).assertDoesNotExist()
+        screen.onNodeWithContentDescription("关闭查找").performTouchInput { click() }
+        detail(0).assertIsDisplayed()
+        detail(1).assertDoesNotExist()
+        detail(2).assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w407dp-h915dp-night-xhdpi")
+    fun toolDetailDoesNotTransferToTheSameSlotOfAnotherReplyVersion() {
+        val question = Message(role = Role.User, text = "Compare two observations.")
+        val previous = Message(role = Role.Assistant, replyTo = question.id, text = "Previous observation.",
+            toolCalls = List(3, ::sample), replySteps = List(3) { ReplyStep.Tool(it, 800) })
+        val current = previous.copy(text = "Current observation.")
+        openChat(Conversation(title = "Sample journal", messages = listOf(question, previous))
+            .appendVersion(previous, current))
+        val fold = screen.onNodeWithTag("steps-fold-control")
+        val detail = screen.onNodeWithTag("step-inline-detail:tool:0", useUnmergedTree = true)
+        fold.performClick()
+        screen.onNodeWithTag("step-inline-toggle:tool:0").performClick()
+        detail.assertIsDisplayed()
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.turn_previous)).performClick()
+        screen.onNodeWithText(previous.text).assertIsDisplayed()
+        fold.performClick()
+        screen.onNodeWithTag("step-inline-toggle:tool:0").assertIsDisplayed()
+        detail.assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w407dp-h915dp-night-xhdpi")
+    fun findUsesTheLastManualChoiceForEachToolEvenWhenTheMatchMoves() = withStepTestMotion(0f) {
+        val calls = listOf(sample(0), sample(1).copy(name = "read_file"), sample(2))
+        val reply = Message(role = Role.Assistant, text = "Done.", toolCalls = calls,
+            replySteps = List(3) { ReplyStep.Tool(it, 800) })
+        val query = mutableStateOf("")
+        screen.runOnIdle {
+            screen.activity.setContent { HydrionTheme { Column { ReplyTimeline(reply, query.value) } } }
+        }
+        fun toggle(slot: Int) = screen.onNodeWithTag("step-inline-toggle:tool:$slot").performClick()
+        fun detail(slot: Int) = screen.onNodeWithTag("step-inline-detail:tool:$slot", useUnmergedTree = true)
+        screen.onNodeWithTag("steps-fold-control").performClick()
+        toggle(0)
+        screen.runOnIdle { query.value = "read_file" }
+        detail(0).assertIsDisplayed()
+        toggle(1)
+        screen.runOnIdle { query.value = "workspace_shell" }
+        detail(0).assertIsDisplayed()
+        detail(1).assertIsDisplayed()
+        toggle(0)
+        screen.runOnIdle { query.value = "" }
+        detail(0).assertDoesNotExist()
+        detail(1).assertIsDisplayed()
+        detail(2).assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w407dp-h915dp-night-xhdpi")
+    fun liveToolToggleExpiresWhenTheCurrentStepChanges() {
+        val running = sample(0).copy(state = ToolCallState.Running, result = null)
+        val original = Message(role = Role.Assistant, text = "", status = Generation.Generating,
+            toolCalls = listOf(running), replySteps = listOf(ReplyStep.Tool(0)))
+        val reply = mutableStateOf(original)
+        screen.runOnIdle {
+            screen.activity.setContent { HydrionTheme { Column { ReplyTimeline(reply.value, "") } } }
+        }
+        fun detail(slot: Int) = screen.onNodeWithTag("step-inline-detail:tool:$slot", useUnmergedTree = true)
+        val toggle = screen.onNodeWithTag("step-inline-toggle:tool:0")
+        detail(0).assertIsDisplayed()
+        toggle.performClick()
+        screen.runOnIdle { reply.value = original.copy(toolCalls = listOf(sample(0))) }
+        detail(0).assertDoesNotExist()
+        toggle.performClick()
+        detail(0).assertIsDisplayed()
+        screen.runOnIdle {
+            reply.value = original.copy(toolCalls = listOf(sample(0), running.copy(slot = 1)),
+                replySteps = listOf(ReplyStep.Tool(0), ReplyStep.Tool(1)))
+        }
+        detail(0).assertDoesNotExist()
+        detail(1).assertIsDisplayed()
+    }
+
+    @Test @Config(qualifiers = "en-rUS-w407dp-h915dp-night-xhdpi")
+    fun appendingAStepKeepsTheOpenDetailWhenTheFoldBoundaryMoves() {
+        val original = Message(role = Role.Assistant, text = "", status = Generation.Generating,
+            toolCalls = List(3, ::sample), replySteps = List(3) { ReplyStep.Tool(it, 800) })
+        val reply = mutableStateOf(original)
+        screen.runOnIdle {
+            screen.activity.setContent { HydrionTheme { Column { ReplyTimeline(reply.value, "") } } }
+        }
+        val fold = screen.onNodeWithTag("steps-fold-control")
+        fold.performClick()
+        val detail = screen.onNodeWithTag("step-inline-detail:tool:1", useUnmergedTree = true)
+        screen.onNodeWithTag("step-inline-toggle:tool:1").performClick()
+        detail.assertIsDisplayed()
+        screen.runOnIdle {
+            reply.value = original.copy(toolCalls = original.toolCalls + sample(3),
+                replySteps = original.replySteps + ReplyStep.Tool(3, 800))
+        }
+        detail.assertIsDisplayed()
+        fold.performClick()
+        detail.assertDoesNotExist()
+        screen.onNodeWithTag("step-inline-toggle:tool:2").assertIsDisplayed()
+    }
 
     private fun openShellRecord(title: String) {
         screen.onNode(hasText(title) and hasClickAction()).performScrollTo().performClick()

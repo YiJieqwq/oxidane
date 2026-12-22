@@ -19,6 +19,9 @@ import io.hydrion.hub.R
 import io.hydrion.hub.provider.ChatProtocol
 import io.hydrion.hub.provider.Provider
 import io.hydrion.hub.provider.ProviderModel
+import io.hydrion.hub.stickers.Sticker
+import io.hydrion.hub.stickers.StickerNotes
+import io.hydrion.hub.stickers.StickerStore
 import io.hydrion.hub.timeline.PlainChatFixture
 import io.hydrion.hub.timeline.digest
 import io.hydrion.hub.timeline.query
@@ -43,6 +46,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.SQLiteMode
 
 @Config(sdk = [35], qualifiers = "en-rUS-w393dp-h851dp-night-mdpi")
@@ -145,8 +149,8 @@ class StaleThreadImportTest : PlainChatFixture() {
 
     // Isolate the two reported failure paths with real SQLite, the normal editor writer,
     // the Settings document picker and a freshly opened editor. No sticker service calls.
-    private fun previewOf(vm: HubViewModel, id: String): Pair<String, io.hydrion.hub.stickers.LocalAtlas> {
-        val item = replacementSticker()
+    private fun previewOf(vm: HubViewModel, id: String, item: Sticker = replacementSticker()):
+        Pair<String, io.hydrion.hub.stickers.LocalAtlas> {
         val shelf = vm.chatStickers
         shelf.add(id, item)
         val batch = shelf.list(id)
@@ -301,6 +305,77 @@ class StaleThreadImportTest : PlainChatFixture() {
         assertEquals(id, reopened.state.value.current.id)
         assertEquals("second", reopened.state.value.draft.text)
         assertPreview(reopened, id, page)
+        assertEquals(0, calls.get())
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun newChatFromFreshDraftDoesNotReviveItsTextOrPreviewOnRestart() =
+        closeFreshDraft(peerEdit = false)
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun newChatFromFreshDraftPreservesAPeersNewerTextAndPreview() =
+        closeFreshDraft(peerEdit = true)
+
+    private fun closeFreshDraft(peerEdit: Boolean) {
+        val app = isolatedApp()
+        val disk = ThreadChatStore(AppRestoreStore.current(app).threads(app.filesDir))
+        val keptDraft = Draft("Keep this history draft")
+        check(disk.write(HistoryChanges().full(SavedWorkspace(history = listOf(s), drafts = mapOf(s.id to keptDraft)))))
+        val vm = attach(app, null, owner, offline)
+        val store = requireNotNull(vm.threadStore)
+        val id = vm.state.value.current.id
+        screen.runOnIdle { vm.setDraft("Fresh unsent text") }
+        until("First unsent draft committed") { store.lastEditorDrafts[id]?.text == "Fresh unsent text" }
+
+        // The same favorite is present on two independently saved pages. Neither is inserted in the draft.
+        val original = ByteArrayOutputStream().also { out ->
+            val bitmap = android.graphics.Bitmap.createBitmap(12, 12, android.graphics.Bitmap.Config.ARGB_8888)
+            try { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)) }
+            finally { bitmap.recycle() }
+        }.toByteArray()
+        val library = StickerStore(app)
+        val item = library.importImage(original)
+        val notes = StickerNotes(app)
+        if (!notes.get(item.key).favorite) notes.toggleFavorite(item.key)
+        val fresh = previewOf(vm, id, item)
+        val kept = previewOf(vm, s.id, item)
+        if (peerEdit) {
+            val other = ThreadChatStore(store.root)
+            val seen = other.load()
+            val update = seen.copy(drafts = seen.drafts + (id to Draft("Newer text")))
+            check(other.writeChat(HistoryChanges().full(update)) is ChatWriteResult.Committed)
+        }
+
+        val revision = store.revision.value
+        val writer = historyWriter(vm)
+        val scope = requireNotNull(vm.viewModelScope.coroutineContext[kotlinx.coroutines.Job])
+        val previous = scope.children.toSet()
+        runBlocking { writer.lock() }
+        val cleanup = try {
+            newChatFromHeader()
+            assertNotEquals(id, vm.state.value.current.id)
+            assertEquals(Draft(), vm.state.value.draft)
+            scope.children.toSet() - previous
+        } finally { writer.unlock() }
+        until("New chat persisted and cleanup finished") {
+            store.revision.value > revision && cleanup.all { it.isCompleted } && !writer.isLocked
+        }
+        screen.runOnIdle { owner.viewModelStore.clear() }
+        val cold = attach(app, null, owner, offline)
+        if (peerEdit) {
+            assertEquals(id, cold.state.value.current.id)
+            assertEquals("Newer text", cold.state.value.draft.text)
+            assertPreview(cold, id, fresh)
+        } else {
+            assertNotEquals(id, cold.state.value.current.id)
+            assertEquals(Draft(), cold.state.value.draft)
+            assertNull(disk.load().unsent)
+            assertEquals(0, rawPageCount(app, fresh.first))
+        }
+        assertPreview(cold, s.id, kept)
+        assertEquals(keptDraft, disk.load().drafts[s.id])
+        assertArrayEquals(original, library.original(item).readBytes())
+        assertTrue(StickerNotes(app).get(item.key).favorite)
         assertEquals(0, calls.get())
     }
 
