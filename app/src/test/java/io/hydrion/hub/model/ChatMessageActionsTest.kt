@@ -31,7 +31,7 @@ class ChatMessageActionsTest {
         assertTrue(branch.versions.isEmpty())
         assertTrue(branch.messages.none { it.id in thread.messages.map(Message::id) })
         assertNotEquals(thread.id, branch.id)
-        assertEquals(thread.environmentId, branch.environmentId)
+        assertNull(branch.environmentId)
         assertEquals(thread.modelRoutes, branch.modelRoutes)
         assertEquals(thread.assistantId, branch.assistantId)
         assertEquals(Draft(), session.state.value.draft)
