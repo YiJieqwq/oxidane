@@ -2970,7 +2970,7 @@ class ComposerPanelJourneyTest {
         val raised = checkHeaderStatus()
         assertEquals("Shortcuts and two compact rows with padding", 120f, bounds("workspace-page").height / dp, 1f)
         ui.onNodeWithTag("panel-action:Environment").assertIsDisplayed()
-        ui.onNodeWithTag("panel-action:Files").assertIsNotEnabled()
+        ui.onNodeWithTag("panel-action:Files").assertIsEnabled()
         capture("workspace-empty")
         val handle = bounds("status-heading").center
         press(handle)
@@ -4573,7 +4573,7 @@ class ComposerPanelJourneyTest {
         tag("header-assistant-avatar").performTouchInput { click() }
         keyboard(0, 24)
         tag("profile-title").assertTextEquals(longName)
-        tag("profile-action:Files").assertIsNotEnabled()
+        tag("profile-action:Files").assertIsEnabled()
         profileCapture("narrow")
         tag("thread-copy").performScrollTo().assertIsDisplayed()
         val layouts = mutableListOf<TextLayoutResult>()
@@ -4875,14 +4875,14 @@ class ComposerPanelJourneyTest {
             ui.waitForIdle()
             if (editor.fetchSemanticsNode().config[SemanticsProperties.Focused]) back()
         }
-        val unbound = ui.activity.getString(R.string.panel_unbound)
-        expectLabel(unbound)
+        val local = ui.activity.getString(R.string.project_files_only)
+        expectLabel(local)
         tag("workspace-status").assertDoesNotExist()
         val folded = checkHeaderStatus()
         checkSendColors(false)
         tag("chat-composer-attach").performTouchInput { click() }
         tag("chat-attachments-page").assertIsDisplayed()
-        expectLabel(unbound)
+        expectLabel(local)
         back()
         editor.performClick()
         keyboard(260)
@@ -4959,7 +4959,7 @@ class ComposerPanelJourneyTest {
         runBlocking { vm.environments.renameEnvironment(environmentId, "Workshop") }
         expectLabel("Workshop")
         ui.runOnIdle { vm.openConversation(previous) }
-        expectLabel(unbound)
+        expectLabel(local)
         tag("workspace-status").assertDoesNotExist()
         editor.assertTextEquals(draft)
     }

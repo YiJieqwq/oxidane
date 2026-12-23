@@ -1,0 +1,34 @@
+<resources>
+    <string name="project_files_only">Files only</string>
+    <string name="project_no_terminal">No container is connected. You can still save and read files in this chat.</string>
+    <string name="project_files">Project files</string>
+    <string name="project_description">Private to this chat on this device</string>
+    <string name="project_copy">Copy from chat attachments</string>
+    <string name="project_empty">No files yet</string>
+    <string name="project_empty_hint">Save a copy of an attachment you sent here. The original stays in the chat.</string>
+    <string name="project_picker">Chat attachments</string>
+    <string name="project_no_attachments">Send a file in this chat first. Only attachments saved on this device can be copied.</string>
+    <string name="project_origin">Message %1$d · Attachment %2$d · %3$s</string>
+    <string name="project_confirm">Save a copy?</string>
+    <string name="project_taken">File already exists</string>
+    <string name="project_preserve">Keep the original and save the new copy with a number in its name.</string>
+    <string name="project_keep_both">Keep both</string>
+    <string name="project_save">Save copy</string>
+    <string name="project_saved">Saved %1$s</string>
+    <string name="project_receipt">Save receipt</string>
+    <string name="project_destination">Saved to</string>
+    <string name="project_stamp">Binding generation %1$d · %2$s</string>
+    <string name="project_operation">Operation ID</string>
+    <string name="project_version">Source version</string>
+    <string name="project_digest">SHA-256</string>
+    <string name="project_size">%1$d B</string>
+    <string name="project_empty_text">Empty file</string>
+    <string name="project_unknown">Save unconfirmed. Check the original before trying again.</string>
+    <string name="project_changed">This attachment or its version changed. Select the file again.</string>
+    <string name="project_binding_changed">The environment or access changed. Check this chat and select the environment again.</string>
+    <string name="project_denied">Access changed. Reopen the project in the original chat.</string>
+    <string name="project_unavailable">This file is missing or has changed. The original receipt is shown below.</string>
+    <string name="project_source_unavailable">This attachment is unavailable. Choose a local copy of up to 32 MB with a valid file name.</string>
+    <string name="project_failed">Could not verify the operation. Reopen the project to check the receipt.</string>
+    <string name="project_retry">Reload files</string>
+</resources>

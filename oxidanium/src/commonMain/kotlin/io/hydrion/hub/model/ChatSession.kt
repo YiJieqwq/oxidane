@@ -381,6 +381,18 @@ abstract class ChatSession(
         save()
     }
 
+    /** The host already committed this selection. Preserve local edits and navigation during I/O. */
+    fun adoptEnvironment(conversationId: String, environmentId: String?) {
+        val pending = parked.entries.firstOrNull { it.value.id == conversationId }
+        if (pending != null) {
+            pending.setValue(pending.value.copy(environmentId = environmentId))
+            return
+        }
+        val item = screen.current.takeIf { it.id == conversationId }
+            ?: screen.history.firstOrNull { it.id == conversationId } ?: return
+        if (item.environmentId != environmentId) update(item.copy(environmentId = environmentId))
+    }
+
     fun rename(id: String, title: String) {
         val cleaned = title.trim()
         if (cleaned.isEmpty()) return

@@ -1,0 +1,34 @@
+<resources>
+    <string name="project_files_only">仅文件</string>
+    <string name="project_no_terminal">当前环境没有连接容器，暂时无法打开终端。你仍然可以在这个会话中保存和查看文件。</string>
+    <string name="project_files">项目文件</string>
+    <string name="project_description">仅限此设备上的当前会话访问</string>
+    <string name="project_copy">从聊天附件复制</string>
+    <string name="project_empty">还没有文件</string>
+    <string name="project_empty_hint">可以把发过的附件存到这里，聊天里的原件会保留。</string>
+    <string name="project_picker">聊天附件</string>
+    <string name="project_no_attachments">请先在这个会话里发送文件。仅支持复制本机已保存的附件。</string>
+    <string name="project_origin">第 %1$d 条消息 · 附件 %2$d · %3$s</string>
+    <string name="project_confirm">保存副本？</string>
+    <string name="project_taken">已存在同名文件</string>
+    <string name="project_preserve">原件会保留，新副本的文件名会自动加上序号。</string>
+    <string name="project_keep_both">保留两份</string>
+    <string name="project_save">保存副本</string>
+    <string name="project_saved">已保存 %1$s</string>
+    <string name="project_receipt">保存回执</string>
+    <string name="project_destination">保存位置</string>
+    <string name="project_stamp">绑定代次 %1$d · %2$s</string>
+    <string name="project_operation">操作编号</string>
+    <string name="project_version">来源版本</string>
+    <string name="project_digest">SHA-256</string>
+    <string name="project_size">%1$d 字节</string>
+    <string name="project_empty_text">空文件</string>
+    <string name="project_unknown">无法确认保存结果，已暂停重复保存，请保留原件。</string>
+    <string name="project_changed">附件或消息版本已变化，请重新选择。</string>
+    <string name="project_binding_changed">环境或权限已变化，请核对当前会话并重新选择环境。</string>
+    <string name="project_denied">访问权限已变化，请在原会话中重新打开项目。</string>
+    <string name="project_unavailable">文件已丢失或发生变化，下方保留了原保存回执。</string>
+    <string name="project_source_unavailable">无法读取这个附件。请选用文件名有效、大小不超过 32 MB 的本机副本。</string>
+    <string name="project_failed">暂时无法确认结果，请重新打开项目查看回执。</string>
+    <string name="project_retry">重新加载文件</string>
+</resources>

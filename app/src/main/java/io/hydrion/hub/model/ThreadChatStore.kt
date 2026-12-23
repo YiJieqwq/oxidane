@@ -1,6 +1,7 @@
 package io.hydrion.hub.model
 
 import android.database.sqlite.SQLiteDatabase
+import io.hydrion.hub.project.ProjectBinding
 import io.hydrion.hub.timeline.ChatHistoryReader
 import io.hydrion.hub.timeline.RecordedThreadReader
 import io.hydrion.hub.timeline.Outcome
@@ -29,6 +30,8 @@ internal class FreshSendRejected(val draftConflict: Boolean) : IllegalStateExcep
 internal class ChangedChatContext(val beforeFirstRequest: Boolean = true) : IllegalStateException("Chat context changed")
 
 internal data class AcceptedChatSend(val threadId: String, val instance: String, val epoch: Long)
+
+internal data class ProjectEnvironment(val binding: ProjectBinding, val containerEnvironmentId: String?)
 
 internal sealed interface ChatWriteResult {
     data class Committed(val conflictingDrafts: Set<String>, val acceptedSend: AcceptedChatSend? = null) : ChatWriteResult
@@ -69,6 +72,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         @Volatile var instances = emptyMap<String, String>()
         val replacementEpoch = MutableStateFlow(0L)
         val revision = MutableStateFlow(0L)
+        val projectRevision = MutableStateFlow(0L)
     }
     private companion object { val locks = mutableMapOf<File, Publication>() }
     private val publication = synchronized(locks) { locks.getOrPut(root.canonicalFile) { Publication() } }
@@ -185,8 +189,100 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
     }
 
     val revision get() = publication.revision
+    internal val projectRevision get() = publication.projectRevision
+
+    // Private projects are never resolved by a thread ID alone. The same publication
+    // monitor and SQLite write transaction cover editor changes and the final file link.
+    // A pre-fix row may have both a container and an enabled project. Never advertise
+    // a file grant while the conversation still selects a container.
+    private fun SQLiteDatabase.projectEnvironment(id: String, instance: String): ProjectEnvironment? {
+        val binding = fileBinding(id)?.takeIf { it.instance == instance } ?: return null
+        val legacy = shared.threadMetadata(this, id).environmentId
+        return ProjectEnvironment(if (legacy == null) binding else binding.copy(enabled = false), legacy)
+    }
+
+    internal fun projectEnvironment(id: String): ProjectEnvironment? = synchronized(publication) {
+        recoverReplacement()
+        val instance = editorInstance(id) ?: return@synchronized null
+        shared.admin().use { db -> db.transaction { db.projectEnvironment(id, instance) } }
+    }
+
+    internal fun projectBinding(id: String) = projectEnvironment(id)?.binding
+
+    // Paired with ChatSession.adoptEnvironment under the editor's historyLock.
+    // A later draft or message save must not replay a selection observed from a peer.
+    internal fun adoptProjectEnvironment(selection: ProjectEnvironment) = synchronized(publication) {
+        val id = selection.binding.threadId
+        if (editorInstance(id) != selection.binding.instance) throw ProjectAccessChanged()
+        fun Conversation.reflect() = if (this.id == id) copy(environmentId = selection.containerEnvironmentId) else this
+        val base = editorBase
+        editorBase = when {
+            base.unsent?.id == id -> base.copy(unsent = base.unsent?.reflect())
+            base.otherUnsent.any { it.id == id } -> base.copy(otherUnsent = base.otherUnsent.map { it.reflect() })
+            else -> base.copy(history = base.history.map { it.reflect() })
+        }
+    }
+
+    internal fun <T> projectTransaction(binding: ProjectBinding, permitted: () -> Boolean,
+                                       action: (SQLiteDatabase) -> T): T = synchronized(publication) {
+        recoverReplacement()
+        val id = binding.threadId
+        if (editorInstance(id) != binding.instance) throw ProjectAccessChanged()
+        shared.admin().use { db -> db.transaction {
+            val live = db.fileBinding(id)
+            if (live != binding || !binding.permits(shared.threadMetadata(db, id), live) || !permitted())
+                throw ProjectAccessChanged()
+            action(db)
+        } }
+    }
+
+    // A selection is an explicit edit, even if this window still shows the target
+    // value. Commit against the live owner and generation, never a cached chat.
+    internal fun selectProjectEnvironment(expected: ProjectBinding, environmentId: String?, filesOnly: Boolean) =
+        synchronized(publication) {
+            require(!filesOnly || environmentId == null)
+            recoverReplacement()
+            val id = expected.threadId
+            if (editorInstance(id) != expected.instance) throw ProjectAccessChanged()
+            val selected = shared.admin().use { db -> db.transaction {
+                if (db.projectEnvironment(id, expected.instance)?.binding != expected) throw ProjectAccessChanged()
+                val chat = shared.threadMetadata(db, id)
+                if (chat.archived || chat.panelActionsDenied) throw ProjectAccessChanged()
+                if (chat.environmentId != environmentId) {
+                    shared.scope(db, id)
+                    db.replaceRecord("thread", writeConversation(chat.copy(environmentId = environmentId)))
+                }
+                db.changeProjectGeneration(expected.instance, filesOnly)
+                val next = expected.copy(enabled = filesOnly, generation = expected.generation + 1)
+                if (db.fileBinding(id) != next || shared.threadMetadata(db, id).environmentId != environmentId)
+                    throw ProjectAccessChanged()
+                ProjectEnvironment(next, environmentId)
+            } }
+            publication.projectRevision.value++
+            publication.revision.value++
+            selected
+        }
+
+    internal fun invalidateProjectConfirmation(id: String, enabled: Boolean? = null, expected: ProjectBinding? = null) = synchronized(publication) {
+        if (enabled != null) {
+            require(expected != null && expected.threadId == id)
+            selectProjectEnvironment(expected, null, enabled)
+            return@synchronized
+        }
+        recoverReplacement()
+        val instance = editorInstance(id)
+        if (instance == null && expected == null) return@synchronized
+        shared.admin().use { db -> db.transaction {
+            if (instance == null || db.threadInstance(id) != instance ||
+                (expected != null && expected != db.fileBinding(id))) throw ProjectAccessChanged()
+            db.changeProjectGeneration(instance)
+        } }
+        publication.projectRevision.value++
+    }
+
     private val storage get() = publication.storage ?: openSharedGeneration(root, SavedWorkspace().index()).also {
         it.shared.ensureStickerAliases()
+        it.shared.ensureFileProjects()
         publication.storage = it
     }
     private val shared get() = storage.shared
@@ -255,6 +351,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         var receipt: AcceptedChatSend? = null
         val unresolved = mutableMapOf<String, Set<DraftField>>()
         val changedPrompts = mutableSetOf<String>()
+        var projectChanged = false
         val ends = batch.terminals?.through(batch.baseOrder).orEmpty()
         shared.admin().use { db -> db.transaction {
             for (end in ends) if (shared.contains(db, end.thread)) {
@@ -263,7 +360,8 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
             }
             if (prepared != null && (publication.promptWrites[prepared.before.id]?.lastOther(author) ?: 0) > observedPrompt)
                 throw FreshSendRejected(true)
-            if (freshBase) updated = applyEditorBase(db, previous, batch.base, fromChat, allowDraftConflict, unresolved, prepared, changedPrompts)
+            if (freshBase) updated = applyEditorBase(db, previous, batch.base, fromChat, allowDraftConflict,
+                unresolved, prepared, changedPrompts) { projectChanged = true }
             val nextBindings = updated?.bound ?: bindings.orEmpty()
             if (prepared != null) {
                 val id = prepared.before.id
@@ -322,6 +420,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         }
         newestOrder = batch.order
         committedOrder = batch.order
+        if (projectChanged) publication.projectRevision.value++
         publication.revision.value++
         ChatWriteResult.Committed(draftConflicts.keys.toSet(), receipt)
     }
@@ -331,7 +430,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
 
     private fun applyEditorBase(db: SQLiteDatabase, before: SavedWorkspace, after: SavedWorkspace, fromChat: Boolean,
         allowDraftConflict: Boolean, unresolved: MutableMap<String, Set<DraftField>>, prepared: PreparedChatSend?,
-        changedPrompts: MutableSet<String>): EditorRegistry {
+        changedPrompts: MutableSet<String>, projectChanged: () -> Unit): EditorRegistry {
         val bound = bindings.orEmpty().toMutableMap()
         val live = db.threadInstances().toMutableMap()
         val editable = mutableSetOf<String>()
@@ -393,6 +492,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                 }
                 removedStickers[id] = checkNotNull(db.stickerOwner(id)).scope
                 shared.removeThread(db, id)
+                projectChanged()
                 changedPrompts += id
                 bound.remove(id)
                 live.remove(id)
@@ -404,6 +504,11 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                     hasOtherActiveReply(id, source)
                 }
                 if (conflicts.isNotEmpty()) unresolved[id] = conflicts
+                if (prior.environmentId != chat.environmentId || prior.assistantId != chat.assistantId ||
+                    prior.panelActionsDenied != chat.panelActionsDenied || prior.archived != chat.archived) {
+                    db.changeProjectGeneration(instance)
+                    projectChanged()
+                }
             }
         }
 
@@ -427,6 +532,10 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         for ((id, chat) in additions) {
             storage.register(db, id, storage.prepare(chat))
             val instance = checkNotNull(db.threadInstance(id))
+            if (fromChat && chat.environmentId == null) {
+                db.allocateProject(instance)
+                projectChanged()
+            }
             draftStickerScopes[id]?.let { scope ->
                 db.execSQL("INSERT INTO hub.sticker_alias(thread_id,instance,scope) VALUES(?,?,?)",
                     arrayOf(id, instance, scope))
@@ -457,6 +566,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
             for (delta in plan.getJSONArray("writes").rows()) {
                 val chat = readConversation(delta.getJSONObject("thread"))
                 if (!shared.contains(db, chat.id)) storage.register(db, chat.id, storage.prepare(chat))
+                else db.changeProjectGeneration(checkNotNull(db.threadInstance(chat.id)))
                 shared.scope(db, chat.id)
                 db.applyDelta(delta)
             }
@@ -522,6 +632,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                 bindings = null
                 deletedStickerScopes.putAll(released)
                 publication.replacementEpoch.value = editorEpoch
+                publication.projectRevision.value++
                 publication.revision.value++
             }
         }, discard = { pending.delete() })
@@ -730,7 +841,13 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
                     source.verifyDatabase(input)
                     copyThreadRows(input,db,fromShared = false)
                 }
-                val state = db.readChat(id)
+                // A portable thread carries no right to bind to a matching local legacy ID.
+                val imported = db.readChat(id)
+                val state = if (imported.first.environmentId == null) imported else {
+                    val detached = imported.first.copy(environmentId = null)
+                    db.replaceRecord("thread", writeConversation(detached.copy(messages = emptyList(), versions = emptyMap())))
+                    detached to imported.second
+                }
                 validate(state.first)
                 db.indexScopedForkRoles(state.first)
                 val index = db.workspaceIndex()
@@ -772,6 +889,7 @@ internal class ThreadChatStore(val root: File, internal val processId: String = 
         deletedStickerScopes.remove(id)
         bindings = bindings.orEmpty() + (id to instance)
         publication.instances = publication.instances + (id to instance)
+        publication.projectRevision.value++
         publication.revision.value++
         result
     }

@@ -339,10 +339,12 @@ private fun Workspace(vm: HubViewModel) {
             val reading = remember(current.mode, current.modelRoutes, selectedEntry, turn, input) {
                 contextUsage(current, selectedEntry, turn, input)
             }
+            val project by vm.currentProject.collectAsStateWithLifecycle()
             val environmentName = if (current.environmentId != null)
                 key(vm.environments.revision.collectAsStateWithLifecycle().value) {
                     conversationEnvironmentName(current, vm.environments::getEnvironment)
-                } else null
+                } else if (project?.let { it.threadId == current.id && it.enabled } == true)
+                    stringResource(R.string.project_files_only) else null
             val ready = workspaceReady(vm, workspacePanel, current.environmentId)
             val connection = connectionInfo(selectedEntry, turn, input)
             val threadAgent = assistant?.takeIf { current.mode == Mode.Chat && load == WorkspaceLoad.Ready }

@@ -34,7 +34,9 @@ import androidx.compose.ui.window.DialogProperties
 import io.hydrion.hub.R
 import io.hydrion.hub.model.Conversation
 import io.hydrion.hub.model.HubViewModel
+import io.hydrion.hub.model.ProjectAccessChanged
 import io.hydrion.hub.model.WorkspaceLoad
+import io.hydrion.hub.project.ProjectBinding
 import io.hydrion.hub.provider.ModelSettingsFrame
 import io.hydrion.hub.runtime.ProotCatalog
 import io.hydrion.hub.runtime.ProotEnvironment
@@ -53,11 +55,12 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun HostToolDestination(page: HostToolPage, vm: HubViewModel, chat: Conversation, catalog: ProotCatalog?,
-    env: ProotEnvironment?, onSettings: (() -> Unit)?, close: () -> Unit) {
+    env: ProotEnvironment?, onSettings: (() -> Unit)?, project: ProjectBinding? = null, close: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val title = stringResource(page.label)
     val gateOpen = !chat.panelActionsDenied
+    val local = project?.takeIf { it.threadId == chat.id && it.enabled && chat.environmentId == null }
     fun current() = vm.workspaceLoad.value == WorkspaceLoad.Ready && vm.state.value.current.let {
         it.id == chat.id && it.assistantId == chat.assistantId && it.environmentId == chat.environmentId
     }
@@ -73,35 +76,45 @@ internal fun HostToolDestination(page: HostToolPage, vm: HubViewModel, chat: Con
             ModelSettingsFrame(title, close) { McpSettings(vm, close, ownerId = chat.assistantId) }
         }
         HostToolPage.Environment -> {
-            var failure by remember { mutableStateOf(false) }
+            var failure by remember { mutableStateOf<Int?>(null) }
             var busy by remember { mutableStateOf(false) }
-            fun bind(id: String?) {
-                if (busy || !current()) return
+            fun bind(id: String?, filesOnly: Boolean = false) {
+                if (busy) return
+                if (!current()) {
+                    failure = R.string.project_binding_changed
+                    return
+                }
                 busy = true
+                failure = null
                 scope.launch {
-                    try { vm.bindEnvironment(chat.id, id); close() }
+                    try { vm.bindEnvironment(chat.id, id, project, filesOnly); close() }
                     catch (cancel: CancellationException) { throw cancel }
-                    catch (_: Exception) { failure = true }
+                    catch (_: ProjectAccessChanged) { failure = R.string.project_binding_changed }
+                    catch (_: Exception) { failure = R.string.runtime_error }
                     finally { busy = false }
                 }
             }
             PanelDialog(stringResource(R.string.panel_choose), close) {
                 Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+                    if (project != null) RadioChoice(stringResource(R.string.project_files_only),
+                        local != null, !busy) { bind(null, filesOnly = true) }
                     if (catalog == null) Text(stringResource(R.string.runtime_error))
-                    else if (catalog.environments.isEmpty()) Text(stringResource(R.string.env_none))
+                    else if (catalog.environments.isEmpty() && project == null) Text(stringResource(R.string.env_none))
                     for (item in catalog?.environments.orEmpty()) {
                         val name = item.name.ifBlank { item.id.take(8) }
                         RadioChoice(name, chat.environmentId == item.id, !busy) { bind(item.id) }
                     }
-                    if (chat.environmentId != null) TextButton({ bind(null) }, enabled = !busy) {
+                    if (chat.environmentId != null || local != null) TextButton({ bind(null) }, enabled = !busy) {
                         Text(stringResource(R.string.panel_clear_binding))
                     }
                     if (onSettings != null) TextButton(onSettings, enabled = !busy) { Text(stringResource(R.string.env_edit)) }
-                    if (failure) Text(stringResource(R.string.runtime_error), color = MaterialTheme.colorScheme.error)
+                    failure?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
                 }
             }
         }
-        HostToolPage.Terminal -> if (env != null) {
+        HostToolPage.Terminal -> if (local != null) {
+            PanelDialog(title, close) { Text(stringResource(R.string.project_no_terminal)) }
+        } else if (env != null) {
             val ready = panelData(env) { vm.environments.prepare(env.id) }
             PanelDialog(title, close) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -120,7 +133,15 @@ internal fun HostToolDestination(page: HostToolPage, vm: HubViewModel, chat: Con
                 }
             }
         }
-        HostToolPage.Files -> if (env != null && gateOpen) {
+        HostToolPage.Files -> if (local != null && gateOpen && !chat.archived) {
+            key(local) {
+                ProjectFilesPage(requireNotNull(vm.fileProjects), local, chat, permitted = { source ->
+                    val now = vm.state.value.current
+                    permitted() && vm.currentProject.value == local && !now.archived &&
+                        (source == null || now.messages.any(source::matches))
+                }, close = close)
+            }
+        } else if (env != null && gateOpen) {
             // Only an explicit tap can open the bound sandbox. Recheck ownership on each file action.
             WorkspaceDirectoryPage(vm, env, permitted = ::permitted, close = close)
         }

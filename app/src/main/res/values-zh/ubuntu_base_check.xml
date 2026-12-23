@@ -1,5 +1,20 @@
 <resources>
-    <string name="ubuntu_archive_choose">校验本地 Ubuntu Base 26.04.1 镜像</string>
+    <string name="ubuntu_download">下载 Ubuntu Base</string>
+    <string name="ubuntu_download_url">tar.gz 下载链接</string>
+    <string name="ubuntu_download_reset">恢复默认链接</string>
+    <string name="ubuntu_download_invalid">请填写 HTTPS 直链，不能包含账号、密码或片段标识。</string>
+    <string name="ubuntu_download_confirm">下载并校验</string>
+    <string name="ubuntu_download_working">正在下载…</string>
+    <string name="ubuntu_download_percent">下载中 · %1$d%%</string>
+    <string name="ubuntu_download_verifying">正在检查已下载的镜像…</string>
+    <string name="ubuntu_download_verified">已下载并校验 %1$s，尚未安装。</string>
+    <string name="ubuntu_download_cached">本机已有校验通过的镜像，无需再下载。</string>
+    <string name="ubuntu_download_use">使用此镜像</string>
+    <string name="ubuntu_download_error">下载失败，请检查网络、剩余空间和直链后重试。</string>
+    <string name="ubuntu_download_mirror">可换用相同版本的镜像直链。仅保留与官方校验值一致的文件。</string>
+    <string name="ubuntu_download_unsupported">此设备不支持已提供的 arm64 或 x86_64 镜像。</string>
+    <string name="ubuntu_download_release">26.04.1 LTS · %1$s · 约 33 MiB</string>
+    <string name="ubuntu_archive_local">本地文件</string>
     <string name="ubuntu_archive_ok">%1$s 与官方公布的校验值匹配，架构与设备相符。尚未安装。</string>
     <string name="ubuntu_archive_abi">与 %1$s 的校验值匹配，但此设备未声明支持该架构。</string>
     <string name="ubuntu_archive_other">此文件与已公布的 26.04.1 arm64 和 amd64 镜像均不匹配。</string>

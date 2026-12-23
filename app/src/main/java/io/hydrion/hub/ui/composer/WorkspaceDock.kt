@@ -187,7 +187,7 @@ internal fun workspaceReady(vm: HubViewModel, panel: WorkspacePanelState, id: St
 /** The compact pull-down and the full profile use the same gates and destinations. */
 internal class WorkspaceActions(
     val available: Boolean, val canChoose: Boolean, val selected: Boolean,
-    val filesAllowed: Boolean, val show: (HostToolPage) -> Unit,
+    val filesAllowed: Boolean, val fileOnly: Boolean, val show: (HostToolPage) -> Unit,
 ) {
     fun enabled(page: HostToolPage): Boolean = available && when (page) {
         HostToolPage.Environment -> canChoose
@@ -208,14 +208,18 @@ internal fun WorkspaceDestinations(vm: HubViewModel, panel: WorkspacePanelState,
     val revision by store.revision.collectAsStateWithLifecycle()
     val catalog = panelData(store to revision, panel.refresh) { store.catalog() }
     val environment = catalog?.getOrNull()?.environments?.find { it.id == chat.environmentId }
+    val observed by vm.currentProject.collectAsStateWithLifecycle()
+    val project = observed?.takeIf { it.threadId == chat.id }
+    val fileOnly = chat.environmentId == null && project?.enabled == true
     val available = load == WorkspaceLoad.Ready
     var destination by remember(chat.id, chat.assistantId, chat.environmentId) { mutableStateOf<HostToolPage?>(null) }
     val show: (HostToolPage) -> Unit = { if (interactive) destination = it }
-    content(WorkspaceActions(available, catalog != null, environment != null, !chat.panelActionsDenied, show))
+    content(WorkspaceActions(available, catalog != null || project != null, environment != null || fileOnly,
+        !chat.panelActionsDenied && !chat.archived, fileOnly, show))
     destination?.let { page ->
         MaterialTheme(colorScheme = toolControlScheme()) {
             HostToolDestination(page, vm, chat, catalog?.getOrNull(), environment,
-                onSettings = { show(HostToolPage.Settings) }) {
+                onSettings = { show(HostToolPage.Settings) }, project = project) {
                 destination = null
                 panel.refresh++
             }

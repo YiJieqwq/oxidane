@@ -3,6 +3,7 @@ package io.hydrion.hub.model
 import android.app.Application
 import java.io.File
 import io.hydrion.hub.R
+import io.hydrion.hub.project.ProjectBinding
 import io.hydrion.hub.stickers.ChatStickerStore
 import io.hydrion.hub.timeline.PlainChatTimeline
 import io.hydrion.hub.ui.messages.MessageStyleStore
@@ -23,6 +24,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
@@ -106,6 +110,7 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     internal val webSearch = WebSearchStore(app)
     internal val manualSearch: ManualSearchPort by lazy { DefaultManualSearchPort(app, webSearch) }
     internal val environments by lazy { ProotEnvironmentStore(app) }
+    internal val fileProjects by lazy { threadStore?.let { FileProjectStore(app, it) } }
     internal val appRestores = AppRestoreStore.current(app)
     private val images = GeneratedImageStore(app)
     internal val backups by lazy { LocalChatBackup(getApplication(), images) }
@@ -132,6 +137,26 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     internal val translations = ReplyTranslations(viewModelScope, session, chatGeneration)
     internal val questions get() = session.questions
     val state = session.state
+    // Observe binding changes independently of streaming message updates. The host
+    // still checks live authority at every operation, including when another editor writes.
+    internal val currentProject by lazy {
+        val store = threadStore
+        combine(state.map { it.current.id }.distinctUntilChanged(), workspaceLoad,
+            store?.projectRevision ?: MutableStateFlow(0L)) { id, status, revision ->
+            if (status != WorkspaceLoad.Ready || store == null) null
+            else try {
+                historyLock.withLock {
+                    val selection = withContext(Dispatchers.IO) { store.projectEnvironment(id) }
+                    if (selection == null || !loaded || state.value.current.id != id ||
+                        store.projectRevision.value != revision) return@withLock null
+                    withContext(NonCancellable) { adoptProject(store, selection) }
+                    selection.binding
+                }
+            }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    }
     internal fun contextMessages(chat: Conversation) = session.contextMessages(chat)
     internal fun inputReading(chatId: String, row: Message?) = session.inputReading(chatId, row)
     internal fun addAssistant(name: String) = loaded && session.addAssistant(name)
@@ -482,9 +507,49 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
         if (loaded) session.setPanelActionsDenied(chatId, denied)
     }
 
-    internal suspend fun bindEnvironment(conversationId: String, environmentId: String?) {
+    // Keep the editor's comparison base and chat projection together. Supersede queued
+    // pre-refresh snapshots, including edits made while the selection was committing.
+    private suspend fun adoptProject(store: ThreadChatStore, selection: ProjectEnvironment) {
+        val id = selection.binding.threadId
+        val chat = state.value.current
+        if (chat.id == id && chat.environmentId == selection.containerEnvironmentId) return
+        withContext(Dispatchers.IO) { store.adoptProjectEnvironment(selection) }
+        session.adoptEnvironment(id, selection.containerEnvironmentId)
+        if ((changes.latest?.baseOrder ?: 0L) > committedHistoryOrder) {
+            val merged = changes.full(session.snapshot())
+            earliestMergedWrite = merged.order
+            if (writes.trySend(storageEpoch to merged).isFailure)
+                withContext(Dispatchers.IO) { writeHistory(merged, requiredThread = id) }
+        }
+    }
+
+    internal suspend fun bindEnvironment(conversationId: String, environmentId: String?, local: ProjectBinding? = null) =
+        bindEnvironment(conversationId, environmentId, local ?: fileProjects?.binding(conversationId), filesOnly = local != null)
+
+    internal suspend fun bindEnvironment(conversationId: String, environmentId: String?, observed: ProjectBinding?,
+                                         filesOnly: Boolean) {
+        require(observed == null || observed.threadId == conversationId)
+        require(!filesOnly || (observed != null && environmentId == null))
         if (environmentId != null) requireNotNull(environments.getEnvironment(environmentId)) { "环境已不存在。" }
-        withContext(Dispatchers.Main.immediate) { session.bindEnvironment(conversationId, environmentId) }
+        withContext(Dispatchers.Main.immediate) {
+            historyLock.withLock {
+                val store = threadStore
+                if (!loaded || state.value.current.id != conversationId || store?.editorIsReplaced == true)
+                    throw ProjectAccessChanged()
+                if (observed == null) {
+                    // A new editor or an existing container-only thread has no file project.
+                    if (store != null && withContext(Dispatchers.IO) { store.projectBinding(conversationId) } != null)
+                        throw ProjectAccessChanged()
+                    session.bindEnvironment(conversationId, environmentId)
+                } else withContext(NonCancellable) {
+                    if (store == null) throw ProjectAccessChanged()
+                    val selected = withContext(Dispatchers.IO) {
+                        store.selectProjectEnvironment(observed, environmentId, filesOnly)
+                    }
+                    adoptProject(store, selected)
+                }
+            }
+        }
     }
     fun rename(id: String, title: String) = session.rename(id, title)
     internal fun hasDrawerDraft(id: String) = session.hasDraft(id)

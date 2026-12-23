@@ -1,0 +1,397 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Design fixture. Each record pairs one tool input with one possible result. Supply only input to the tool. Permissions, object identity, cursors and resource limits are checked separately.",
+  "title": "Oxidane environment tool examples",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "input", "result"],
+      "properties": {
+        "name": {"const": "tools.files.cp"},
+        "input": {"$ref": "#/$defs/copy"},
+        "result": {"$ref": "#/$defs/copyResult"}
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "input", "result"],
+      "properties": {
+        "name": {"const": "tools.files.offer"},
+        "input": {"$ref": "#/$defs/offer"},
+        "result": {"$ref": "#/$defs/offerResult"}
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "input", "result"],
+      "properties": {
+        "name": {"const": "oxidane_exec"},
+        "input": {"$ref": "#/$defs/osh"},
+        "result": {"$ref": "#/$defs/oshResult"}
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "input", "result"],
+      "properties": {
+        "name": {"const": "environment_exec"},
+        "input": {"allOf": [{"$ref": "#/$defs/start"}, {"not": {"required": ["session_id"]}}]},
+        "result": {"$ref": "#/$defs/oneShotResult"}
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "input", "result"],
+      "properties": {
+        "name": {"const": "environment_exec"},
+        "input": {
+          "oneOf": [{"allOf": [{"$ref": "#/$defs/start"}, {"required": ["session_id"]}]}, {"$ref": "#/$defs/resume"}]
+        },
+        "result": {"$ref": "#/$defs/interactiveResult"}
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "input", "result"],
+      "properties": {
+        "name": {"const": "environment_exec"},
+        "input": {"$ref": "#/$defs/read"},
+        "result": {"$ref": "#/$defs/readResult"}
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "input", "result"],
+      "properties": {
+        "name": {"const": "environment_exec"},
+        "input": {"oneOf": [{"$ref": "#/$defs/input"}, {"$ref": "#/$defs/signal"}]},
+        "result": {"$ref": "#/$defs/controlResult"}
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "input", "result"],
+      "properties": {
+        "name": {"const": "environment_exec"},
+        "input": {"$ref": "#/$defs/close"},
+        "result": {"$ref": "#/$defs/closeResult"}
+      }
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "source": {
+      "type": "string",
+      "if": {"pattern": "^/oxidane/threads/[^/]+/attachments/"},
+      "then": {"pattern": "^/oxidane/threads/[^/]+/attachments/v_[a-zA-Z0-9_-]+/att_[a-zA-Z0-9_-]+/[^/]+(?![\\s\\S])"},
+      "pattern": "^(?:/workspace|/oxidane/environments/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/workspace|/oxidane/threads/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(?:attachments|outputs|artifacts)|/oxidane/(?:library|skills))/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]+(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]+)*(?![\\s\\S])"
+    },
+    "destination": {
+      "type": "string",
+      "pattern": "^(?:/workspace|/oxidane/environments/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/workspace|/oxidane/threads/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(?:artifacts))/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]+(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]+)*(?![\\s\\S])"
+    },
+    "artifact": {"type": "string", "pattern": "^artifact://[a-zA-Z0-9_-]+(?![\\s\\S])"},
+    "operation": {"type": "string", "pattern": "^op_[a-zA-Z0-9_-]+(?![\\s\\S])"},
+    "session": {"type": "string", "pattern": "^sh_[a-zA-Z0-9_-]+(?![\\s\\S])"},
+    "runId": {"type": "string", "pattern": "^run_[a-zA-Z0-9_-]+(?![\\s\\S])"},
+    "version": {"type": "string", "pattern": "^v_[a-zA-Z0-9_-]+(?![\\s\\S])"},
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "operation_id", "code"],
+      "properties": {
+        "status": {"const": "error"},
+        "operation_id": {"$ref": "#/$defs/operation"},
+        "code": {
+          "type": "string",
+          "enum": [
+            "NO_ENVIRONMENT",
+            "NO_RUNTIME",
+            "ISOLATION_UNVERIFIED",
+            "NOT_AVAILABLE",
+            "DENIED",
+            "ALREADY_EXISTS",
+            "SAME_FILE",
+            "SOURCE_CHANGED",
+            "STALE_BINDING",
+            "NO_SPACE",
+            "CANCELLED",
+            "UNSUPPORTED",
+            "INVALID_ARGUMENT",
+            "BUSY",
+            "EXPIRED",
+            "LIMIT_EXCEEDED",
+            "IO_ERROR",
+            "CONFLICT",
+            "STALE_SESSION",
+            "TIMEOUT",
+            "SCRIPT_ERROR"
+          ]
+        }
+      }
+    },
+    "pending": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "operation_id"],
+      "properties": {
+        "status": {"type": "string", "enum": ["needs_approval", "unknown"]},
+        "operation_id": {"$ref": "#/$defs/operation"}
+      }
+    },
+    "copy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to"],
+      "properties": {
+        "from": {"oneOf": [{"$ref": "#/$defs/source"}, {"$ref": "#/$defs/artifact"}]},
+        "to": {"$ref": "#/$defs/destination"},
+        "if_exists": {"type": "string", "enum": ["fail", "keep_both"]}
+      }
+    },
+    "copied": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "operation_id", "to", "bytes", "source_version", "binding_generation"],
+      "properties": {
+        "status": {"const": "copied"},
+        "operation_id": {"$ref": "#/$defs/operation"},
+        "to": {"allOf": [{"$ref": "#/$defs/destination"}, {"pattern": "^/oxidane/"}]},
+        "binding_generation": {"type": "integer", "minimum": 1},
+        "bytes": {"type": "integer", "minimum": 0},
+        "source_version": {"$ref": "#/$defs/version"}
+      }
+    },
+    "copyResult": {"oneOf": [{"$ref": "#/$defs/copied"}, {"$ref": "#/$defs/error"}, {"$ref": "#/$defs/pending"}]},
+    "offer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "recipient_thread_id"],
+      "properties": {"from": {"$ref": "#/$defs/source"}, "recipient_thread_id": {"$ref": "#/$defs/id"}}
+    },
+    "offered": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "operation_id", "artifact", "source_version", "recipient_thread_id", "bytes"],
+      "properties": {
+        "status": {"const": "offered"},
+        "operation_id": {"$ref": "#/$defs/operation"},
+        "artifact": {"$ref": "#/$defs/artifact"},
+        "source_version": {"$ref": "#/$defs/version"},
+        "recipient_thread_id": {"$ref": "#/$defs/id"},
+        "bytes": {"type": "integer", "minimum": 0}
+      }
+    },
+    "offerResult": {"oneOf": [{"$ref": "#/$defs/offered"}, {"$ref": "#/$defs/error"}, {"$ref": "#/$defs/pending"}]},
+    "osh": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code"],
+      "properties": {"code": {"type": "string", "minLength": 1}}
+    },
+    "scriptResult": {
+      "type": "object",
+      "if": {"properties": {"status": {"const": "completed"}}},
+      "then": {"properties": {"events": {"items": {"properties": {"status": {"const": "succeeded"}}}}}},
+      "additionalProperties": false,
+      "required": ["status", "operation_id", "value", "events"],
+      "properties": {
+        "status": {"type": "string", "enum": ["completed", "partial"]},
+        "operation_id": {"$ref": "#/$defs/operation"},
+        "value": {},
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["operation_id", "status"],
+            "if": {"required": ["code"]},
+            "then": {"properties": {"status": {"const": "failed"}}},
+            "properties": {
+              "operation_id": {"$ref": "#/$defs/operation"},
+              "status": {"type": "string", "enum": ["succeeded", "failed", "needs_approval", "unknown", "running", "not_started"]},
+              "code": {"$ref": "#/$defs/error/properties/code"}
+            }
+          }
+        }
+      }
+    },
+    "oshResult": {"oneOf": [{"$ref": "#/$defs/scriptResult"}, {"$ref": "#/$defs/error"}, {"$ref": "#/$defs/pending"}]},
+    "start": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command"],
+      "properties": {
+        "action": {"const": "run"},
+        "command": {"type": "string", "minLength": 1},
+        "wait_ms": {"type": "integer", "minimum": 0},
+        "timeout_ms": {"type": "integer", "minimum": 1},
+        "environment_id": {"$ref": "#/$defs/id"},
+        "cwd": {
+          "type": "string",
+          "pattern": "^/workspace(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]+)*(?![\\s\\S])"
+        },
+        "session_id": {"const": "new"}
+      }
+    },
+    "resume": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "session_id"],
+      "properties": {
+        "action": {"const": "run"},
+        "command": {"type": "string", "minLength": 1},
+        "wait_ms": {"type": "integer", "minimum": 0},
+        "timeout_ms": {"type": "integer", "minimum": 1},
+        "session_id": {"$ref": "#/$defs/session"}
+      }
+    },
+    "read": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "run_id", "cursor"],
+      "properties": {
+        "action": {"const": "read"},
+        "run_id": {"$ref": "#/$defs/runId"},
+        "cursor": {"type": "integer", "minimum": 0},
+        "wait_ms": {"type": "integer", "minimum": 0}
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "run_id", "text"],
+      "properties": {
+        "action": {"const": "input"},
+        "run_id": {"$ref": "#/$defs/runId"},
+        "text": {"type": "string", "minLength": 1}
+      }
+    },
+    "signal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "run_id"],
+      "properties": {
+        "action": {"type": "string", "enum": ["interrupt", "terminate"]},
+        "run_id": {"$ref": "#/$defs/runId"}
+      }
+    },
+    "close": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "session_id"],
+      "properties": {"action": {"const": "close"}, "session_id": {"$ref": "#/$defs/session"}}
+    },
+    "oneShot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "operation_id",
+        "environment_id",
+        "run_id",
+        "cursor",
+        "next_cursor",
+        "has_more",
+        "stdout",
+        "stderr"
+      ],
+      "properties": {
+        "status": {"type": "string", "enum": ["running", "exited", "terminated"]},
+        "operation_id": {"$ref": "#/$defs/operation"},
+        "environment_id": {"$ref": "#/$defs/id"},
+        "run_id": {"$ref": "#/$defs/runId"},
+        "cursor": {"type": "integer", "minimum": 0},
+        "next_cursor": {"type": "integer", "minimum": 0},
+        "has_more": {"type": "boolean"},
+        "stdout": {"type": "string"},
+        "stderr": {"type": "string"},
+        "exit_code": {"type": "integer"},
+        "log_ref": {
+          "type": "string",
+          "pattern": "^/oxidane/threads/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/outputs/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]+(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]+)*(?![\\s\\S])"
+        }
+      },
+      "if": {"properties": {"status": {"const": "exited"}}},
+      "then": {"required": ["exit_code"]},
+      "else": {"not": {"required": ["exit_code"]}}
+    },
+    "interactive": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "operation_id",
+        "environment_id",
+        "run_id",
+        "cursor",
+        "next_cursor",
+        "has_more",
+        "session_id",
+        "output"
+      ],
+      "properties": {
+        "status": {"type": "string", "enum": ["running", "exited", "terminated"]},
+        "operation_id": {"$ref": "#/$defs/operation"},
+        "environment_id": {"$ref": "#/$defs/id"},
+        "run_id": {"$ref": "#/$defs/runId"},
+        "cursor": {"type": "integer", "minimum": 0},
+        "next_cursor": {"type": "integer", "minimum": 0},
+        "has_more": {"type": "boolean"},
+        "session_id": {"$ref": "#/$defs/session"},
+        "output": {"type": "string"},
+        "exit_code": {"type": "integer"},
+        "log_ref": {
+          "type": "string",
+          "pattern": "^/oxidane/threads/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/outputs/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]+(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]+)*(?![\\s\\S])"
+        }
+      },
+      "if": {"properties": {"status": {"const": "exited"}}},
+      "then": {"required": ["exit_code"]},
+      "else": {"not": {"required": ["exit_code"]}}
+    },
+    "ack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "operation_id", "run_id"],
+      "properties": {
+        "status": {"const": "accepted"},
+        "operation_id": {"$ref": "#/$defs/operation"},
+        "run_id": {"$ref": "#/$defs/runId"}
+      }
+    },
+    "closed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "operation_id", "session_id"],
+      "properties": {
+        "status": {"const": "closed"},
+        "operation_id": {"$ref": "#/$defs/operation"},
+        "session_id": {"$ref": "#/$defs/session"}
+      }
+    },
+    "readResult": {
+      "oneOf": [
+        {"$ref": "#/$defs/oneShot"},
+        {"$ref": "#/$defs/interactive"},
+        {"$ref": "#/$defs/error"},
+        {"$ref": "#/$defs/pending"}
+      ]
+    },
+    "oneShotResult": {"oneOf": [{"$ref": "#/$defs/oneShot"}, {"$ref": "#/$defs/error"}, {"$ref": "#/$defs/pending"}]},
+    "interactiveResult": {"oneOf": [{"$ref": "#/$defs/interactive"}, {"$ref": "#/$defs/error"}, {"$ref": "#/$defs/pending"}]},
+    "controlResult": {"oneOf": [{"$ref": "#/$defs/ack"}, {"$ref": "#/$defs/error"}, {"$ref": "#/$defs/pending"}]},
+    "closeResult": {"oneOf": [{"$ref": "#/$defs/closed"}, {"$ref": "#/$defs/error"}, {"$ref": "#/$defs/pending"}]}
+  }
+}

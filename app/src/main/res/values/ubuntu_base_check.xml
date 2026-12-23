@@ -1,5 +1,20 @@
 <resources>
-    <string name="ubuntu_archive_choose">Check a local Ubuntu Base 26.04.1 archive</string>
+    <string name="ubuntu_download">Download Ubuntu Base</string>
+    <string name="ubuntu_download_url">tar.gz download URL</string>
+    <string name="ubuntu_download_reset">Restore default</string>
+    <string name="ubuntu_download_invalid">Enter a direct HTTPS link without credentials or a fragment.</string>
+    <string name="ubuntu_download_confirm">Download and verify</string>
+    <string name="ubuntu_download_working">Downloading…</string>
+    <string name="ubuntu_download_percent">Downloading · %1$d%%</string>
+    <string name="ubuntu_download_verifying">Checking local archive…</string>
+    <string name="ubuntu_download_verified">Downloaded and verified %1$s. Not installed yet.</string>
+    <string name="ubuntu_download_cached">Already downloaded and verified. No download needed.</string>
+    <string name="ubuntu_download_use">Use archive</string>
+    <string name="ubuntu_download_error">Download failed. Check the network, storage and direct link, then try again.</string>
+    <string name="ubuntu_download_mirror">Use a direct mirror of this Ubuntu Base release. Only matching archives are kept.</string>
+    <string name="ubuntu_download_unsupported">Ubuntu Base downloads require arm64 or x86_64.</string>
+    <string name="ubuntu_download_release">26.04.1 LTS · %1$s · ≈ 33 MiB</string>
+    <string name="ubuntu_archive_local">Local file</string>
     <string name="ubuntu_archive_ok">Matches the published checksum for %1$s. Device ABI matches. Installation is pending.</string>
     <string name="ubuntu_archive_abi">Matches %1$s, but this device does not advertise the required ABI.</string>
     <string name="ubuntu_archive_other">This file does not match the published 26.04.1 arm64 or amd64 archives.</string>
