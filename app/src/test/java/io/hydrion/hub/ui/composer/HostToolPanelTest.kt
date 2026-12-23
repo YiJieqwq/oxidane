@@ -64,6 +64,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+private typealias WaitFailure = (String, Throwable) -> AssertionError
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "en-rUS-w407dp-h915dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -97,7 +99,7 @@ class HostToolPanelTest {
             }
             vm = ViewModelProvider(owner, factory)[HubViewModel::class.java]
         }
-        awaitUi { vm.workspaceLoad.value == WorkspaceLoad.Ready }
+        awaitUi(::WorkspaceNotReady) { vm.workspaceLoad.value == WorkspaceLoad.Ready }
         screen.activityRule.scenario.onActivity { activity ->
             vm.setDraft("Panel draft")
             activity.setContent { CompositionLocalProvider(LocalViewModelStoreOwner provides owner) { HydrionApp() } }
@@ -107,8 +109,8 @@ class HostToolPanelTest {
 
     private fun label(id: Int) = screen.activity.getString(id)
     private fun act(id: String) = screen.onNodeWithTag("panel-action:" + id)
-    private fun tap(id: String) {
-        awaitUi { screen.onAllNodes(hasTestTag("panel-action:" + id) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+    private fun tap(id: String, failure: WaitFailure? = null) {
+        awaitUi(failure) { screen.onAllNodes(hasTestTag("panel-action:" + id) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         if (id in listOf("Environment", "Settings", "Files", "Terminal")) act(id).assertIsDisplayed().performTouchInput { click() }
         else act(id).performScrollTo().performClick()
     }
@@ -118,11 +120,57 @@ class HostToolPanelTest {
         screen.onNodeWithTag(tag).performScrollTo().assertIsOff().performClick().assertIsOn()
     }
     private fun dialogButton(id: Int) = screen.onNode(hasText(label(id)) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
-    private fun awaitUi(test: () -> Boolean) = screen.waitUntil(10000) {
-        shadowOf(Looper.getMainLooper()).idle()
-        test()
+
+    // Gradle's short failure log prints the exception type and line, omitting the message.
+    private class WorkspaceNotReady(s: String, t: Throwable) : AssertionError(s, t)
+    private class InitialProjectNotEnabled(s: String, t: Throwable) : AssertionError(s, t)
+    private class PickerActionNotEnabled(s: String, t: Throwable) : AssertionError(s, t)
+    private class StaleChoiceWarningMissing(s: String, t: Throwable) : AssertionError(s, t)
+    private class RestoredBindingNotObserved(s: String, t: Throwable) : AssertionError(s, t)
+    private class ClearBindingNotObserved(s: String, t: Throwable) : AssertionError(s, t)
+    private class FirstPeerBindingNotObserved(s: String, t: Throwable) : AssertionError(s, t)
+    private class SettingsActionNotEnabled(s: String, t: Throwable) : AssertionError(s, t)
+    private class ProjectDescriptionMissing(s: String, t: Throwable) : AssertionError(s, t)
+    private class FilesOnlyBindingNotObserved(s: String, t: Throwable) : AssertionError(s, t)
+    private class LatestPeerBindingNotObserved(s: String, t: Throwable) : AssertionError(s, t)
+    private class EditedDraftNotPersisted(s: String, t: Throwable) : AssertionError(s, t)
+
+    private class NoProjectRevision(t: Throwable) : Exception(t)
+    private class NoProjectObserver(t: Throwable) : Exception(t)
+
+    private fun awaitUi(failure: WaitFailure? = null, test: () -> Boolean) {
+        var polls = 0
+        try {
+            screen.waitUntil(10000) {
+                polls++
+                shadowOf(Looper.getMainLooper()).idle()
+                test()
+            }
+        } catch (timeout: ComposeTimeoutException) {
+            if (failure == null) throw timeout
+            val store = vm.threadStore
+            val load = vm.workspaceLoad.value
+            val chat = vm.state.value.current
+            val project = if (load == WorkspaceLoad.Ready) vm.currentProject.value else null
+            val revision = store?.projectRevision?.value
+            val observers = store?.projectRevision?.subscriptionCount?.value
+            // Preserve the original timeout. Surface missing publication/subscription in short logs too.
+            val cause = when {
+                load != WorkspaceLoad.Ready -> timeout
+                revision == 0L -> NoProjectRevision(timeout)
+                observers == 0 -> NoProjectObserver(timeout)
+                else -> timeout
+            }
+            throw failure("10s, polls=$polls, mainIdle=${Looper.getMainLooper().queue.isIdle}, load=$load, " +
+                "revision=${store?.revision?.value}, projectRevision=$revision, " +
+                "observers=$observers, generation=${project?.generation}, " +
+                "enabled=${project?.enabled}, sameThread=${project?.threadId == chat.id}, " +
+                "hasContainer=${chat.environmentId != null}, hasNotice=${vm.notice.value != null}", cause)
+        }
     }
-    private fun waitForText(text: String) = awaitUi { screen.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun waitForText(text: String, failure: WaitFailure? = null) =
+        awaitUi(failure) { screen.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     private fun open() {
         screen.onNodeWithTag("header-more", true).assertIsEnabled().performSemanticsAction(SemanticsActions.OnLongClick)
         // The scrolling body exposes its semantics only after the composer finishes opening.
@@ -567,11 +615,11 @@ class HostToolPanelTest {
     }
 
     @Test fun staleClearInOpenPickerPromptsForNewChoiceEvenAfterPeerReturnsToSameProject() {
-        awaitUi { vm.currentProject.value?.enabled == true }
+        awaitUi(::InitialProjectNotEnabled) { vm.currentProject.value?.enabled == true }
         val initial = requireNotNull(vm.currentProject.value)
         val peer = ThreadChatStore(requireNotNull(vm.threadStore).root).also { it.load() }
         workspace()
-        tap("Environment")
+        tap("Environment", ::PickerActionNotEnabled)
         val clear = screen.onNodeWithText(label(R.string.panel_clear_binding)).assertIsEnabled()
         val click = requireNotNull(clear.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
         val restored = screen.runOnIdle {
@@ -581,11 +629,11 @@ class HostToolPanelTest {
             assertTrue(click())
             back.binding
         }
-        waitForText(label(R.string.project_binding_changed))
-        awaitUi { vm.currentProject.value == restored }
+        waitForText(label(R.string.project_binding_changed), ::StaleChoiceWarningMissing)
+        awaitUi(::RestoredBindingNotObserved) { vm.currentProject.value == restored }
         assertEquals(restored, peer.projectBinding(initial.threadId))
         clear.assertIsEnabled().performClick()
-        awaitUi { vm.currentProject.value?.enabled == false }
+        awaitUi(::ClearBindingNotObserved) { vm.currentProject.value?.enabled == false }
         assertEquals(restored.copy(enabled = false, generation = restored.generation + 1),
             peer.projectBinding(initial.threadId))
         act("Files").assertIsNotEnabled()
@@ -598,18 +646,22 @@ class HostToolPanelTest {
             catalog.createEnvironment(catalog.catalog().containers.single().id, "Peer project")
             catalog.catalog().environments.single()
         }
-        awaitUi { vm.currentProject.value?.enabled == true }
+        awaitUi(::InitialProjectNotEnabled) { vm.currentProject.value?.enabled == true }
         val original = requireNotNull(vm.currentProject.value)
         val id = original.threadId
         val root = requireNotNull(vm.threadStore).root
         val peer = ThreadChatStore(root).also { it.load() }
         val peerChoice = peer.selectProjectEnvironment(original, legacy.id, filesOnly = false)
-        awaitUi { vm.currentProject.value == peerChoice.binding && vm.state.value.current.environmentId == legacy.id }
+        awaitUi(::FirstPeerBindingNotObserved) {
+            vm.currentProject.value == peerChoice.binding && vm.state.value.current.environmentId == legacy.id
+        }
         workspace()
-        tap("Settings")
-        waitForText(label(R.string.project_description))
+        tap("Settings", ::SettingsActionNotEnabled)
+        waitForText(label(R.string.project_description), ::ProjectDescriptionMissing)
         screen.onNodeWithContentDescription(label(R.string.env_binding)).assertIsOff().performClick()
-        awaitUi { vm.currentProject.value?.enabled == true && vm.state.value.current.environmentId == null }
+        awaitUi(::FilesOnlyBindingNotObserved) {
+            vm.currentProject.value?.enabled == true && vm.state.value.current.environmentId == null
+        }
         val active = requireNotNull(vm.currentProject.value)
         assertEquals(original.copy(generation = original.generation + 2), active)
         assertEquals(active, peer.projectBinding(id))
@@ -618,8 +670,10 @@ class HostToolPanelTest {
         // A fresh draft save must leave that newer decision intact.
         val last = peer.selectProjectEnvironment(active, legacy.id, filesOnly = false)
         screen.runOnIdle { vm.setDraft("Text after switching") }
-        awaitUi { vm.currentProject.value == last.binding && vm.state.value.current.environmentId == legacy.id }
-        awaitUi { peer.load().drafts[id]?.text == "Text after switching" }
+        awaitUi(::LatestPeerBindingNotObserved) {
+            vm.currentProject.value == last.binding && vm.state.value.current.environmentId == legacy.id
+        }
+        awaitUi(::EditedDraftNotPersisted) { peer.load().drafts[id]?.text == "Text after switching" }
         val cold = ThreadChatStore(root)
         val saved = cold.load()
         assertEquals(legacy.id, requireNotNull(saved.unsent).environmentId)
