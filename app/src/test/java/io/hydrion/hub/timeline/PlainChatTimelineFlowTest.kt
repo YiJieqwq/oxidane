@@ -42,6 +42,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -64,6 +68,28 @@ abstract class PlainChatFixture(
 
     protected fun historyWriter(vm: HubViewModel): Mutex =
         HubViewModel::class.java.getDeclaredField("historyLock").apply { isAccessible = true }.get(vm) as Mutex
+
+    // Project lookup can hold historyLock across IO and resume on the paused main looper.
+    // Queue on the real mutex before pumping Main, even after the editor scope was cleared.
+    protected fun lockHistoryWriter(writer: Mutex) {
+        val scope = MainScope()
+        var acquired = false
+        try {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                writer.lock()
+                acquired = true
+            }
+            if (!acquired) screen.waitUntil(15_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                acquired
+            }
+        } catch (failure: Throwable) {
+            if (acquired) writer.unlock()
+            throw failure
+        } finally {
+            scope.cancel()
+        }
+    }
 
     @Composable protected open fun AppContent() = HydrionApp()
 

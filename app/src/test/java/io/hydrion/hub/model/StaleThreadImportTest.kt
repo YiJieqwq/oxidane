@@ -350,7 +350,7 @@ class StaleThreadImportTest : PlainChatFixture() {
         val writer = historyWriter(vm)
         val scope = requireNotNull(vm.viewModelScope.coroutineContext[kotlinx.coroutines.Job])
         val previous = scope.children.toSet()
-        runBlocking { writer.lock() }
+        lockHistoryWriter(writer)
         val cleanup = try {
             newChatFromHeader()
             assertNotEquals(id, vm.state.value.current.id)

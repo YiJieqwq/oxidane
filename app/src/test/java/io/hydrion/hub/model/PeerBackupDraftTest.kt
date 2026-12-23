@@ -86,7 +86,7 @@ class PeerBackupDraftTest : PlainChatFixture(createAndroidComposeRule<MainActivi
                     it.get(a) as Mutex
                 }
                 // Block only window A's writer. B may commit the verified backup normally.
-                runBlocking { writer.lock() }
+                lockHistoryWriter(writer)
                 lockedWriter = writer
                 screen.runOnIdle { a.openConversation(sibling.id) }
                 input.performClick().performTextReplacement(siblingNew)

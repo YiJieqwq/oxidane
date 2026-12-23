@@ -13,7 +13,6 @@ import java.net.HttpURLConnection
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
-import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -89,7 +88,7 @@ class DurableSendTest : PlainChatFixture() {
                 val saved = disk.load()
                 saved.unsent?.id == sender && saved.drafts[sender] == submitted
             }
-            runBlocking { writer.lock() }
+            lockHistoryWriter(writer)
             locked = true
             val send = screen.onNodeWithContentDescription("发送消息")
             send.assertIsEnabled().performTouchInput { doubleClick() }

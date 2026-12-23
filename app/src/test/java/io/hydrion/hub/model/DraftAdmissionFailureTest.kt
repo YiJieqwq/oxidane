@@ -31,8 +31,6 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.withLock
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -135,7 +133,7 @@ class DraftAdmissionFailureTest : PlainChatFixture() {
         }
         try {
             val writer = historyWriter(vm)
-            runBlocking { writer.lock() }
+            lockHistoryWriter(writer)
             try {
                 clickSend()
                 screen.onNodeWithTag("header-drawer-capsule").performTouchInput { click() }
@@ -189,7 +187,7 @@ class DraftAdmissionFailureTest : PlainChatFixture() {
         val writer = historyWriter(vm)
         val lifetime = vm.viewModelScope.coroutineContext.job
         val before = lifetime.children.toSet()
-        runBlocking { writer.lock() }
+        lockHistoryWriter(writer)
         val pending = try {
             clickSend()
             assertOriginalDraft(vm)
@@ -209,7 +207,8 @@ class DraftAdmissionFailureTest : PlainChatFixture() {
             pending.all { it.isCompleted } && (!closeOwner || lifetime.isCompleted)
         }
         // A barrier behind the released writer also covers a conflated autosave already in flight.
-        runBlocking { writer.withLock {} }
+        lockHistoryWriter(writer)
+        writer.unlock()
         if (!closeOwner) {
             assertOriginalDraft(vm)
             screen.runOnIdle { owner.viewModelStore.clear() }

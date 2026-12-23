@@ -125,7 +125,7 @@ class FastDraftSendTest : PlainChatFixture() {
 
         // Hold A's writer before B commits. A still has the old base when the user taps Send.
         val writer = historyWriter(a)
-        runBlocking { writer.lock() }
+        lockHistoryWriter(writer)
         val warning = try {
             editor.performClick().performTextReplacement(peerDraft.text)
             until("B's edit reached SQLite") { stored(t.id).second == peerDraft }
@@ -248,7 +248,7 @@ class FastDraftSendTest : PlainChatFixture() {
             a.viewModelScope.async(start = CoroutineStart.UNDISPATCHED) { a.notice.first { it != null } }
         }
         val gate = historyWriter(a)
-        runBlocking { gate.lock() }
+        lockHistoryWriter(gate)
         try {
             if (!editAfterClick) peerEdit()
             screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performClick()
