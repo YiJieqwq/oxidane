@@ -767,6 +767,13 @@ class HostToolPanelTest {
         tap("Environment")
         waitForText("Text workspace")
         screen.onNode(hasText("Text workspace") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+        // Files is also enabled for the default file-only project while binding is in flight.
+        val strip = hasTestTag("status-environment") and hasContentDescription("${label(R.string.panel_work)}, ${env.name}")
+        awaitUi {
+            vm.state.value.current.environmentId == env.id &&
+                screen.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() &&
+                screen.onNode(strip, useUnmergedTree = true).isDisplayed()
+        }
         tap("Files")
         screen.onNodeWithTag("panel-directory-path").assertIsDisplayed().assertTextEquals("/workspace")
         waitForText("note.md")
