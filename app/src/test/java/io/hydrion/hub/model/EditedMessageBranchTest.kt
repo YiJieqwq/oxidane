@@ -85,7 +85,7 @@ class EditedMessageBranchTest {
         assertFalse(branch.pinned)
         assertEquals(source.assistantId, branch.assistantId)
         assertEquals(source.modelRoutes, branch.modelRoutes)
-        assertEquals(source.environmentId, branch.environmentId)
+        assertNull(branch.environmentId)
         assertEquals(sharedPrefix + listOf("Edited question", "Reply to Edited question"), branch.messages.map { it.text })
         assertEquals(branch.messages[2].id, branch.contextStart)
         assertTrue(branch.messages.none { next -> source.messages.any { it.id == next.id } })

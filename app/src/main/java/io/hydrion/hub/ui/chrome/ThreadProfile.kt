@@ -341,7 +341,11 @@ private fun ProfileEnvironment(name: String?, ready: Boolean?, actions: Workspac
     val status = when (ready) {
         true -> R.string.workspace_ready
         false -> R.string.workspace_error
-        null -> if (name == null) R.string.panel_unbound else R.string.profile_checking
+        null -> when {
+            actions.fileOnly -> R.string.project_files_only
+            name == null -> R.string.panel_unbound
+            else -> R.string.profile_checking
+        }
     }
     val change = stringResource(if (actions.selected) R.string.status_switch else R.string.panel_choose)
     val description = stringResource(status)

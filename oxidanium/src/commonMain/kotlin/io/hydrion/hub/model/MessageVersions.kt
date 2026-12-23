@@ -75,7 +75,7 @@ fun Conversation.copyThrough(end: Int, name: String, time: Long, keepVersions: B
     val copied = if (!keepVersions) emptyMap() else versions.filterKeys { it in ids }.map { (id, group) ->
         ids.getValue(id) to group.copy(others = group.others.map(::independent))
     }.toMap()
-    return copy(id = newId(), title = name, titleSourceId = null, pinned = false, updatedAt = time,
+    return copy(id = newId(), title = name, titleSourceId = null, pinned = false, updatedAt = time, environmentId = null,
         messages = prefix.map(::independent), contextStart = ids[contextStart], versions = copied,
         recoveredInterruptedSources = emptySet())
 }

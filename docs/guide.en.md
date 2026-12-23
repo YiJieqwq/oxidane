@@ -167,7 +167,7 @@ The developer APIs plan commands, preserve each argument separately and mount on
 
 ## Build and test
 
-Use JDK 17. Install the Android SDK packages `platforms;android-37.2`, `build-tools;37.0.0` and `platform-tools` (includes `adb`). The project uses Gradle Wrapper 9.8.1, Android Gradle Plugin 9.4.1, Kotlin 2.5.0 and Compose Compiler 2.5.0. The minimum Android version is 8.0 (API 26).
+Use JDK 17. Install the Android SDK packages `platforms;android-37.2`, `build-tools;37.0.0`, `platform-tools` (includes `adb`) and `ndk;28.2.13676358`. Linux file project tests use `cc` to compile the same C source for the host JVM. The project uses Gradle Wrapper 9.8.1, Android Gradle Plugin 9.4.1, Kotlin 2.5.0 and Compose Compiler 2.5.0. The minimum Android version is 8.0 (API 26).
 
 From the repository root, run the same tests and builds as CI.
 

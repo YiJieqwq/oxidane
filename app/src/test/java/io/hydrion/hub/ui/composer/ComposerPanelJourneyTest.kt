@@ -92,6 +92,7 @@ import io.hydrion.hub.ui.settings.StyleEditorState
 import io.hydrion.hub.ui.settings.assistantFeatureDirectory
 import java.io.File
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -2970,7 +2971,7 @@ class ComposerPanelJourneyTest {
         val raised = checkHeaderStatus()
         assertEquals("Shortcuts and two compact rows with padding", 120f, bounds("workspace-page").height / dp, 1f)
         ui.onNodeWithTag("panel-action:Environment").assertIsDisplayed()
-        ui.onNodeWithTag("panel-action:Files").assertIsNotEnabled()
+        ui.onNodeWithTag("panel-action:Files").assertIsEnabled()
         capture("workspace-empty")
         val handle = bounds("status-heading").center
         press(handle)
@@ -4384,7 +4385,7 @@ class ComposerPanelJourneyTest {
             vm.setDraft("再给我讲讲极夜吧。")
         }
         val id = vm.state.value.current.id
-        runBlocking { vm.bindEnvironment(id, work.id) }
+        bindWorkspace(id, work.id)
         waitForEnvironment(work.name)
         ui.waitUntil(5_000) { ui.onAllNodesWithTag("workspace-status", true).fetchSemanticsNodes().isNotEmpty() }
         val original = vm.state.value
@@ -4543,7 +4544,11 @@ class ComposerPanelJourneyTest {
             tag("profile-bind").performTouchInput { click() }
             ui.onNode(hasText("Oxidane") and hasAnyAncestor(isDialog())).assertIsDisplayed()
             ui.onNodeWithText(ui.activity.getString(R.string.panel_clear_binding)).performClick()
-            ui.waitUntil(5_000) { vm.state.value.current.environmentId == null }
+            ui.waitUntil(5_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                val chat = vm.state.value.current
+                chat.id == id && chat.environmentId == null
+            }
             tag("profile-action:Files").assertIsNotEnabled()
             tag("profile-action:Terminal").assertIsNotEnabled()
             tag("profile-action:Settings").assertIsEnabled()
@@ -4573,7 +4578,7 @@ class ComposerPanelJourneyTest {
         tag("header-assistant-avatar").performTouchInput { click() }
         keyboard(0, 24)
         tag("profile-title").assertTextEquals(longName)
-        tag("profile-action:Files").assertIsNotEnabled()
+        tag("profile-action:Files").assertIsEnabled()
         profileCapture("narrow")
         tag("thread-copy").performScrollTo().assertIsDisplayed()
         val layouts = mutableListOf<TextLayoutResult>()
@@ -4688,7 +4693,7 @@ class ComposerPanelJourneyTest {
         }
         val workspace = createWorkspace("Ice")
         val threadId = vm.state.value.current.id
-        runBlocking { vm.bindEnvironment(threadId, workspace.id) }
+        bindWorkspace(threadId, workspace.id)
         tag("conversation-chip").performTouchInput { click() }
         tag("profile-action:Settings").performTouchInput { click() }
         ui.onNode(hasText(ui.activity.getString(R.string.settings_environments)) and hasAnyAncestor(isDialog()))
@@ -4758,6 +4763,19 @@ class ComposerPanelJourneyTest {
         } finally {
             clock.autoAdvance = true
         }
+    }
+
+    // Binding resumes on Main after database IO. Let Robolectric drain that queue while we wait.
+    private fun bindWorkspace(threadId: String, environmentId: String) {
+        val binding = ui.runOnIdle {
+            vm.viewModelScope.launch { vm.bindEnvironment(threadId, environmentId) }
+        }
+        ui.waitUntil(5_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            val chat = vm.state.value.current
+            binding.isCompleted && chat.id == threadId && chat.environmentId == environmentId
+        }
+        assertFalse(binding.isCancelled)
     }
 
     private fun createWorkspace(name: String) = runBlocking {
@@ -4875,14 +4893,14 @@ class ComposerPanelJourneyTest {
             ui.waitForIdle()
             if (editor.fetchSemanticsNode().config[SemanticsProperties.Focused]) back()
         }
-        val unbound = ui.activity.getString(R.string.panel_unbound)
-        expectLabel(unbound)
+        val local = ui.activity.getString(R.string.project_files_only)
+        expectLabel(local)
         tag("workspace-status").assertDoesNotExist()
         val folded = checkHeaderStatus()
         checkSendColors(false)
         tag("chat-composer-attach").performTouchInput { click() }
         tag("chat-attachments-page").assertIsDisplayed()
-        expectLabel(unbound)
+        expectLabel(local)
         back()
         editor.performClick()
         keyboard(260)
@@ -4959,7 +4977,7 @@ class ComposerPanelJourneyTest {
         runBlocking { vm.environments.renameEnvironment(environmentId, "Workshop") }
         expectLabel("Workshop")
         ui.runOnIdle { vm.openConversation(previous) }
-        expectLabel(unbound)
+        expectLabel(local)
         tag("workspace-status").assertDoesNotExist()
         editor.assertTextEquals(draft)
     }

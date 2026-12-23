@@ -42,25 +42,31 @@ private fun attachmentUri(raw: String): URI {
     return ref
 }
 
+internal fun localThreadFile(context: Context, raw: String): File {
+    val ref = attachmentUri(raw)
+    if (ref.rawAuthority != context.packageName + ".images") unsupported()
+    if (ref.rawQuery != null) unsupported()
+    val parts = ref.rawPath.orEmpty().removePrefix("/").split('/')
+    if (parts.size != 2) unsupported()
+    val name = parts[1]
+    val dir = when (parts[0]) {
+        "camera" -> File(context.filesDir, "camera-attachments").takeIf { name.matches(Regex("Photo-[A-Za-z0-9_-]+\\.jpg")) }
+        "generated" -> File(context.cacheDir, "copies").takeIf { name.matches(Regex("HydrionHub-[A-Za-z0-9_-]+\\.png")) }
+        "restored" -> File(context.filesDir, "restored-attachments").takeIf {
+            threadMediaHash.matches(name) || pickedAttachmentName.matches(name) || name.matches(Regex("thread-[A-Za-z0-9_-]+\\.asset"))
+        }
+        else -> null
+    } ?: unsupported()
+    if (!Files.isDirectory(dir.toPath(), NOFOLLOW_LINKS)) throw FileNotFoundException()
+    val file = File(dir, name)
+    if (!Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS)) throw FileNotFoundException()
+    return file
+}
+
 private fun openThreadAttachment(context: Context, raw: String): InputStream {
     val ref = attachmentUri(raw)
     if (ref.rawAuthority == context.packageName + ".images") {
-        if (ref.rawQuery != null) unsupported()
-        val parts = ref.rawPath.orEmpty().removePrefix("/").split('/')
-        if (parts.size != 2) unsupported()
-        val name = parts[1]
-        val dir = when (parts[0]) {
-            "camera" -> File(context.filesDir, "camera-attachments").takeIf { name.matches(Regex("Photo-[A-Za-z0-9_-]+\\.jpg")) }
-            "generated" -> File(context.cacheDir, "copies").takeIf { name.matches(Regex("HydrionHub-[A-Za-z0-9_-]+\\.png")) }
-            "restored" -> File(context.filesDir, "restored-attachments").takeIf {
-                threadMediaHash.matches(name) || pickedAttachmentName.matches(name) || name.matches(Regex("thread-[A-Za-z0-9_-]+\\.asset"))
-            }
-            else -> null
-        } ?: unsupported()
-        if (!Files.isDirectory(dir.toPath(), NOFOLLOW_LINKS)) throw FileNotFoundException()
-        val file = File(dir, name)
-        if (!Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS)) throw FileNotFoundException()
-        return Files.newInputStream(file.toPath(), READ, NOFOLLOW_LINKS)
+        return Files.newInputStream(localThreadFile(context, raw).toPath(), READ, NOFOLLOW_LINKS)
     }
     val uri = Uri.parse(raw)
     // Only an individual, explicitly granted SAF document. Never enumerate persisted grants or follow a tree.

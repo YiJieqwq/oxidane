@@ -1,0 +1,186 @@
+[
+  {
+    "name": "tools.files.cp",
+    "input": {
+      "from": "/oxidane/threads/00000000-0000-4000-8000-000000000101/attachments/v_msg1/att_1/source.zip",
+      "to": "/workspace/source.zip"
+    },
+    "result": {
+      "operation_id": "op_1",
+      "status": "copied",
+      "binding_generation": 1,
+      "to": "/oxidane/environments/00000000-0000-4000-8000-000000000001/workspace/source.zip",
+      "source_version": "v_1",
+      "bytes": 2516582
+    }
+  },
+  {
+    "name": "tools.files.cp",
+    "input": {
+      "from": "/workspace/source.zip",
+      "to": "/oxidane/environments/00000000-0000-4000-8000-000000000002/workspace/source.zip"
+    },
+    "result": {
+      "operation_id": "op_2",
+      "status": "copied",
+      "binding_generation": 1,
+      "to": "/oxidane/environments/00000000-0000-4000-8000-000000000002/workspace/source.zip",
+      "source_version": "v_1",
+      "bytes": 2516582
+    }
+  },
+  {
+    "name": "tools.files.cp",
+    "input": {
+      "from": "/workspace/source.zip",
+      "to": "/oxidane/environments/00000000-0000-4000-8000-000000000002/workspace/source.zip"
+    },
+    "result": {"operation_id": "op_3", "status": "error", "code": "ALREADY_EXISTS"}
+  },
+  {
+    "name": "tools.files.cp",
+    "input": {
+      "from": "/workspace/source.zip",
+      "to": "/oxidane/environments/00000000-0000-4000-8000-000000000002/workspace/source.zip",
+      "if_exists": "keep_both"
+    },
+    "result": {
+      "operation_id": "op_4",
+      "status": "copied",
+      "binding_generation": 1,
+      "to": "/oxidane/environments/00000000-0000-4000-8000-000000000002/workspace/source (2).zip",
+      "source_version": "v_1",
+      "bytes": 2516582
+    }
+  },
+  {
+    "name": "tools.files.offer",
+    "input": {"from": "/workspace/source.zip", "recipient_thread_id": "00000000-0000-4000-8000-000000000103"},
+    "result": {
+      "operation_id": "op_5",
+      "status": "offered",
+      "artifact": "artifact://a_demo_v1",
+      "recipient_thread_id": "00000000-0000-4000-8000-000000000103",
+      "source_version": "v_1",
+      "bytes": 2516582
+    }
+  },
+  {
+    "name": "tools.files.cp",
+    "input": {"from": "artifact://a_demo_v1", "to": "/workspace/source.zip"},
+    "result": {
+      "operation_id": "op_6",
+      "status": "copied",
+      "binding_generation": 1,
+      "to": "/oxidane/environments/00000000-0000-4000-8000-000000000003/workspace/source.zip",
+      "source_version": "v_1",
+      "bytes": 2516582
+    }
+  },
+  {
+    "name": "oxidane_exec",
+    "input": {
+      "code": "const result = await tools.files.cp({\"from\": \"/workspace/source.zip\", \"to\": \"/oxidane/environments/00000000-0000-4000-8000-000000000002/workspace/source.zip\"});\nreturn result.status"
+    },
+    "result": {
+      "operation_id": "op_7",
+      "status": "completed",
+      "value": "copied",
+      "events": [{"operation_id": "op_child_1", "status": "succeeded"}]
+    }
+  },
+  {
+    "name": "environment_exec",
+    "input": {"command": "pwd"},
+    "result": {"operation_id": "op_8", "status": "error", "code": "NO_RUNTIME"}
+  },
+  {
+    "name": "environment_exec",
+    "input": {"environment_id": "00000000-0000-4000-8000-000000000002", "command": "pwd"},
+    "result": {
+      "operation_id": "op_9",
+      "status": "exited",
+      "environment_id": "00000000-0000-4000-8000-000000000002",
+      "run_id": "run_build",
+      "cursor": 0,
+      "next_cursor": 1,
+      "has_more": false,
+      "stdout": "/workspace\n",
+      "stderr": "",
+      "exit_code": 0
+    }
+  },
+  {
+    "name": "environment_exec",
+    "input": {"session_id": "new", "command": "pwd", "wait_ms": 2000},
+    "result": {
+      "operation_id": "op_10",
+      "status": "exited",
+      "environment_id": "00000000-0000-4000-8000-000000000001",
+      "run_id": "run_1",
+      "session_id": "sh_1",
+      "cursor": 0,
+      "next_cursor": 1,
+      "has_more": false,
+      "output": "/workspace\r\n",
+      "exit_code": 0
+    }
+  },
+  {
+    "name": "environment_exec",
+    "input": {"action": "run", "session_id": "sh_1", "command": "cd docs && pwd"},
+    "result": {
+      "operation_id": "op_11",
+      "status": "exited",
+      "environment_id": "00000000-0000-4000-8000-000000000001",
+      "run_id": "run_2",
+      "session_id": "sh_1",
+      "cursor": 0,
+      "next_cursor": 1,
+      "has_more": false,
+      "output": "/workspace/docs\r\n",
+      "exit_code": 0
+    }
+  },
+  {
+    "name": "environment_exec",
+    "input": {"session_id": "sh_1", "command": "read name && echo \"$name\"", "wait_ms": 0},
+    "result": {
+      "operation_id": "op_12",
+      "status": "running",
+      "environment_id": "00000000-0000-4000-8000-000000000001",
+      "run_id": "run_3",
+      "session_id": "sh_1",
+      "cursor": 0,
+      "next_cursor": 0,
+      "has_more": false,
+      "output": ""
+    }
+  },
+  {
+    "name": "environment_exec",
+    "input": {"action": "input", "run_id": "run_3", "text": "Dev\n"},
+    "result": {"operation_id": "op_13", "status": "accepted", "run_id": "run_3"}
+  },
+  {
+    "name": "environment_exec",
+    "input": {"action": "read", "run_id": "run_3", "cursor": 0, "wait_ms": 2000},
+    "result": {
+      "operation_id": "op_14",
+      "status": "exited",
+      "environment_id": "00000000-0000-4000-8000-000000000001",
+      "run_id": "run_3",
+      "session_id": "sh_1",
+      "cursor": 0,
+      "next_cursor": 1,
+      "has_more": false,
+      "output": "Dev\r\nDev\r\n",
+      "exit_code": 0
+    }
+  },
+  {
+    "name": "environment_exec",
+    "input": {"action": "close", "session_id": "sh_1"},
+    "result": {"operation_id": "op_15", "status": "closed", "session_id": "sh_1"}
+  }
+]

@@ -9,6 +9,10 @@ android {
         version = release(37) { minorApiLevel = 2 }
     }
     buildToolsVersion = "37.0.0"
+    ndkVersion = "28.2.13676358"
+    externalNativeBuild {
+        ndkBuild { path = file("src/main/jni/Android.mk") }
+    }
 
     defaultConfig {
         applicationId = "io.hydrion.hub.timeline.dev"
@@ -41,6 +45,23 @@ android {
     testOptions.unitTests.isIncludeAndroidResources = true
     buildFeatures {
         compose = true
+    }
+}
+
+// Robolectric runs on the host JVM. Exercise the same no-replace syscall on Linux.
+if (System.getProperty("os.name") == "Linux") {
+    val jni = file("src/main/jni/project_publish.c")
+    val headers = file(System.getProperty("java.home")).resolve("include")
+    val lib = layout.buildDirectory.file("host-jni/liboxidane_publish.so").get().asFile
+    val compileHostPublisher by tasks.registering(Exec::class) {
+        inputs.file(jni)
+        outputs.file(lib)
+        commandLine("cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+            "-I$headers", "-I$headers/linux", jni, "-o", lib)
+    }
+    tasks.withType<Test>().configureEach {
+        dependsOn(compileHostPublisher)
+        jvmArgs("-Djava.library.path=${lib.parent}:${System.getProperty("java.library.path")}")
     }
 }
 

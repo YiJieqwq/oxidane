@@ -167,7 +167,7 @@ OpenAI 的 Base URL 可填 `https://api.openai.com/v1`。HTTPS 地址中不要�
 
 ## 构建与测试
 
-使用 JDK 17，安装 Android SDK 的 `platforms;android-37.2`、`build-tools;37.0.0` 和 `platform-tools`（含 `adb`）。仓库使用 Gradle Wrapper 9.8.1、Android Gradle Plugin 9.4.1 和 Kotlin / Compose Compiler 2.5.0。最低系统为 Android 8.0（API 26）。
+使用 JDK 17，安装 Android SDK 的 `platforms;android-37.2`、`build-tools;37.0.0`、`platform-tools`（含 `adb`）和 `ndk;28.2.13676358`。Linux 上的文件项目单元测试通过 `cc` 编译同一份 C 源码。仓库使用 Gradle Wrapper 9.8.1、Android Gradle Plugin 9.4.1 和 Kotlin / Compose Compiler 2.5.0。最低系统为 Android 8.0（API 26）。
 
 在仓库根目录运行与 CI 相同的测试和构建任务。
 

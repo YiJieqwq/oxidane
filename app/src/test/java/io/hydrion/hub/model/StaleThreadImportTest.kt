@@ -176,7 +176,7 @@ class StaleThreadImportTest : PlainChatFixture() {
     private fun deleteAndDrain(vm: HubViewModel, rejected: Boolean = false, bulk: Boolean = true) {
         val mutex = historyWriter(vm)
         val job = requireNotNull(vm.viewModelScope.coroutineContext[kotlinx.coroutines.Job])
-        check(mutex.tryLock())
+        lockHistoryWriter(mutex)
         val cleanup = try {
             screen.runOnIdle {
                 val before = job.children.toSet()
@@ -350,7 +350,7 @@ class StaleThreadImportTest : PlainChatFixture() {
         val writer = historyWriter(vm)
         val scope = requireNotNull(vm.viewModelScope.coroutineContext[kotlinx.coroutines.Job])
         val previous = scope.children.toSet()
-        runBlocking { writer.lock() }
+        lockHistoryWriter(writer)
         val cleanup = try {
             newChatFromHeader()
             assertNotEquals(id, vm.state.value.current.id)
@@ -437,10 +437,11 @@ class StaleThreadImportTest : PlainChatFixture() {
         assertEquals(1, rawPageCount(app, saved.first))
         val lock = historyWriter(b)
         val scope = requireNotNull(b.viewModelScope.coroutineContext[kotlinx.coroutines.Job])
-        val previous = scope.children.toSet()
-        val revision = second.revision.value
-        check(lock.tryLock())
+        val revision: Long
+        lockHistoryWriter(lock)
         val cleanup = try {
+            val previous = scope.children.toSet()
+            revision = second.revision.value
             newChatFromHeader()
             assertNotEquals(id, b.state.value.current.id)
             scope.children.toSet() - previous
@@ -490,9 +491,10 @@ class StaleThreadImportTest : PlainChatFixture() {
 
         val lock = historyWriter(b)
         val scope = requireNotNull(b.viewModelScope.coroutineContext[kotlinx.coroutines.Job])
-        val revision = second.revision.value
-        check(lock.tryLock())
+        val revision: Long
+        lockHistoryWriter(lock)
         val cleanup = try {
+            revision = second.revision.value
             screen.runOnIdle {
                 val prior = scope.children.toSet()
                 b.newConversation()

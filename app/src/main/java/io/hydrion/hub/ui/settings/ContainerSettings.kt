@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.hydrion.hub.R
 import io.hydrion.hub.model.HubViewModel
+import io.hydrion.hub.model.ProjectAccessChanged
 import io.hydrion.hub.model.WorkspaceLoad
 import io.hydrion.hub.runtime.*
 import io.hydrion.hub.ui.theme.HubShapes
@@ -35,12 +36,15 @@ import kotlinx.coroutines.launch
 internal fun ContainerSettings(vm: HubViewModel, onBack: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val loaded by vm.workspaceLoad.collectAsStateWithLifecycle()
+    val observed by vm.currentProject.collectAsStateWithLifecycle()
+    val project = observed?.takeIf { it.threadId == state.current.id }
     val store = vm.environments
     val scope = rememberCoroutineScope()
     var catalog by remember { mutableStateOf<ProotCatalog?>(null) }
     var loadAttempt by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
+    var bindingChanged by remember(state.current.id) { mutableStateOf(false) }
     var form by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf<ProotCheck?>(null) }
@@ -54,9 +58,11 @@ internal fun ContainerSettings(vm: HubViewModel, onBack: () -> Unit) {
         if (busy) return
         busy = true
         error = false
+        bindingChanged = false
         scope.launch {
             try { action() }
             catch (cancel: CancellationException) { throw cancel }
+            catch (_: ProjectAccessChanged) { bindingChanged = true }
             catch (_: Exception) { error = true }
             finally { busy = false }
         }
@@ -66,6 +72,7 @@ internal fun ContainerSettings(vm: HubViewModel, onBack: () -> Unit) {
         editing = id
         result = null
         error = false
+        bindingChanged = false
         form = kind
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -94,7 +101,22 @@ internal fun ContainerSettings(vm: HubViewModel, onBack: () -> Unit) {
                     enabled = !busy, onClick = { edit("container", container.id) })
             }
             item { Spacer(Modifier.height(12.dp)); RuntimeHeading(stringResource(R.string.container_environments)) }
-            if (snapshot.environments.isEmpty()) item {
+            if (bindingChanged) item { Text(stringResource(R.string.project_binding_changed), color = MaterialTheme.colorScheme.error) }
+            if (project != null) item(key = "local-${project.environmentId}") {
+                val bound = project.enabled && state.current.environmentId == null
+                val label = stringResource(if (bound) R.string.env_unbinding else R.string.env_binding)
+                val enabled = !busy && loaded == WorkspaceLoad.Ready
+                fun select(value: Boolean) {
+                    perform { vm.bindEnvironment(project.threadId, null, project, filesOnly = value) }
+                }
+                RuntimeRow(R.drawable.lucide_folder_code, stringResource(R.string.project_files_only),
+                    stringResource(R.string.project_description), enabled, { select(!bound) },
+                    last = snapshot.environments.isEmpty()) {
+                    Checkbox(checked = bound, enabled = enabled, onCheckedChange = ::select,
+                        modifier = Modifier.semantics { contentDescription = label })
+                }
+            }
+            if (snapshot.environments.isEmpty() && project == null) item {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 36.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(painterResource(R.drawable.lucide_folder_code), null, Modifier.size(44.dp),
@@ -116,11 +138,11 @@ internal fun ContainerSettings(vm: HubViewModel, onBack: () -> Unit) {
                 val containerName = container.name.ifBlank { stringResource(R.string.container_section) }
                 RuntimeRow(R.drawable.lucide_folder_code, env.name.ifBlank { env.id.take(8) },
                     "$containerName · ${env.guestCwd}", enabled = !busy, onClick = { edit("environment", env.id) },
-                    first = index == 0, last = index == snapshot.environments.lastIndex) {
+                    first = index == 0 && project == null, last = index == snapshot.environments.lastIndex) {
                     Checkbox(checked = bound, enabled = !busy && loaded == WorkspaceLoad.Ready,
                         modifier = Modifier.semantics { contentDescription = bindingLabel },
                         onCheckedChange = { select ->
-                            perform { vm.bindEnvironment(current.id, env.id.takeIf { select }) }
+                            perform { vm.bindEnvironment(current.id, env.id.takeIf { select }, project, filesOnly = false) }
                         })
                 }
             }
@@ -192,7 +214,7 @@ private fun RuntimeEditor(isContainer: Boolean, container: ProotContainer?, envi
             OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
                 label = { Text(stringResource(R.string.runtime_name)) })
             if (isContainer) {
-                UbuntuArchivePicker(!busy) { digest = it }
+                UbuntuArchivePicker(!busy, fingerprint) { digest = it }
                 OutlinedTextField(digest, { digest = it }, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
                     label = { Text(stringResource(R.string.runtime_expected)) }, isError = !digestValid,
                     supportingText = { Text(stringResource(if (digestValid) R.string.runtime_expected_hint else R.string.runtime_digest_invalid)) })

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.drawToBitmap
@@ -376,6 +377,305 @@ class HostToolPanelTest {
         assertEquals(initial.assistants, vm.state.value.assistants)
     }
 
+    @Test fun containerDownloadOffersTheArm64UrlAndCancelLeavesTheFormAlone() {
+        org.robolectric.shadows.ShadowBuild.setSupportedAbis(arrayOf("arm64-v8a", "armeabi-v7a"))
+        workspace()
+        tap("Settings")
+        waitForText(label(R.string.container_add))
+        screen.onNode(hasText(label(R.string.container_add)) and hasClickAction()).performClick()
+        val fingerprint = hasSetTextAction() and hasText(label(R.string.runtime_expected))
+        val existing = "a".repeat(64)
+        screen.onNode(fingerprint).performTextReplacement(existing)
+        screen.onNode(hasText(label(R.string.ubuntu_download)) and hasClickAction()).performScrollTo().performClick()
+        val address = screen.onNode(hasSetTextAction() and hasText(label(R.string.ubuntu_download_url)))
+        val confirm = screen.onNodeWithText(label(R.string.ubuntu_download_confirm))
+        val expected = "https://cdimage.ubuntu.com/ubuntu-base/releases/26.04/release/ubuntu-base-26.04.1-base-arm64.tar.gz"
+        address.assertTextContains(expected)
+        address.performTextReplacement("http://invalid.example/base")
+        confirm.assertIsNotEnabled()
+        screen.onNodeWithText(label(R.string.ubuntu_download_reset)).performClick()
+        address.assertTextContains(expected)
+        screen.onNode(hasText(label(R.string.settings_cancel)) and hasAnyAncestor(hasAnyDescendant(hasText(
+            label(R.string.ubuntu_download_url))) and isDialog())).performClick()
+        address.assertDoesNotExist()
+        screen.onNode(fingerprint).assertTextContains(existing)
+        screen.onNodeWithText(label(R.string.ubuntu_archive_local)).assertHasClickAction()
+        assertTrue(runBlocking { vm.environments.catalog() }.containers.isEmpty())
+    }
+
+    @Test fun firstSaveFromFilesOnlyWithAndroidHardLinksDenied() {
+        val name = "栈桥与灯塔同名文件测试" + "合成行程".repeat(18) + ".txt"
+        val second = name.dropLast(5) + " (2).txt"
+        val contents = listOf("上午十点，在栈桥集合。", "下午两点，从灯塔出发。")
+        assertEquals(253, name.toByteArray().size)
+        assertEquals(254, second.toByteArray().size)
+        val dir = Files.createDirectories(files.resolve("restored-attachments"))
+        for ((i, content) in contents.withIndex()) {
+            val file = "picked-fixture$i.txt"
+            Files.write(dir.resolve(file), content.toByteArray())
+            screen.runOnIdle {
+                vm.setDraft(if (i == 0) "Quartz108A" else "Quartz108B")
+                vm.addAttachment(Attachment("fixture-$i", name,
+                    "content://${app.packageName}.images/restored/$file", mimeType = "text/plain"))
+                vm.send("Local fixture", mapOf("speed" to "Fast"), search = "禁用", imageTool = "禁用")
+            }
+            screen.waitUntil(15_000) {
+                shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(200))
+                vm.state.value.current.messages.size == 2 * (i + 1) && !vm.state.value.isGenerating
+            }
+        }
+        awaitUi { vm.currentProject.value?.enabled == true }
+        val project = requireNotNull(vm.currentProject.value)
+        fun tapTag(tag: String) {
+            val node = screen.onNodeWithTag(tag)
+            awaitUi { node.isDisplayed() }
+            node.assertIsEnabled().performTouchInput { click() }
+        }
+        screen.onNodeWithTag("status-environment", true).performTouchInput { click() }
+        awaitUi { screen.onAllNodes(hasTestTag("profile-action:Files") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        screen.onNodeWithTag("profile-action:Files").performScrollTo().assertIsDisplayed().performTouchInput { click() }
+        waitForText(label(R.string.project_empty))
+        tapTag("project-copy")
+        tapTag("project-source:1:0")
+        waitForText(label(R.string.project_confirm))
+        tapTag("project-save")
+        val saved = screen.activity.getString(R.string.project_saved, name)
+        val failure = label(R.string.project_failed)
+        awaitUi { screen.onAllNodes(hasText(saved) or hasText(failure)).fetchSemanticsNodes().isNotEmpty() }
+        if (screen.onAllNodesWithText(failure).fetchSemanticsNodes().isNotEmpty()) {
+            screen.onNodeWithText(label(R.string.project_picker)).assertExists()
+            screen.onNode(hasContentDescription(label(R.string.settings_back)) and hasAnyAncestor(isDialog())).performClick()
+            screen.onNodeWithContentDescription(label(R.string.project_retry)).performClick()
+            waitForText(label(R.string.project_empty))
+            fail("$failure / ${label(R.string.project_empty)}")
+        }
+        screen.onNodeWithText(saved).assertExists()
+        tapTag("project-copy")
+        tapTag("project-source:3:0")
+        tapTag("project-save")
+        waitForText(label(R.string.project_keep_both))
+        tapTag("project-keep")
+        waitForText(screen.activity.getString(R.string.project_saved, second))
+        val snapshot = Files.createTempDirectory(files, "receipts").toFile()
+        check(requireNotNull(vm.threadStore).root.copyRecursively(snapshot))
+        val cold = FileProjectStore(app, ThreadChatStore(snapshot).also { it.load() })
+        runBlocking {
+            val binding = requireNotNull(cold.binding(project.threadId))
+            val records = cold.list(binding) { true }
+            assertEquals(2, records.size)
+            for ((i, expected) in listOf(name, second).withIndex()) {
+                val row = records.single { it.receipt.name == expected }
+                assertEquals(33L, row.receipt.bytes)
+                assertEquals(contents[i], cold.preview(binding, row.receipt.operationId) { true }.text)
+            }
+        }
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h869dp-night-xhdpi")
+    fun profileCopiesTwoLocalAttachmentsAndReopensTheirReceiptsWithoutContainers() {
+        val dir = Files.createDirectories(files.resolve("restored-attachments"))
+        fun send(index: Int, text: String, content: String) {
+            val name = "picked-local$index.txt"
+            Files.write(dir.resolve(name), content.toByteArray())
+            screen.runOnIdle {
+                vm.setDraft(text)
+                vm.addAttachment(Attachment("local-$index", "行程.txt",
+                    "content://${app.packageName}.images/restored/$name", mimeType = "text/plain"))
+                vm.send("Local fixture", mapOf("speed" to "Fast"), search = "禁用", imageTool = "禁用")
+            }
+            screen.waitUntil(15_000) {
+                shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(200))
+                vm.state.value.current.messages.size == index * 2 && !vm.state.value.isGenerating
+            }
+        }
+        fun capture(name: String) {
+            val location = System.getenv("OXIDANE_PROJECT_PREVIEW_DIR") ?: return
+            val image = screen.onAllNodes(isDialog()).let { nodes ->
+                nodes[nodes.fetchSemanticsNodes().lastIndex].captureToImage().asAndroidBitmap()
+            }
+            java.io.File(location, "$name.png").outputStream().use {
+                check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+            }
+        }
+        fun tapTag(tag: String) {
+            val node = screen.onNodeWithTag(tag)
+            awaitUi { node.isDisplayed() }
+            node.assertIsEnabled().performTouchInput { click() }
+        }
+        fun profileAction(page: String) {
+            val tag = "profile-action:$page"
+            awaitUi { screen.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            screen.onNodeWithTag(tag).performScrollTo().assertIsDisplayed().performTouchInput { click() }
+        }
+        fun enter() {
+            screen.onNodeWithTag("status-environment", true).performTouchInput { click() }
+            profileAction("Files")
+            waitForText("/workspace")
+        }
+        fun backToFiles() {
+            screen.onNode(hasContentDescription(label(R.string.settings_back)) and hasAnyAncestor(isDialog())).performClick()
+            waitForText("/workspace")
+        }
+        val id = vm.state.value.current.id
+        send(1, "周末去海边，帮我看看第一版行程。", "上午十点，在栈桥集合。")
+        send(2, "调整了出发时间，保留两版。", "下午两点，从灯塔出发。")
+        awaitUi { vm.currentProject.value?.threadId == id }
+        assertTrue(runBlocking { vm.environments.catalog() }.containers.isEmpty())
+        assertNull(vm.state.value.current.environmentId)
+        val binding = requireNotNull(vm.currentProject.value)
+        screen.onNodeWithTag("status-environment", true).performTouchInput { click() }
+        profileAction("Terminal")
+        waitForText(label(R.string.project_no_terminal))
+        dialogButton(android.R.string.ok)
+        profileAction("Files")
+        waitForText(label(R.string.project_empty))
+        tapTag("project-copy")
+        waitForText(label(R.string.project_picker))
+        capture("01-attachments")
+        tapTag("project-source:1:0")
+        tapTag("project-save")
+        waitForText(screen.activity.getString(R.string.project_saved, "行程.txt"))
+        tapTag("project-copy")
+        tapTag("project-source:3:0")
+        tapTag("project-save")
+        waitForText(label(R.string.project_keep_both))
+        capture("02-conflict")
+        tapTag("project-keep")
+        waitForText(screen.activity.getString(R.string.project_saved, "行程 (2).txt"))
+        capture("03-files")
+        val before = runBlocking { vm.fileProjects!!.list(binding) { true } }.associateBy { it.receipt.name }
+        assertEquals(setOf("行程.txt", "行程 (2).txt"), before.keys)
+
+        screen.activityRule.scenario.onActivity { owner.viewModelStore.clear() }
+        screen.activityRule.scenario.recreate()
+        mountPanelHost()
+        assertEquals(id, vm.state.value.current.id)
+        enter()
+        for ((name, text) in listOf("行程.txt" to "上午十点，在栈桥集合。", "行程 (2).txt" to "下午两点，从灯塔出发。")) {
+            tapTag("project-file:$name")
+            waitForText(text)
+            val receipt = before.getValue(name).receipt
+            screen.onNodeWithText(receipt.destination).assertExists()
+            screen.onNodeWithText(receipt.operationId).assertExists()
+            screen.onNodeWithText(receipt.sourceRef).assertExists()
+            screen.onNodeWithText(receipt.digest).assertExists()
+            if (name == "行程 (2).txt") capture("04-receipt")
+            backToFiles()
+        }
+        assertEquals(binding, vm.currentProject.value)
+        assertEquals(2, vm.state.value.current.messages.count { it.role == Role.User })
+    }
+
+    @Test fun staleClearInOpenPickerPromptsForNewChoiceEvenAfterPeerReturnsToSameProject() {
+        awaitUi { vm.currentProject.value?.enabled == true }
+        val initial = requireNotNull(vm.currentProject.value)
+        val peer = ThreadChatStore(requireNotNull(vm.threadStore).root).also { it.load() }
+        workspace()
+        tap("Environment")
+        val clear = screen.onNodeWithText(label(R.string.panel_clear_binding)).assertIsEnabled()
+        val click = requireNotNull(clear.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        val restored = screen.runOnIdle {
+            val off = peer.selectProjectEnvironment(initial, null, filesOnly = false)
+            val back = peer.selectProjectEnvironment(off.binding, null, filesOnly = true)
+            // Deliver the old button event before the picker has recomposed.
+            assertTrue(click())
+            back.binding
+        }
+        waitForText(label(R.string.project_binding_changed))
+        awaitUi { vm.currentProject.value == restored }
+        assertEquals(restored, peer.projectBinding(initial.threadId))
+        clear.assertIsEnabled().performClick()
+        awaitUi { vm.currentProject.value?.enabled == false }
+        assertEquals(restored.copy(enabled = false, generation = restored.generation + 1),
+            peer.projectBinding(initial.threadId))
+        act("Files").assertIsNotEnabled()
+    }
+
+    @Test fun settingsFollowsPeerSelectionAndEditingTheDraftNeverReplaysIt() {
+        val legacy = runBlocking {
+            val catalog = vm.environments
+            catalog.saveContainer(null, "Local system", null)
+            catalog.createEnvironment(catalog.catalog().containers.single().id, "Peer project")
+            catalog.catalog().environments.single()
+        }
+        awaitUi { vm.currentProject.value?.enabled == true }
+        val original = requireNotNull(vm.currentProject.value)
+        val id = original.threadId
+        val root = requireNotNull(vm.threadStore).root
+        val peer = ThreadChatStore(root).also { it.load() }
+        val peerChoice = peer.selectProjectEnvironment(original, legacy.id, filesOnly = false)
+        awaitUi { vm.currentProject.value == peerChoice.binding && vm.state.value.current.environmentId == legacy.id }
+        workspace()
+        tap("Settings")
+        waitForText(label(R.string.project_description))
+        screen.onNodeWithContentDescription(label(R.string.env_binding)).assertIsOff().performClick()
+        awaitUi { vm.currentProject.value?.enabled == true && vm.state.value.current.environmentId == null }
+        val active = requireNotNull(vm.currentProject.value)
+        assertEquals(original.copy(generation = original.generation + 2), active)
+        assertEquals(active, peer.projectBinding(id))
+        assertNull(peer.load().unsent?.environmentId)
+        // Another change can arrive immediately after our successful selection.
+        // A fresh draft save must leave that newer decision intact.
+        val last = peer.selectProjectEnvironment(active, legacy.id, filesOnly = false)
+        screen.runOnIdle { vm.setDraft("Text after switching") }
+        awaitUi { vm.currentProject.value == last.binding && vm.state.value.current.environmentId == legacy.id }
+        awaitUi { peer.load().drafts[id]?.text == "Text after switching" }
+        val cold = ThreadChatStore(root)
+        val saved = cold.load()
+        assertEquals(legacy.id, requireNotNull(saved.unsent).environmentId)
+        assertEquals("Text after switching", saved.drafts[id]?.text)
+        assertEquals(last, cold.projectEnvironment(id))
+    }
+
+    @Test fun quickPanelRejectsARevisedAttachmentAndSettingsCanDetachAndRestoreTheSameProject() {
+        val path = Files.createDirectories(files.resolve("restored-attachments")).resolve("picked-test.txt")
+        Files.write(path, "File bytes remain the same".toByteArray())
+        screen.runOnIdle {
+            vm.addAttachment(Attachment("a", "source.txt", "content://${app.packageName}.images/restored/picked-test.txt"))
+        }
+        screen.seedStoppedReply(vm, "First draft", search = "禁用", imageTool = "禁用")
+        awaitUi { !vm.state.value.isGenerating && vm.currentProject.value?.enabled == true }
+        val original = requireNotNull(vm.currentProject.value)
+        val message = vm.state.value.current.messages.first()
+        fun hit(tag: String) {
+            awaitUi { screen.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            screen.onNodeWithTag(tag).performClick()
+        }
+        fun backInWindow() {
+            screen.onNode(hasContentDescription(label(R.string.settings_back)) and hasAnyAncestor(isDialog())).performClick()
+        }
+        workspace()
+        tap("Settings")
+        waitForText(label(R.string.project_description))
+        screen.onNodeWithText(label(R.string.env_none)).assertDoesNotExist()
+        screen.onNodeWithContentDescription(label(R.string.env_unbinding)).performClick()
+        awaitUi { vm.currentProject.value?.enabled == false }
+        backInWindow()
+        act("Files").assertIsNotEnabled()
+        tap("Environment")
+        screen.onNode(hasText(label(R.string.project_files_only)) and hasAnyAncestor(isDialog())).performClick()
+        awaitUi { vm.currentProject.value?.enabled == true }
+        val current = requireNotNull(vm.currentProject.value)
+        assertEquals(original.environmentId, current.environmentId)
+        assertTrue(current.generation > original.generation)
+        tap("Files")
+        hit("project-copy")
+        hit("project-source:1:0")
+        waitForText(label(R.string.project_confirm))
+        screen.runOnIdle { assertTrue(vm.editMessage(message.id, "Revised after confirmation opened")) }
+        waitForText(label(R.string.project_changed))
+        screen.onNodeWithTag("project-save").assertDoesNotExist()
+        assertTrue(runBlocking { vm.fileProjects!!.list(current) { true } }.isEmpty())
+        hit("project-source:1:0")
+        hit("project-save")
+        waitForText(screen.activity.getString(R.string.project_saved, "source.txt"))
+        hit("project-file:source.txt")
+        waitForText("File bytes remain the same")
+        backInWindow()
+        backInWindow()
+        closeWorkspace()
+    }
+
     @Test fun boundWorkspaceOpensItsOwnFilesDirectlyAndHonorsLegacyDenials() {
         open()
         waitForText(label(R.string.panel_missing_app))
@@ -385,10 +685,15 @@ class HostToolPanelTest {
         }
         screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
         workspace()
+        awaitUi { vm.currentProject.value?.enabled == true }
+        act("Files").assertIsEnabled()
+        tap("Environment")
+        screen.onNodeWithText(label(R.string.panel_clear_binding)).performClick()
+        awaitUi { vm.currentProject.value?.enabled == false }
         act("Terminal").assertIsNotEnabled()
         act("Files").assertIsNotEnabled()
         tap("Environment")
-        screen.onNodeWithText(label(R.string.env_none)).assertIsDisplayed()
+        screen.onNode(hasText(label(R.string.project_files_only)) and hasAnyAncestor(isDialog())).assertIsDisplayed()
         screen.onNode(hasText(label(R.string.env_edit)) and hasAnyAncestor(isDialog())).assertHasClickAction()
         dialogButton(android.R.string.ok)
         tap("Settings")
@@ -462,6 +767,13 @@ class HostToolPanelTest {
         tap("Environment")
         waitForText("Text workspace")
         screen.onNode(hasText("Text workspace") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+        // Files is also enabled for the default file-only project while binding is in flight.
+        val strip = hasTestTag("status-environment") and hasContentDescription("${label(R.string.panel_work)}, ${env.name}")
+        awaitUi {
+            vm.state.value.current.environmentId == env.id &&
+                screen.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() &&
+                screen.onNode(strip, useUnmergedTree = true).isDisplayed()
+        }
         tap("Files")
         screen.onNodeWithTag("panel-directory-path").assertIsDisplayed().assertTextEquals("/workspace")
         waitForText("note.md")

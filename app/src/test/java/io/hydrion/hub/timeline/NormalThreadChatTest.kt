@@ -511,7 +511,10 @@ class NormalThreadChatTest : PlainChatFixture() {
         assertNotEquals(first.sourceId, second.sourceId)
         screen.runOnIdle { check(vm.forkMessage(vm.state.value.current.messages.last().id)) }
         val branch = vm.state.value.current
-        screen.waitUntil(15_000) { store.load().history.any { it.id == branch.id } }
+        screen.waitUntil(15_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            store.load().history.any { it.id == branch.id }
+        }
         screen.runOnIdle { vm.openConversation(thread) }
         val window = TurnWindow.Before(Long.MAX_VALUE)
         val before = runBlocking { store.timelinePage(thread, null, window, app.resources, ZoneOffset.UTC) }
@@ -809,7 +812,10 @@ class NormalThreadChatTest : PlainChatFixture() {
             send("second copied question", 2)
             screen.runOnIdle { check(vm.forkMessage(vm.state.value.current.messages.last().id)) }
             val fork = vm.state.value.current
-            screen.waitUntil(20_000) { store.load().history.any { it.id == fork.id } }
+            screen.waitUntil(20_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                store.load().history.any { it.id == fork.id }
+            }
             fun page(at: Long?, before: Long = Long.MAX_VALUE, limit: Int = 1) = runBlocking {
                 store.page(fork.id, at, before, app.resources, ZoneOffset.UTC, limit)
             }
