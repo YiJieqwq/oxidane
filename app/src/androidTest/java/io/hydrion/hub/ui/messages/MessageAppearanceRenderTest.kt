@@ -135,7 +135,7 @@ class MessageAppearanceRenderTest {
         val style = MessageStyle(tone = MessageTone.Light, light = MessagePalette(assistant, user), assistantBubble = true)
         apply(style)
         assertEquals(style, MessageStyleStore(screen.activity).style.value)
-        screen.onNodeWithContentDescription("消息输入框").performClick().performTextInput(prompt)
+        screen.onNodeWithTag("chat-draft-editor").performClick().performTextInput(prompt)
         screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         screen.waitUntil(20_000) {
             screen.onAllNodes(hasText("本地模拟回复", substring = true)).fetchSemanticsNodes().isNotEmpty() &&

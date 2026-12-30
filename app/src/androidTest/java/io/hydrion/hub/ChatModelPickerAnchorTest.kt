@@ -27,6 +27,7 @@ import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -60,7 +61,7 @@ class ChatModelPickerAnchorTest {
 
     private fun bounds(tag: String) = screen.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 
-    private val editor get() = screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction())
+    private val editor get() = screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction())
     private val card get() = screen.onNodeWithTag("chat-model-card")
     private val trigger get() = screen.onNodeWithTag("chat-model-trigger")
     private val line get() = screen.onNodeWithTag("composer-editable-text", useUnmergedTree = true)
@@ -193,7 +194,7 @@ class ChatModelPickerAnchorTest {
         try {
             screen.runOnIdle { vm.setDraft(text) }
             screen.onNodeWithTag("chat-model-card").assertDoesNotExist()
-            val actual = selections(screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction()),
+            val actual = selections(screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction()),
                 screen.onNodeWithTag("composer-editable-text", useUnmergedTree = true))
             // Compare the same physical gestures with an undecorated editor on this Compose/Android version.
             screen.runOnUiThread {
@@ -217,7 +218,7 @@ class ChatModelPickerAnchorTest {
     @Test fun nextTapCanFocusTheRestoredEditor() {
         val vm = screen.runOnIdle { ViewModelProvider(screen.activity)[HubViewModel::class.java] }
         val previous = screen.runOnIdle { vm.state.value.draft.text }
-        val editor = screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction())
+        val editor = screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction())
         try {
             screen.runOnIdle { vm.setDraft("first\nsecond\nthird") }
             val trigger = screen.onNodeWithTag("chat-model-trigger")

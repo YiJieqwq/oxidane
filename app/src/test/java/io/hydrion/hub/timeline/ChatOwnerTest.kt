@@ -109,7 +109,7 @@ class ChatOwnerTest : PlainChatFixture() {
     }
 
     private fun send(vm: HubViewModel, prompt: String, exchange: Exchange): Message {
-        screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement(prompt)
+        screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement(prompt)
         screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performClick()
         until("Partial HTTP response for $prompt") {
             exchange.waiting.count == 0L && vm.state.value.current.messages.lastOrNull()?.text == exchange.partial
@@ -153,7 +153,7 @@ class ChatOwnerTest : PlainChatFixture() {
         val store = requireNotNull(a.threadStore)
         val thread = a.state.value.current.id
         fun sendPrompt(text: String) {
-            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement(text)
+            screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement(text)
             screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performClick()
         }
         fun assertUndispatched(id: String, source: String) {
@@ -267,7 +267,7 @@ class ChatOwnerTest : PlainChatFixture() {
         }
         fun prompt(target: Conversation) = "Send from ${target.title}"
         fun draft(vm: HubViewModel, target: Conversation) {
-            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement(prompt(target))
+            screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement(prompt(target))
             until("Persisted unsent draft for ${target.title}") {
                 vm.state.value.draft.text == prompt(target) &&
                     storage.database(target.id).use { it.readChat(target.id).second?.text == prompt(target) }
@@ -470,7 +470,7 @@ class ChatOwnerTest : PlainChatFixture() {
             }
             val b = peer.state.value.current.id
             assertNotEquals(a, b)
-            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement("Owner B question")
+            screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement("Owner B question")
             screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performClick()
             until("B receives its tool proposal") { peer.questions.pending.value.keys.singleOrNull()?.callId == "shared-call" }
             answerQuestion("Blue")

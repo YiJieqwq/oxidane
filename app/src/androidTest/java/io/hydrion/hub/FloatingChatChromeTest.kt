@@ -77,7 +77,7 @@ class FloatingChatChromeTest {
         }
         assertDp("compact bottom clearance", maxOf(40f, nav / density + 28f), root.bottom - compact.bottom)
 
-        screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction()).performClick()
+        screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction()).performClick()
         // Measure the keyboard edge independently of the composable. Wait for Android's IME resize to settle.
         var keyboardTop = 0
         screen.waitUntil(20_000) {
@@ -116,7 +116,7 @@ class FloatingChatChromeTest {
                 CompositionLocalProvider(LocalWindowInfo provides window) { HydrionApp() }
             }
         }
-        val input = screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction())
+        val input = screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction())
         val view = screen.activity.window.decorView
         fun imeHeight() = screen.runOnUiThread {
             ViewCompat.getRootWindowInsets(view)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
@@ -146,7 +146,7 @@ class FloatingChatChromeTest {
             ViewCompat.getRootWindowInsets(view)?.getInsets(imeType)?.bottom ?: 0
         }
         val compact = bounds("composer-capsule")
-        screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction()).performClick()
+        screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction()).performClick()
         screen.waitUntil(20_000) {
             keyboardHeight() > 80 * density && abs(bounds("composer-capsule").height / density - 94.25f) < 1.5f
         }

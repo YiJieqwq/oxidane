@@ -124,7 +124,7 @@ class ChatTurnActionsTest {
         val vm = freshChat()
         assertEquals("This fixture requires the offline chat provider", "demo-chat",
             vm.providers.catalog.value.selectedEntry(Mode.Chat)?.second?.id)
-        screen.onNodeWithContentDescription("消息输入框").performClick().performTextInput(prompt)
+        screen.onNodeWithTag("chat-draft-editor").performClick().performTextInput(prompt)
         screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performClick()
         awaitReply(prompt)
 

@@ -61,7 +61,7 @@ class PeerBackupDraftTest : PlainChatFixture(createAndroidComposeRule<MainActivi
             lastThreads = mapOf(original.assistantId to original.id)))))
         val oldDraft = "Draft already saved before the import"
         val newDraft = "$oldDraft; edited in the first window"
-        val input = screen.onNodeWithContentDescription("消息输入框")
+        val input = screen.onNodeWithTag("chat-draft-editor")
         val peer = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
         val calls = AtomicInteger()
         val stream: ChatStream = { _, _, _ -> calls.incrementAndGet(); error("Editing and importing are offline") }

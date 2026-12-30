@@ -692,7 +692,7 @@ class ChatTimelineRailTest : PlainChatFixture(createAndroidComposeRule<MainActiv
         val (chat, _) = recordedThreads(store, 241, longLast = landing == Landing.LongLast)
         val vm = attach(app, null, ResponsesTransport { error("Navigation opened a transport") })
         val selection = TextRange(6, 10)
-        val editor = screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction())
+        val editor = screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction())
         val last = chat.messages[chat.messages.lastIndex - 1]
         var target = when (landing) {
             Landing.Middle -> chat.messages[120 * 2]

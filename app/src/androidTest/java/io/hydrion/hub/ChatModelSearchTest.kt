@@ -32,7 +32,7 @@ import org.junit.runner.RunWith
 class ChatModelSearchTest {
     @get:Rule val screen = createAndroidComposeRule<MainActivity>()
 
-    private val editor get() = screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction())
+    private val editor get() = screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction())
     private fun control(id: String) = screen.onNodeWithTag("chat-model-$id")
     private fun option(provider: Provider, id: String) = "option:${provider.id}/$id"
     private fun reveal(id: String): SemanticsNodeInteraction {

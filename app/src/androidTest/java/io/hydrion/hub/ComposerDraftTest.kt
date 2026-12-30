@@ -31,7 +31,7 @@ import org.junit.runner.RunWith
 class ComposerDraftTest {
     @get:Rule val screen = createAndroidComposeRule<MainActivity>()
 
-    private val input = hasContentDescription("消息输入框") and hasSetTextAction()
+    private val input = hasTestTag("chat-draft-editor") and hasSetTextAction()
 
     private fun waitFor(matcher: SemanticsMatcher, count: Int = 1) {
         screen.waitUntil(timeoutMillis = 15_000) {

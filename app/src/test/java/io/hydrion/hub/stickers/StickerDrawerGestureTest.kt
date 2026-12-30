@@ -36,7 +36,7 @@ class StickerDrawerGestureTest : PlainChatFixture() {
             drafts = mapOf(chat.id to Draft(text = "Draft"))))))
         val vm = attach(app, null, ResponsesTransport { error("Unexpected model request") })
         screen.runOnIdle { vm.openConversation(chat.id) }
-        screen.onNode(hasSetTextAction() and hasContentDescription("消息输入框")).performClick()
+        screen.onNode(hasSetTextAction() and hasTestTag("chat-draft-editor")).performClick()
         val store = StickerStore(screen.activity)
         val items = List(33) { index ->
             val image = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)

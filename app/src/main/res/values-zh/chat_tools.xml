@@ -8,6 +8,9 @@
     <string name="chat_camera_unavailable">未能拍摄照片。</string>
     <string name="chat_upload_file">上传文件</string>
     <string name="chat_find_in_page">查找聊天内容</string>
+    <string name="chat_find_previous">上一处</string>
+    <string name="chat_find_next">下一处</string>
+    <string name="chat_find_close">关闭查找</string>
     <string name="chat_tools_title">控制面板</string>
     <string name="tools_search_hint">搜索工具…</string>
     <string name="chat_tools_back">返回消息输入框</string>

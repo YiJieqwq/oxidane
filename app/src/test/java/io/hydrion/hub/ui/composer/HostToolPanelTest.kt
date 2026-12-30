@@ -245,7 +245,7 @@ class HostToolPanelTest {
         awaitUi { vm.state.value.current.assistantId == other.id }
         assertEditorType(hint("问问月笺").assertIsDisplayed(), 400)
         hint("问问HydrionHub").assertDoesNotExist()
-        val editor = hasContentDescription("消息输入框") and hasSetTextAction()
+        val editor = hasTestTag("chat-draft-editor") and hasSetTextAction()
         screen.onNode(editor).performTextReplacement("一段草稿 · Draft")
         assertEditorType(screen.onNode(editor), 380)
         open()
@@ -327,7 +327,7 @@ class HostToolPanelTest {
             screen.onNode(hasText(label(title)) and hasAnyAncestor(config)).assertDoesNotExist()
         }
         leaveAgent()
-        screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction()).assertTextContains("Panel draft")
+        screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction()).assertTextContains("Panel draft")
         open()
         val heading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
         screen.onNode(heading and hasText(label(R.string.panel_agent_context))).assertIsDisplayed()
@@ -418,7 +418,7 @@ class HostToolPanelTest {
         screen.onNodeWithTag("interaction-context-window").assertDoesNotExist()
         leaveAgent()
         screen.onNodeWithTag("composer-panel-dismiss").performTouchInput { click(percentOffset(.5f, .04f)) }
-        screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction()).assertTextContains("Panel draft")
+        screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction()).assertTextContains("Panel draft")
         assertEquals(chat.id, vm.state.value.current.id)
         assertEquals(initial.draft, vm.state.value.draft)
         assertEquals(chat.panelActionsDenied, vm.state.value.current.panelActionsDenied)
@@ -1210,7 +1210,7 @@ class HostToolPanelTest {
         fun openFromComposer() {
             // With no software IME the empty composer is folded. A real draft reveals its toolbar.
             if (screen.onAllNodesWithContentDescription(label(R.string.chat_stickers)).fetchSemanticsNodes().isEmpty())
-                screen.onNodeWithContentDescription("消息输入框").performTextReplacement("Unsent panel draft")
+                screen.onNodeWithTag("chat-draft-editor").performTextReplacement("Unsent panel draft")
             open()
         }
         fun localPanel() {
@@ -1220,10 +1220,10 @@ class HostToolPanelTest {
         fun back() {
             // The center of the full-screen scrim can lie behind the open panel.
             screen.onNodeWithTag("composer-panel-dismiss").performTouchInput { click(percentOffset(.5f, .06f)) }
-            awaitUi { screen.onAllNodesWithContentDescription("消息输入框").fetchSemanticsNodes().size == 1 }
+            awaitUi { screen.onAllNodesWithTag("chat-draft-editor").fetchSemanticsNodes().size == 1 }
         }
         fun send(text: String) {
-            screen.onNodeWithContentDescription("消息输入框").performTextReplacement(text)
+            screen.onNodeWithTag("chat-draft-editor").performTextReplacement(text)
             screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performClick()
         }
         fun newChat() {

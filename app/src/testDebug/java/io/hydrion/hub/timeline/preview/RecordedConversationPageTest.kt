@@ -58,7 +58,7 @@ class RecordedConversationPageTest : PlainChatFixture() {
                 "https://fixture.invalid/v1", listOf(model)), "unit-test-only", model.id)
         }
         fun send(prompt: String, status: Generation): String {
-            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement(prompt)
+            screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement(prompt)
             screen.onNodeWithContentDescription("发送消息").performClick()
             screen.waitUntil(15_000) {
                 shadowOf(Looper.getMainLooper()).idle()

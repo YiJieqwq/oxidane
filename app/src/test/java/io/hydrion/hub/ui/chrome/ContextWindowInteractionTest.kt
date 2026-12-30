@@ -14,6 +14,7 @@ import android.view.View
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
@@ -404,7 +405,7 @@ class ContextWindowInteractionTest {
             assertEquals(offsets.sorted(), offsets)
         } finally { screen.mainClock.autoAdvance = true }
         tag("header-drawer-capsule").assertIsDisplayed()
-        val draft = screen.onNode(hasSetTextAction() and hasContentDescription("消息输入框"))
+        val draft = screen.onNode(hasSetTextAction() and hasTestTag("chat-draft-editor"))
         draft.assertIsNotFocused().assertTextContains("Existing draft")
 
         // Reopening by gesture keeps this thread's query. Swipe and system Back still lead home.
@@ -585,9 +586,194 @@ class ContextWindowInteractionTest {
     }
 
     @Test @Config(application = SqliteNavigationFixture::class, qualifiers = "en-rUS-w407dp-h915dp-night-mdpi")
+    fun headerFindKeepsDraftSelectionOnClose() = checkFindSelection("Message input", systemBack = false)
+
+    @Test @Config(application = SqliteNavigationFixture::class, qualifiers = "zh-rCN-w407dp-h915dp-night-mdpi")
+    fun headerFindKeepsReversedDraftSelectionOnBack() =
+        checkFindSelection("消息输入框", systemBack = true, selection = TextRange(7, 2))
+
+    @Test @Config(application = SqliteNavigationFixture::class, qualifiers = "en-rUS-w407dp-h915dp-night-mdpi")
+    fun attachmentFindStillKeepsDraftSelectionOnBack() =
+        checkFindSelection("Message input", systemBack = true, attachment = true)
+
+    @Test @Config(application = SqliteNavigationFixture::class, qualifiers = "en-rUS-w407dp-h915dp-night-mdpi")
+    fun closingFindNeverRestoresAnEarlierDraftOrItsSelection() {
+        openFixture("Reading")
+        val draft = tag("chat-draft-editor")
+        draft.performClick().performTextInputSelection(TextRange(2, 7))
+        tag("header-more").performTouchInput { click() }
+        screen.onNode(hasText(screen.activity.getString(R.string.header_find)) and hasAnyAncestor(isPopup()))
+            .performTouchInput { click() }
+        val search = tag("chat-find-editor")
+        search.performClick().assertIsFocused()
+        draft.performClick().performTextReplacement("New draft")
+        draft.performTextInputSelection(TextRange(1, 4))
+        draft.performTextInputSelection(TextRange(3))
+        search.performClick().assertIsFocused()
+        back()
+        search.assertDoesNotExist()
+        val data = draft.fetchSemanticsNode().config
+        assertEquals("New draft", data[SemanticsProperties.EditableText].text)
+        assertEquals(TextRange(3), data[SemanticsProperties.TextSelectionRange])
+    }
+
+    @Test @Config(application = SqliteNavigationFixture::class, qualifiers = "zh-rCN-w407dp-h915dp-night-mdpi")
+    fun closeFindWithDraftFocusedKeepsReversedRange() {
+        val range = TextRange(7, 2)
+        val draft = openFindFromDraft(range)
+        draft.assertIsFocused()
+        closeFindButton().performTouchInput { click() }
+        assertDraftAfterFind(draft, "Existing draft", range)
+    }
+
+    @Test @Config(application = SqliteNavigationFixture::class, qualifiers = "en-rUS-w407dp-h915dp-night-mdpi")
+    fun closeFindAfterReselectingEditedDraftKeepsNewRange() {
+        val draft = openFindFromDraft(TextRange(2, 7))
+        tag("chat-find-editor").performClick().performTextReplacement("fixture")
+        screen.onNodeWithText("1/2").assertIsDisplayed()
+        draft.performClick().performTextReplacement("Edited draft")
+        val range = TextRange(1, 5)
+        draft.performTextInputSelection(range)
+        draft.assertIsFocused()
+        closeFindButton().performTouchInput { click() }
+        assertDraftAfterFind(draft, "Edited draft", range)
+    }
+
+    @Test @Config(application = SqliteNavigationFixture::class, qualifiers = "en-rUS-w407dp-h915dp-night-mdpi")
+    fun closeFindInSameFrameAsReversedSelection() = selectAndCloseInOneFrame(TextRange(6, 1))
+
+    @Test @Config(application = SqliteNavigationFixture::class, qualifiers = "en-rUS-w407dp-h915dp-night-mdpi")
+    fun closeAttachmentFindInSameFrameAsCaretMove() = selectAndCloseInOneFrame(TextRange(3), attachment = true)
+
+    private fun selectAndCloseInOneFrame(range: TextRange, attachment: Boolean = false) {
+        val draft = openFindFromDraft(TextRange(2, 7), attachment)
+        tag("chat-find-editor").performClick().assertIsFocused()
+        draft.performClick().performTextInputSelection(TextRange(1, 5))
+        draft.assertIsFocused()
+        // No idle or recomposition between the user's final selection and closing Find.
+        val select = checkNotNull(draft.fetchSemanticsNode().config[SemanticsActions.SetSelection].action)
+        val close = checkNotNull(closeFindButton().fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        screen.runOnUiThread {
+            check(select(range.start, range.end, true))
+            check(close())
+        }
+        assertDraftAfterFind(draft, "Existing draft", range)
+    }
+
+    @Test @Config(application = SqliteNavigationFixture::class, qualifiers = "en-rUS-w407dp-h915dp-night-mdpi")
+    fun closeFindWhileReplacingDraftInSameFrame() = editAndCloseInOneFrame("New")
+
+    @Test @Config(application = SqliteNavigationFixture::class, qualifiers = "en-rUS-w407dp-h915dp-night-mdpi")
+    fun closeFindWhileClearingDraftInSameFrame() = editAndCloseInOneFrame("")
+
+    private fun editAndCloseInOneFrame(text: String) {
+        val draft = openFindFromDraft(TextRange(2, 7))
+        val replace = checkNotNull(draft.assertIsFocused().fetchSemanticsNode().config[SemanticsActions.SetText].action)
+        val close = checkNotNull(closeFindButton().fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        screen.runOnUiThread {
+            check(replace(AnnotatedString(text)))
+            check(close())
+        }
+        assertDraftAfterFind(draft, text, TextRange(text.length))
+    }
+
+    private fun openFindFromDraft(range: TextRange, attachment: Boolean = false): SemanticsNodeInteraction {
+        openFixture("Reading")
+        val draft = screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction())
+        draft.performClick()
+        keyboard(240)
+        draft.performSemanticsAction(SemanticsActions.SetSelection) { check(it(range.start, range.end, true)) }
+        if (attachment) {
+            tag("chat-composer-attach").performTouchInput { click() }
+            keyboard(0)
+            tag("chat-attachments-page").assertIsDisplayed()
+            screen.onNodeWithText(screen.activity.getString(R.string.chat_find_in_page)).performTouchInput { click() }
+        } else {
+            tag("header-more").performTouchInput { click() }
+            screen.onNode(hasText(screen.activity.getString(R.string.header_find)) and hasAnyAncestor(isPopup()))
+                .performTouchInput { click() }
+        }
+        tag("chat-find-editor").assertIsDisplayed()
+        assertEquals(range, draft.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        return draft
+    }
+
+    private fun closeFindButton() =
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_find_close)).assertIsDisplayed()
+
+    private fun assertDraftAfterFind(draft: SemanticsNodeInteraction, text: String, range: TextRange) {
+        fun checkDraft() {
+            val config = draft.assertIsNotFocused().fetchSemanticsNode().config
+            assertEquals(text, config[SemanticsProperties.EditableText].text)
+            assertEquals(range, config[SemanticsProperties.TextSelectionRange])
+        }
+        tag("chat-find-editor").assertDoesNotExist()
+        checkDraft()
+        screen.mainClock.advanceTimeByFrame()
+        keyboard(0)
+        screen.mainClock.advanceTimeBy(640)
+        checkDraft()
+        screen.runOnIdle { assertEquals(text, model().state.value.draft.text) }
+        draft.performClick().performTextInputSelection(TextRange(0))
+        assertEquals(TextRange(0), draft.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+    }
+
+    private fun checkFindSelection(
+        label: String, systemBack: Boolean, attachment: Boolean = false, selection: TextRange = TextRange(2, 7),
+    ) {
+        openFixture("Reading")
+        val draft = screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction())
+        fun checkDraft() {
+            val data = draft.assertContentDescriptionEquals(label).fetchSemanticsNode().config
+            assertEquals("Existing draft", data[SemanticsProperties.EditableText].text)
+            assertEquals(selection, data[SemanticsProperties.TextSelectionRange])
+        }
+        draft.performClick()
+        keyboard(240)
+        // performTextInputSelection orders the endpoints by min/max. Keep the direction here.
+        draft.performSemanticsAction(SemanticsActions.SetSelection) {
+            check(it(selection.start, selection.end, true))
+        }
+        draft.assertIsFocused()
+        checkDraft()
+        if (attachment) {
+            tag("chat-composer-attach").performTouchInput { click() }
+            keyboard(0)
+            tag("chat-attachments-page").assertIsDisplayed()
+            screen.onNodeWithText(screen.activity.getString(R.string.chat_find_in_page)).performTouchInput { click() }
+        } else {
+            tag("header-more").performTouchInput { click() }
+            screen.onNode(hasText(screen.activity.getString(R.string.header_find)) and hasAnyAncestor(isPopup()))
+                .performTouchInput { click() }
+        }
+        val search = tag("chat-find-editor").assertIsDisplayed()
+        search.performClick().assertIsFocused()
+        draft.assertIsNotFocused()
+        checkDraft()
+        search.performTextReplacement("no-such-result")
+        screen.onNodeWithText("0/0").assertIsDisplayed()
+        search.performTextClearance()
+        checkDraft()
+        search.performTextReplacement("fixture")
+        screen.onNodeWithText("1/2").assertIsDisplayed()
+        checkDraft()
+        if (systemBack) {
+            keyboard(0)
+            back()
+        } else screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_find_close))
+            .performTouchInput { click() }
+        search.assertDoesNotExist()
+        checkDraft()
+        screen.mainClock.advanceTimeBy(512)
+        checkDraft()
+        draft.performClick().performTextInputSelection(TextRange(1))
+        assertEquals(TextRange(1), draft.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+    }
+
+    @Test @Config(application = SqliteNavigationFixture::class, qualifiers = "en-rUS-w407dp-h915dp-night-mdpi")
     fun homeActionsOpenTimelineAndSearchTheCurrentChatFromItsAttachmentPanel() {
         openFixture("Reading")
-        val draft = screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction())
+        val draft = screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction())
         val plus = tag("chat-composer-attach")
         val panel = tag("chat-attachments-page")
         screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_actions)).assertHasClickAction()
@@ -636,10 +822,10 @@ class ContextWindowInteractionTest {
         search.performClick().performTextInput("fixture")
         assertChatTextStyle(layoutStyle(search))
         screen.onNodeWithText("1/2").assertIsDisplayed()
-        screen.onNodeWithContentDescription("下一处").performTouchInput { click() }
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_find_next)).performTouchInput { click() }
         screen.onNodeWithText("2/2").assertIsDisplayed()
         tag("page-search-editor").assertDoesNotExist()
-        screen.onNodeWithContentDescription("关闭查找").performTouchInput { click() }
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_find_close)).performTouchInput { click() }
         draft.assertTextContains("Existing draft")
     }
 
@@ -770,7 +956,7 @@ class ContextWindowInteractionTest {
     @Test fun drawerSearchRequiresATapWhenOpeningWithALaggingIme() {
         openFixture("Reading")
         val root = screen.onNode(isRoot() and hasAnyDescendant(hasTestTag("drawer-workspace")), useUnmergedTree = true)
-        val field = screen.onNode(hasSetTextAction() and hasContentDescription("消息输入框"))
+        val field = screen.onNode(hasSetTextAction() and hasTestTag("chat-draft-editor"))
         val filter = hasSetTextAction() and hasContentDescription(screen.activity.getString(R.string.drawer_search))
         val ime = shadowOf(screen.activity.getSystemService(InputMethodManager::class.java))
         val selection = TextRange(7)
@@ -810,7 +996,7 @@ class ContextWindowInteractionTest {
                     checkPassive("settling frame $it")
                 }
                 assertTrue("Drawer stays open despite the old 300dp IME inset", exposedDrawerWidth() > screen.activity.window.decorView.width * .7f)
-                screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction(), useUnmergedTree = true)
+                screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction(), useUnmergedTree = true)
                     .assertIsNotFocused()
                 assertTrue("Opening the drawer hid the source keyboard: $visibility", false in visibility)
                 assertFalse("The keyboard remains hidden until search is tapped", ime.isSoftInputVisible)
@@ -835,7 +1021,7 @@ class ContextWindowInteractionTest {
     @Test fun reversingAShallowDrawerDragKeepsTheComposerFocused() {
         openFixture("Reading")
         val root = screen.onNode(isRoot() and hasAnyDescendant(hasTestTag("drawer-workspace")), useUnmergedTree = true)
-        val field = screen.onNode(hasSetTextAction() and hasContentDescription("消息输入框"))
+        val field = screen.onNode(hasSetTextAction() and hasTestTag("chat-draft-editor"))
         val selection = TextRange(3, 7)
         field.performClick().performTextInputSelection(selection)
         field.assertIsFocused()
@@ -1155,7 +1341,7 @@ class ContextWindowInteractionTest {
 
     @Test fun opensFromTheChipAboveAFocusedDraftAndNavigatesToTheRealAssistantLimit() {
         openFixture("Reading")
-        val field = screen.onNodeWithContentDescription("消息输入框")
+        val field = screen.onNodeWithTag("chat-draft-editor")
         field.performClick().assertIsFocused().assertTextContains("Existing draft")
         val anchor = identity().fetchSemanticsNode().boundsInRoot
         holdChip()
@@ -1206,7 +1392,7 @@ class ContextWindowInteractionTest {
     @Test @Config(sdk = [35], application = ContextWindowFixture::class, qualifiers = "en-rUS-w320dp-h640dp-mdpi")
     fun narrowSummaryLeavesTheLiveEditorReachableWithAndWithoutTheKeyboard() {
         openFixture("Reading")
-        val field = screen.onNodeWithContentDescription("消息输入框")
+        val field = screen.onNodeWithTag("chat-draft-editor")
         val density = screen.density.density
         fun bounds(id: String) = tag(id).fetchSemanticsNode().boundsInRoot
         fun openAndMeasure(label: String): Float {
@@ -1357,7 +1543,7 @@ class ContextWindowInteractionTest {
     @Config(qualifiers = "en-rUS-w407dp-h915dp-night")
     fun titleGlyphsStayVisibleOnEveryReturnFrameByTapAndBack() {
         openFixture("Reading")
-        val field = screen.onNodeWithContentDescription("消息输入框")
+        val field = screen.onNodeWithTag("chat-draft-editor")
         field.performClick()
         val draft = field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
         assertTrue("Fixture needs a draft with an interior caret", draft.length > 4)
@@ -1622,7 +1808,7 @@ class ContextWindowInteractionTest {
         screen.onNodeWithText("1/1").assertIsDisplayed()
         readFile().assertIsDisplayed()
         firstStep().assertExists()
-        screen.onNodeWithContentDescription("关闭查找").performTouchInput { click() }
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_find_close)).performTouchInput { click() }
         list.performScrollToKey("axis-a1")
         readFile().assertDoesNotExist()
         tools().assertExists()
@@ -1726,7 +1912,7 @@ class ContextWindowInteractionTest {
         val styles = MessageStyleStore.shared(screen.activity)
         val original = styles.style.value
         val list = tag("message-timeline")
-        val field = screen.onNodeWithContentDescription("消息输入框")
+        val field = screen.onNodeWithTag("chat-draft-editor")
         val subtitle = chip()
         screen.onNode(hasText("未绑定") and hasAnyAncestor(hasTestTag("floating-header")), true).assertDoesNotExist()
         try {

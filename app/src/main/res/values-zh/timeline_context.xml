@@ -1,0 +1,22 @@
+<resources>
+    <string name="timeline_edit_context">编辑上下文</string>
+    <string name="timeline_edit_explain">选择一条助手回复，用摘要替换全文或选中的片段。原版本仍可在聊天中查看。</string>
+    <string name="timeline_edit_empty">暂无可编辑的完整文字回复。</string>
+    <string name="timeline_edit_reply">第 %1$d 条消息 · %2$d 个字符</string>
+    <string name="timeline_edit_changed">会话或回复已变更。请重新打开编辑器，选择当前版本。</string>
+    <string name="timeline_edit_done">已切换到新版本，未发送消息。</string>
+    <string name="timeline_edit_undo">撤销本次编辑</string>
+    <string name="timeline_edit_selection">长按选中要替换的片段，也可以选择全文。</string>
+    <string name="timeline_edit_pairs">此回复含工具调用，只能整条替换。调用及其结果会成对保留在原版本中。</string>
+    <string name="timeline_edit_original">原回复</string>
+    <string name="timeline_edit_use_selection">使用选中片段</string>
+    <string name="timeline_edit_entire">使用全文</string>
+    <string name="timeline_edit_preview">预览新版本</string>
+    <string name="timeline_edit_confirm">聊天将显示新版本，后续请求可能使用这段文字。原版本保留完整详情。此次操作不会发送消息。</string>
+    <string name="timeline_edit_save">保存为新版本</string>
+    <string name="timeline_edit_revise">继续编辑</string>
+    <string name="timeline_edit_summary">替换文本</string>
+    <string name="timeline_edit_invalid">请更换文本，并确认选区没有截断字符。</string>
+    <string name="timeline_edit_reselect">重新选择片段</string>
+    <string name="timeline_edit_length">%1$d → %2$d 个字符</string>
+</resources>

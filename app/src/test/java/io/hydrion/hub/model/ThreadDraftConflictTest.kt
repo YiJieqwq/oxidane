@@ -2,7 +2,7 @@ package io.hydrion.hub.model
 
 import android.os.Looper
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelStore
@@ -45,7 +45,7 @@ class ThreadDraftConflictTest : PlainChatFixture() {
     }
 
     private fun enterDraft(text: String) {
-        screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement(text)
+        screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement(text)
     }
 
     @Test fun conflictingDraftDoesNotBlockAnotherThread() {

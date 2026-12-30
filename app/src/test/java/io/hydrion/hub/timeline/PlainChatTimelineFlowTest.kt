@@ -211,7 +211,7 @@ class PlainChatTimelineFlowTest : PlainChatFixture() {
                 "https://fixture.invalid/v1", listOf(model)), "unit-test-only", model.id)
         }
         fun send(text: String, outcome: Generation) {
-            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement(text)
+            screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement(text)
             screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performClick()
             screen.waitUntil(15_000) {
                 shadowOf(Looper.getMainLooper()).idle()
@@ -259,7 +259,7 @@ class PlainChatTimelineFlowTest : PlainChatFixture() {
                 HistoryFile(app).load().history.find { it.id == broken }?.messages?.lastOrNull()?.text == "Answer 5"
             }
             val stopped = fresh()
-            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement("Hold open")
+            screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement("Hold open")
             screen.onNodeWithContentDescription("发送消息").performClick()
             screen.waitUntil(15_000) {
                 shadowOf(Looper.getMainLooper()).idle()

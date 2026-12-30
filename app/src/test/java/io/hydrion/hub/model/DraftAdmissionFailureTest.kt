@@ -102,7 +102,7 @@ class DraftAdmissionFailureTest : PlainChatFixture() {
         assertEquals(target.id, editor.state.value.current.id)
         assertEquals(draft, editor.state.value.draft)
         assertTrue(editor.state.value.current.messages.isEmpty())
-        screen.onNodeWithContentDescription("消息输入框").assertTextContains(draft.text)
+        screen.onNodeWithTag("chat-draft-editor").assertTextContains(draft.text)
     }
 
     private fun facts(id: String) = store.database(id).use { db ->

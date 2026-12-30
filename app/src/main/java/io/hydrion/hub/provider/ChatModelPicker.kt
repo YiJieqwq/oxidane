@@ -51,7 +51,7 @@ import kotlin.math.roundToInt
 
 internal class ChatModelPickerState {
     enum class Page { Controls, Models, Search, Options }
-    enum class SearchScroll { Filter, Submit }
+    enum class SearchScroll { Filter, Submit, Favorites }
 
     var page by mutableStateOf<Page?>(null)
         private set
@@ -140,10 +140,10 @@ internal class ChatModelPickerState {
     fun models() {
         if (page == Page.Controls) show(Page.Search)
     }
-    fun clearSearchQuery() {
+    fun clearSearchQuery(scrollToFavorites: Boolean = false) {
         if (!modelListNavigation) return
         searchQuery = TextFieldValue()
-        pendingSearchScroll = null
+        pendingSearchScroll = if (scrollToFavorites) SearchScroll.Favorites else null
     }
     fun updateSearchQuery(value: TextFieldValue) {
         if (!modelListNavigation) return

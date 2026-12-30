@@ -56,7 +56,7 @@ import org.junit.runner.RunWith
 class ChatModelPickerTest {
     @get:Rule val screen = createAndroidComposeRule<MainActivity>()
 
-    private val editor get() = screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction())
+    private val editor get() = screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction())
     private fun control(name: String) = screen.onNodeWithTag("chat-model-$name")
     private fun option(route: RemoteModel) = control("option:${route.providerId}/${route.modelId}")
 

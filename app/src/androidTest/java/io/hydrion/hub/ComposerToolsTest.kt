@@ -43,7 +43,7 @@ class ComposerToolsTest {
     @get:Rule
     val screen = createAndroidComposeRule<MainActivity>()
 
-    private val editor get() = screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction())
+    private val editor get() = screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction())
     private val field get() = screen.onNodeWithTag("tools-search-field")
     private val page get() = screen.onNodeWithTag("chat-tools-page")
     private val tools get() = screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_stickers))

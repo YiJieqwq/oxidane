@@ -119,7 +119,7 @@ class DeepSeekLoopbackTest {
             }
             for ((index, tokens) in inputs.withIndex()) {
                 val prompt = if (index == 0) "all" else "follow-up"
-                screen.onNodeWithContentDescription("消息输入框").performClick().performTextInput(prompt)
+                screen.onNodeWithTag("chat-draft-editor").performClick().performTextInput(prompt)
                 screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
                 screen.waitUntil(40_000) {
                     serverFailure.get() != null || vm.state.value.current.messages.lastOrNull()?.let {

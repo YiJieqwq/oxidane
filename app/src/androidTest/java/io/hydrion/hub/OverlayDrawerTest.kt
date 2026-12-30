@@ -251,7 +251,7 @@ class OverlayDrawerTest {
             screen.onNode(row).assertIsDisplayed().performTouchInput { click(center) }
             screen.waitUntil(5_000) { vm.state.value.current.id == target }
             screen.onNodeWithTag("drawer-history-page").assertDoesNotExist()
-            screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction()).assertIsNotFocused()
+            screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction()).assertIsNotFocused()
             menu.assertIsDisplayed().performTouchInput { click(center) }
             history.assertIsDisplayed()
             screen.onNodeWithTag("drawer-conversation-list").assertIsDisplayed()
@@ -333,7 +333,7 @@ class OverlayDrawerTest {
             assertEquals(minOf(width * .80f, cap), sheet.size.width.toFloat(), 1f)
             val closeLabel = screen.activity.getString(androidx.compose.ui.R.string.close_drawer)
             screen.onNode(hasContentDescription(closeLabel) and hasClickAction()).assertIsDisplayed()
-            screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction()).assertDoesNotExist()
+            screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction()).assertDoesNotExist()
             assertTrue("The sampled arrow stays outside the drawer",
                 if (rtl) sampleX < sheetLeft else sampleX >= sheetLeft + sheet.size.width)
             val tinted = root.captureToImage().asAndroidBitmap().getPixel(sampleX, sampleY)
@@ -352,7 +352,7 @@ class OverlayDrawerTest {
             screen.onNodeWithContentDescription(screen.activity.getString(R.string.header_sidebar)).assertIsDisplayed()
             assertEquals(origin, node("drawer-workspace").positionInRoot)
             assertEquals(replyTop, node("message-turn-$reply").positionInRoot.y, 1f)
-            screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction()).assertTextContains(draft)
+            screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction()).assertTextContains(draft)
             screen.runOnIdle { assertEquals(conversation, vm.state.value.current.id) }
         } finally {
             screen.runOnIdle { vm.deleteConversation(conversation) }

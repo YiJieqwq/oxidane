@@ -36,7 +36,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class DraftImagePreviewTest {
     @get:Rule val screen = createAndroidComposeRule<MainActivity>()
-    private val editor get() = screen.onNode(hasSetTextAction() and hasContentDescription("消息输入框"))
+    private val editor get() = screen.onNode(hasSetTextAction() and hasTestTag("chat-draft-editor"))
     private val tray get() = screen.onNodeWithTag("draft-attachments")
 
     private fun markedPhoto(file: File, width: Int, height: Int, withDimensions: Boolean): Attachment {

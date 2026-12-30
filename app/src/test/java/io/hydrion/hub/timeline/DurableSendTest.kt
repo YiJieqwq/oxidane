@@ -60,7 +60,7 @@ class DurableSendTest : PlainChatFixture() {
             }
         }
         val vm = attach(app, null, transport)
-        val input = screen.onNodeWithContentDescription("消息输入框")
+        val input = screen.onNodeWithTag("chat-draft-editor")
         val model = ProviderModel("fixture-model", "Fixture", profile = ModelProfile(input = setOf("text", "image")))
         val provider = Provider("fixture", Mode.Chat, "Fixture", ChatProtocol.ResponsesHttp.label,
             "https://fixture.invalid/v1", listOf(model))

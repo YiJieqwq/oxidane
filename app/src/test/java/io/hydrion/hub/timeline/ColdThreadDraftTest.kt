@@ -5,6 +5,7 @@ import android.os.Looper
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelStore
@@ -99,7 +100,7 @@ class ColdThreadDraftTest : PlainChatFixture() {
                 second.providers.save(provider, "fixture-key", model.id)
             }
             assertEquals(appended, order())
-            val input = screen.onNodeWithContentDescription("消息输入框")
+            val input = screen.onNodeWithTag("chat-draft-editor")
             input.performClick().performTextReplacement("Peer sends once")
             screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performClick()
             waitFor("B's response, terminal event and recency are durable") {

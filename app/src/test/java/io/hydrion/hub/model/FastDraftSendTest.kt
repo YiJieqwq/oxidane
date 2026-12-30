@@ -46,7 +46,7 @@ import org.robolectric.annotation.SQLiteMode
 class FastDraftSendTest : PlainChatFixture() {
     private val peer = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
     private var imageFile: File? = null
-    private val editor get() = screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction())
+    private val editor get() = screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction())
 
     @After fun close() {
         screen.runOnIdle { peer.viewModelStore.clear(); owner.viewModelStore.clear() }

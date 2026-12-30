@@ -175,6 +175,7 @@ private fun Workspace(vm: HubViewModel) {
     val current = state.current
     val exportThread = rememberThreadExport(vm)
     val contextWindow = remember(current.id, current.mode) { ContextWindowState() }
+    var editTimeline by remember(current.id, current.mode) { mutableStateOf(false) }
     val profile = remember(current.id, current.mode) { ThreadProfileState() }
     val pager = key(current.id) { rememberPagerState { if (current.mode == Mode.Chat) 2 else 1 } }
     val swipeOwner = remember(pager) { ChatSwipeOwner(pager) }
@@ -277,7 +278,7 @@ private fun Workspace(vm: HubViewModel) {
         vm.newConversation()
     }
     val drawerOpening = drawer.isOpen || (current.mode == Mode.Chat && drawer.targetValue == DrawerValue.Open)
-    val contextCovered = drawerOpening || environmentSettings || settings || toolsActive || chatPicker.page != null || editVisit != null ||
+    val contextCovered = drawerOpening || editTimeline || environmentSettings || settings || toolsActive || chatPicker.page != null || editVisit != null ||
         assistantEditor != null || renameId != null || deleteId != null || configure
     LaunchedEffect(contextWindow, contextCovered) { if (contextCovered) contextWindow.open = false }
     LaunchedEffect(workspacePanel, contextCovered, contextWindow.open, profile.active) {
@@ -484,6 +485,7 @@ private fun Workspace(vm: HubViewModel) {
                                         chatPicker = chatPicker.takeIf { current.mode == Mode.Chat },
                                         modelEditorBridge = composerBridge,
                                         chatTools = toolsPage,
+                                        findOpen = remember(current.id) { derivedStateOf { find.open } },
                                         onFindInPage = { find = find.copy(open = true) },
                                         modelClock = modelBrowse.clock,
                                         panelContent = when {
@@ -541,6 +543,12 @@ private fun Workspace(vm: HubViewModel) {
                                         mode = current.mode, locked = state.modeLocked, title = current.title, pinned = current.pinned,
                                         contextUsage = reading, contextWindow = contextWindow, page = pager.settledPage,
                                         backdrop = chatBackdrop, profile = profile, timelineRail = timelineRail,
+                                        onEditTimeline = if (pager.settledPage == 1 && allowNavigation && state.modeLocked &&
+                                            !current.archived && !state.isGenerating && load == WorkspaceLoad.Ready && vm.threadStore != null) ({
+                                            keyboard?.hide()
+                                            focus.clearFocus()
+                                            editTimeline = true
+                                        }) else null,
                                         onControls = if (toolsPage != null && pager.settledPage == 0 && allowNavigation) ({
                                             contextWindow.open = false
                                             toolsPage.open()
@@ -702,6 +710,7 @@ private fun Workspace(vm: HubViewModel) {
         }
     }
 
+    if (editTimeline) TimelineContextPanel(vm, current) { editTimeline = false }
     if (environmentSettings) PanelWindow({ environmentSettings = false }) { ContainerSettings(vm) { environmentSettings = false } }
     if (configure) ConfigureSheet(providers, current.mode) { configure = false }
     fun titleFor(id: String) = if (id == current.id) current.title else state.history.firstOrNull { it.id == id }?.title.orEmpty()
@@ -789,10 +798,10 @@ private fun FindBar(query: String, onQuery: (String) -> Unit, index: Int, count:
             if (query.isNotBlank()) Text(if (count == 0) "0/0" else "${index + 1}/$count",
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row {
-                IconButton(previous, enabled = count > 1, modifier = Modifier.size(36.dp)) { Icon(Icons.Outlined.ExpandLess, "上一处") }
-                IconButton(next, enabled = count > 1, modifier = Modifier.size(36.dp)) { Icon(Icons.Outlined.ExpandMore, "下一处") }
+                IconButton(previous, enabled = count > 1, modifier = Modifier.size(36.dp)) { Icon(Icons.Outlined.ExpandLess, stringResource(R.string.chat_find_previous)) }
+                IconButton(next, enabled = count > 1, modifier = Modifier.size(36.dp)) { Icon(Icons.Outlined.ExpandMore, stringResource(R.string.chat_find_next)) }
             }
         }
-        IconButton(onClose, Modifier.size(38.dp)) { Icon(Icons.Outlined.Close, "关闭查找") }
+        IconButton(onClose, Modifier.size(38.dp)) { Icon(Icons.Outlined.Close, stringResource(R.string.chat_find_close)) }
     }
 }

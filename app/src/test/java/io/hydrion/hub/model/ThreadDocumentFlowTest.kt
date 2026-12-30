@@ -195,7 +195,7 @@ class ThreadDocumentFlowTest : PlainChatFixture() {
             vm.providers.save(Provider("demo-chat", Mode.Chat, "Fixture", "local",
                 "https://fixture.invalid", listOf(model)), "", model.id)
         }
-        screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement("Picked document")
+        screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement("Picked document")
         screen.onNodeWithTag("chat-composer-attach").performClick()
         screen.onNodeWithText("Upload file").performClick()
         val select = nextIntent()
@@ -337,7 +337,7 @@ class ThreadDocumentFlowTest : PlainChatFixture() {
         val author = attach(source, null, peer.transport)
         val incoming = author.state.value.current.id
         enableImportFixtureTool(author)
-        screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement("Import fixture")
+        screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement("Import fixture")
         screen.onNodeWithContentDescription("发送消息").performClick()
         until { author.questions.pending.value.isNotEmpty() }
         screen.onNode(hasText("Blue") and hasClickAction() and hasAnyAncestor(hasTestTag("ask-form"))).performClick()

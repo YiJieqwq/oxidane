@@ -145,7 +145,7 @@ class ChatStepRenderTest : PlainChatFixture() {
         screen.onNodeWithText("1/1").assertIsDisplayed()
         detail(0).assertIsDisplayed()
         detail(1).assertDoesNotExist()
-        screen.onNodeWithContentDescription("关闭查找").performTouchInput { click() }
+        screen.onNodeWithContentDescription(screen.activity.getString(R.string.chat_find_close)).performTouchInput { click() }
         detail(0).assertIsDisplayed()
         detail(1).assertDoesNotExist()
         detail(2).assertDoesNotExist()
@@ -267,7 +267,7 @@ class ChatStepRenderTest : PlainChatFixture() {
         val err = "One probe needs calibration."
         val result = JSONObject().put("exitCode", 0).put("stdout", out).put("stderr", err).toString()
         openShells(listOf(shell(0, title, "fixture-read --local", result)), draft = draft)
-        val editor = screen.onNodeWithContentDescription("消息输入框")
+        val editor = screen.onNodeWithTag("chat-draft-editor")
         editor.assert(hasText(draft))
         frame("command-sheet-chat").recycle()
         openShellRecord(title)
@@ -364,7 +364,7 @@ class ChatStepRenderTest : PlainChatFixture() {
         val closing = handleCenter()
         root.performTouchInput { swipe(closing, closing + Offset(0f, short.height * .75f), durationMillis = 160) }
         surface.assertDoesNotExist()
-        screen.onNodeWithContentDescription("消息输入框").assert(hasText(draft))
+        screen.onNodeWithTag("chat-draft-editor").assert(hasText(draft))
     }
 
     @Test @Config(qualifiers = "en-rUS-w320dp-h851dp-night-xhdpi")

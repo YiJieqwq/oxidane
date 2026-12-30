@@ -165,13 +165,43 @@ internal fun ChatModelBrowsePage(
         rows.withIndex().filter { it.value.model == null }.associate { it.value.provider.id to it.index }
     }
     val prefixCount = (if (showFollow) 1 else 0) + (if (query.isEmpty() && shortcuts.isNotEmpty()) 1 else 0)
+    // Several headings can clamp to the same final viewport. Keep the tapped
+    // heading there until we leave the end or the displayed sections change.
+    var requestedHeading by remember(scroll, rows, query, prefixCount) { mutableIntStateOf(-1) }
+    LaunchedEffect(scroll, scroll.canScrollForward) {
+        if (scroll.canScrollForward) requestedHeading = -1
+    }
+    val favoritesIndex = if (catalog.perChatModel) 1 else 0
+    val activeHeading by remember(scroll, rows, query, prefixCount) {
+        derivedStateOf {
+            val first = scroll.firstVisibleItemIndex
+            val index = when {
+                scroll.canScrollForward -> first
+                requestedHeading >= first -> requestedHeading
+                scroll.canScrollBackward && rows.isNotEmpty() -> prefixCount + rows.lastIndex
+                else -> first
+            }
+            if (query.isEmpty() && shortcuts.isNotEmpty() && index in favoritesIndex..(favoritesIndex + shortcuts.size)) {
+                FAVORITES_HEADING_KEY
+            } else rows.getOrNull(index - prefixCount)?.let { headingIndex[it.provider.id] }?.let { rows[it].key }
+        }
+    }
     LaunchedEffect(query, request, interactive, restore) {
         if (interactive && request != null && restore == null && query == picker.searchQuery.text.trim()) {
             val firstModel = rows.indexOfFirst { it.model != null }.coerceAtLeast(0)
             val layout = scroll.layoutInfo
             val fits = request == ChatModelPickerState.SearchScroll.Filter && scroll.firstVisibleItemIndex == 0 &&
                 layout.visibleItemsInfo.any { it.index == firstModel && it.offset + it.size <= layout.viewportEndOffset - layout.afterContentPadding }
-            scroll.requestScrollToItem(if (query.isEmpty() || fits) 0 else firstModel)
+            // The unfiltered list owns the highlight, even when it fits without scrolling.
+            val target = when {
+                request == ChatModelPickerState.SearchScroll.Favorites && query.isEmpty() && shortcuts.isNotEmpty() -> {
+                    requestedHeading = favoritesIndex
+                    favoritesIndex
+                }
+                query.isEmpty() || fits -> 0
+                else -> firstModel
+            }
+            scroll.requestScrollToItem(target)
             picker.consumeSearchScroll()
         }
     }
@@ -194,13 +224,9 @@ internal fun ChatModelBrowsePage(
         picker.consumeBrowseRestore(restore)
     }
     Column(modifier.fillMaxWidth().testTag("chat-model-list").padding(bottom = if (providers.isEmpty()) 6.dp else 0.dp)) {
-        val favoritesIndex = if (catalog.perChatModel) 1 else 0
-        val atFavorites by remember(query, shortcuts.size, favoritesIndex, browsingScroll) { derivedStateOf {
-            query.isEmpty() && shortcuts.isNotEmpty() && browsingScroll.firstVisibleItemIndex in favoritesIndex..(favoritesIndex + shortcuts.size)
-        } }
+        val atFavorites = activeHeading == FAVORITES_HEADING_KEY
         PanelModelSearch(picker, enabled = interactive && settled, atFavorites = atFavorites, onFavorites = if (shortcuts.isEmpty()) null else ({
-            picker.clearSearchQuery()
-            browsingScroll.requestScrollToItem(favoritesIndex)
+            picker.clearSearchQuery(scrollToFavorites = true)
         }))
         // Keep provider-specific parameters in the browser, away from the effort HUD.
         if (options.isNotEmpty() && query.isEmpty() && selected != null) {
@@ -265,9 +291,6 @@ internal fun ChatModelBrowsePage(
             } }
         }
         if (providers.isNotEmpty()) {
-            val visibleProvider by remember(rows, scroll, prefixCount) {
-                derivedStateOf { rows.getOrNull(scroll.firstVisibleItemIndex - prefixCount)?.takeUnless { it.favoriteShortcut }?.provider?.id }
-            }
             val chipColors = if (MaterialTheme.colorScheme.darkChatPanel) FilterChipDefaults.filterChipColors(
                 selectedContainerColor = HubStyle.DarkSelectedChatControl, selectedLabelColor = browseColors().primary,
             ) else FilterChipDefaults.filterChipColors()
@@ -276,10 +299,11 @@ internal fun ChatModelBrowsePage(
                     verticalAlignment = Alignment.CenterVertically) {
                     items(providers, key = { it.provider.id }) { heading ->
                         val index = headingIndex[heading.provider.id]
-                        FilterChip(selected = heading.provider.id == visibleProvider, enabled = index != null, colors = chipColors,
+                        FilterChip(selected = heading.key == activeHeading, enabled = index != null, colors = chipColors,
                             onClick = {
                                 if (!interactive || !settled || index == null) return@FilterChip
                                 picker.consumeSearchScroll()
+                                requestedHeading = prefixCount + index
                                 scroll.requestScrollToItem(prefixCount + index)
                             }, label = { Text(heading.label, maxLines = 1) },
                             modifier = Modifier.focusProperties { canFocus = interactive && settled }.testTag("chat-model-provider:${heading.provider.id}"))
