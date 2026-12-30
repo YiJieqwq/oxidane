@@ -96,7 +96,7 @@ private val settingsGroups = listOf(
     ),
     R.string.settings_app to listOf(
         SettingsRow(R.string.settings_data, R.drawable.lucide_hard_drive, "数据管理 存储 本机 历史 数据 data management storage history", SettingsEntry.Data),
-        SettingsRow(R.string.backup_title, R.drawable.lucide_database, "数据备份 本地导出 恢复 local chat backup export restore", SettingsEntry.Backup),
+        SettingsRow(R.string.backup_title, R.drawable.lucide_database, "数据备份 本地导出 恢复 贴纸库备份 贴纸备份 local chat backup export restore sticker library", SettingsEntry.Backup),
         SettingsRow(R.string.settings_about, R.drawable.lucide_badge_info, "关于 应用 版本 about version hydrionhub 氢离子", SettingsEntry.About),
     ),
 )

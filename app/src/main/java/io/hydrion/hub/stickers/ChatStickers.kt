@@ -11,9 +11,28 @@ import io.hydrion.hub.model.transaction
 import io.hydrion.hub.timeline.digest
 import io.hydrion.hub.timeline.query
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.util.UUID
 
 private const val MAX_STICKER_EVENT_BYTES = 64 * 1024
+
+internal fun stickerIndex(context: Context) = File(context.noBackupFilesDir,
+    AppRestoreStore.current(context).preference("chat-stickers-v1") + ".db")
+
+// SQLite may leave a header or just Android's locale table after the very first rollback.
+// Never use a version alone as permission to initialize a pre-existing database.
+private fun SQLiteDatabase.emptyStickerIndex(): Boolean {
+    if (version != 0) return false
+    return query("SELECT type,name FROM sqlite_master").use { rows ->
+        !rows.moveToFirst() || (rows.count == 1 && rows.getString(0) == "table" &&
+            rows.getString(1) == "android_metadata" &&
+            query("PRAGMA table_info(android_metadata)").use { columns ->
+                columns.count == 1 && columns.moveToFirst() && columns.getString(1) == "locale" &&
+                    columns.getString(2).equals("TEXT", ignoreCase = true)
+            })
+    }
+}
 
 internal data class ChatSticker(
     val id: String, val packId: String, val key: String, val zone: Int, val slot: Int,
@@ -63,7 +82,7 @@ internal class ChatStickerStore(
 ) {
     private val library = StickerStore(context)
     private val stores = AppRestoreStore.current(context)
-    private val file = File(context.noBackupFilesDir, stores.preference("chat-stickers-v1") + ".db")
+    private val file = stickerIndex(context)
     private val catalog = if (legacy) null else editor ?: ThreadChatStore(stores.threads(context.filesDir))
 
     private fun prefix(thread: String) = digest((if (legacy) "legacy/$thread" else "chat/$thread").toByteArray())
@@ -77,12 +96,54 @@ internal class ChatStickerStore(
         }
     }
 
-    private fun <T> change(block: SQLiteDatabase.() -> T): T =
+    // Export/preview must not create or upgrade the address book, or open any conversation.
+    internal fun <T> readAddresses(block: (SQLiteDatabase?) -> T): T {
+        if (Files.notExists(file.toPath(), NOFOLLOW_LINKS)) return block(null)
+        require(Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS))
+        if (file.length() == 0L && listOf("-journal", "-wal", "-shm").all {
+            Files.notExists(File(file.path + it).toPath(), NOFOLLOW_LINKS)
+        }) return block(null)
+        return SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY) {
+            throw SQLiteDatabaseCorruptException("Invalid sticker index")
+        }.use { db ->
+            if (db.emptyStickerIndex()) block(null)
+            else { check(db.version == 5); block(db) }
+        }
+    }
+
+    // Commit the schema and a single, uncommitted batch receipt before any directory moves.
+    // The receipt identifies the local attempt only. No sticker or chat row is allocated here.
+    internal fun prepareRestore(receipt: String) {
+        check(!stores.pendingRestart())
+        check(Files.notExists(file.toPath(), NOFOLLOW_LINKS) || Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS))
+        change(restoring = true) {
+            execSQL("""CREATE TABLE IF NOT EXISTS sticker_import(
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1), receipt TEXT NOT NULL,
+                committed INTEGER NOT NULL CHECK(committed IN (0,1)))""")
+            execSQL("INSERT OR IGNORE INTO sticker_import VALUES(1,?,0)", arrayOf(receipt))
+            execSQL("UPDATE sticker_import SET receipt=?,committed=0 WHERE singleton=1", arrayOf(receipt))
+        }
+    }
+
+    internal fun restoreAddresses(entries: List<BackupSticker>, receipt: String, publish: () -> Unit) {
+        check(!stores.pendingRestart())
+        change(restoring = true) {
+            installStickerAddresses(entries)
+            publish()
+            compileStatement("UPDATE sticker_import SET committed=1 WHERE receipt=? AND committed=0").use {
+                it.bindString(1, receipt)
+                check(it.executeUpdateDelete() == 1)
+            }
+        }
+    }
+
+    private fun <T> change(restoring: Boolean = false, block: SQLiteDatabase.() -> T): T =
         SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.CREATE_IF_NECESSARY) {
             throw SQLiteDatabaseCorruptException("Invalid sticker index")
         }.use { db ->
             db.setForeignKeyConstraintsEnabled(true)
             db.transaction {
+                if (restoring) check(db.version == 5 || db.emptyStickerIndex())
                 if (db.version == 0) {
                     db.execSQL("""CREATE TABLE pack(zone INTEGER PRIMARY KEY, uuid TEXT NOT NULL UNIQUE,
                         origin TEXT NOT NULL UNIQUE)""")

@@ -9,7 +9,12 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import org.json.JSONObject
 
-internal data class StickerNote(val caption: String = "", val favorite: Boolean = false)
+// The library snapshot must not race a second window publishing artwork or editing a note.
+internal val stickerShelfLock = Any()
+
+internal data class StickerNote(val caption: String = "", val favorite: Boolean = false) {
+    fun json() = JSONObject().put("caption", caption).put("favorite", favorite)
+}
 
 /**
  * Personal annotations live beside the installed original, outside item.json.
@@ -18,10 +23,10 @@ internal data class StickerNote(val caption: String = "", val favorite: Boolean 
  */
 internal class StickerNotes(context: Context) {
     private val root = File(context.noBackupFilesDir, "sticker-shelf")
+    private val publication by lazy { StickerPublication(root, stickerIndex(context)) }
 
     private companion object {
         val keyPattern = Regex("[a-f0-9]{64}")
-        val lock = Any()
     }
 
     private fun file(key: String): File {
@@ -31,11 +36,12 @@ internal class StickerNotes(context: Context) {
 
     private fun read(file: File): StickerNote {
         if (!Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS)) return StickerNote()
+        if (!Files.isRegularFile(file.toPath().resolveSibling("item.json"), NOFOLLOW_LINKS)) return StickerNote()
         val data = JSONObject(file.readText())
         return StickerNote(data.optString("caption"), data.optBoolean("favorite"))
     }
 
-    fun get(key: String): StickerNote = synchronized(lock) {
+    fun get(key: String): StickerNote = synchronized(stickerShelfLock) {
         // A missing or damaged note must not prevent loading the original.
         try { read(file(key)) } catch (_: Exception) { StickerNote() }
     }
@@ -47,8 +53,9 @@ internal class StickerNotes(context: Context) {
     fun toggleFavorite(key: String) = update(key) { it.copy(favorite = !it.favorite) }
 
     // Merge edits against the latest committed record, including edits by a second window.
-    private fun update(key: String, change: (StickerNote) -> StickerNote): StickerNote = synchronized(lock) {
+    private fun update(key: String, change: (StickerNote) -> StickerNote): StickerNote = synchronized(stickerShelfLock) {
         val target = file(key)
+        publication.requireEditable(key)
         val directory = requireNotNull(target.parentFile)
         check(Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS) && File(directory, "item.json").isFile)
         val current = read(target)
@@ -62,7 +69,7 @@ internal class StickerNotes(context: Context) {
             } else {
                 val temp = Files.createTempFile(directory.toPath(), ".note-", ".tmp")
                 try {
-                    val json = JSONObject().put("caption", next.caption).put("favorite", next.favorite)
+                    val json = next.json()
                     temp.toFile().writeSynced(json.toString().toByteArray())
                     Files.move(temp, target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
                 } finally {
