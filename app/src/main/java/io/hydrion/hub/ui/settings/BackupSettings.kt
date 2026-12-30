@@ -188,6 +188,8 @@ internal fun BackupSettings(vm: HubViewModel, onBack: () -> Unit) {
         if (busy) LinearProgressIndicator()
         if (info != 0) Text(stringResource(info))
         if (absent.isNotEmpty()) Text(stringResource(R.string.backup_missing, absent.joinToString("\n")))
+        HorizontalDivider()
+        StickerBackupButton(vm, enabled = available && !pendingRestart)
     }
     if (confirmReplace && vm.canReplaceFromAppBackup) AlertDialog(onDismissRequest = { confirmReplace = false },
         title = { Text(stringResource(R.string.app_backup_restore)) }, text = { Text(stringResource(R.string.app_backup_impact)) },

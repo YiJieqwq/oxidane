@@ -1,0 +1,16 @@
+<resources>
+    <string name="sticker_backup">Sticker library backup</string>
+    <string name="sticker_backup_scope">Back up local packs, originals, covers, codes, favorites and captions. This ZIP is unencrypted. Keep it private.\n\nStaging, chat registrations and service settings stay on this device. Up to 4,096 stickers and 256 MiB of artwork including covers.</string>
+    <string name="sticker_backup_export">Export sticker library</string>
+    <string name="sticker_backup_preview">Preview sticker backup</string>
+    <string name="sticker_backup_counts">Packs %1$d · Stickers %2$d\nFavorites %3$d · With captions %4$d</string>
+    <string name="sticker_backup_more">Other packs %1$d</string>
+    <string name="sticker_backup_pack_id">Pack ID · %1$s</string>
+    <string name="sticker_backup_editions">Packs are counted by source. Separately numbered editions count individually. A suffix of /2 marks the second edition.</string>
+    <string name="sticker_backup_impact">Only new stickers will be added. Your existing library stays intact. Select and register stickers in each chat to use them.</string>
+    <string name="sticker_backup_confirm">Confirm and add stickers</string>
+    <string name="sticker_backup_conflict">A sticker or code conflicts with a local record. Nothing was imported. Your library is unchanged.</string>
+    <string name="sticker_backup_empty">Your library is empty. Add stickers first.</string>
+    <string name="sticker_backup_invalid">Could not read a complete sticker library backup. Choose a ZIP exported here. Atlas and original file exports cannot restore the library.</string>
+    <string name="sticker_backup_done">Stickers added. No chat registrations were created.</string>
+</resources>

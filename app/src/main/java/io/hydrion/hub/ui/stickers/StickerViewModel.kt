@@ -119,7 +119,7 @@ internal class StickerViewModel(
                 }
             }
         }
-        refresh()
+        viewModelScope.launch { StickerBackup.revision.collect { refresh() } }
     }
 
     fun alert(id: Int) {

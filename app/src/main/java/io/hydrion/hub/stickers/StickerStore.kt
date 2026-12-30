@@ -29,9 +29,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val storageKey = Regex("[a-f0-9]{64}")
+internal val storageKey = Regex("[a-f0-9]{64}")
 
-private fun imageInfo(bytes: ByteArray): BitmapFactory.Options {
+internal fun imageInfo(bytes: ByteArray): BitmapFactory.Options {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     require(bounds.outWidth in 1..16384 && bounds.outHeight in 1..16384 &&
@@ -60,26 +60,41 @@ internal fun validateStickerVideo(bytes: ByteArray) {
     require("webm" in String(bytes, 0, minOf(256, bytes.size), Charsets.ISO_8859_1))
 }
 
-private fun Sticker.metadata(byteCount: Long = size.toLong()) = JSONObject()
+internal fun Sticker.metadata(byteCount: Long = size.toLong()) = JSONObject()
     .put("pack", pack).put("title", title).put("number", number).put("emoji", emoji)
     .put("format", format.name).put("width", width).put("height", height).put("size", byteCount)
 
 /** A sticker becomes visible only when its original, metadata and (if needed) poster are all durable. */
 internal class StickerStore(private val context: Context) {
     internal val cacheDirectory get() = context.cacheDir
-    private val root get() = File(context.noBackupFilesDir, "sticker-shelf")
+    internal val root get() = File(context.noBackupFilesDir, "sticker-shelf")
+    internal val publication by lazy { StickerPublication(root, stickerIndex(context)) }
 
     private fun dir(key: String) = File(root, key.also { require(storageKey.matches(it)) })
     fun original(item: Sticker) = File(dir(item.key), "original." + item.format.extension)
     private fun photo(item: Sticker) = if (item.format.usePoster) File(dir(item.key), "poster.webp") else original(item)
 
-    fun load(): List<Sticker> = root.listFiles().orEmpty()
+    fun load(): List<Sticker> = synchronized(stickerShelfLock) {
+        val withheld = publication.settleForRead()
+        installed().mapNotNull { if (it.name in withheld) null else readItem(it) }
+    }
+
+    internal fun installed() = root.listFiles().orEmpty()
         .filter { storageKey.matches(it.name) && Files.isDirectory(it.toPath(), NOFOLLOW_LINKS) }
         .sortedByDescending { it.lastModified() }
-        .mapNotNull(::readItem)
 
-    fun find(key: String): Sticker? = dir(key)
-        .takeIf { Files.isDirectory(it.toPath(), NOFOLLOW_LINKS) }?.let(::readItem)
+    fun find(key: String): Sticker? {
+        val folder = dir(key)
+        fun read() = folder.takeIf { Files.isDirectory(it.toPath(), NOFOLLOW_LINKS) }?.let(::readItem)
+        // Keep normal lookups lock-free, including those made during index migration.
+        if (!publication.active) {
+            val found = read()
+            if (!publication.active) return found
+        }
+        return synchronized(stickerShelfLock) {
+            if (key in publication.settleForRead()) null else read()
+        }
+    }
 
     private fun readItem(folder: File): Sticker? = try {
         val json = JSONObject(File(folder, "item.json").readText())
@@ -96,7 +111,7 @@ internal class StickerStore(private val context: Context) {
         null
     }
 
-    private fun checkDocument(uri: Uri, permission: Int) {
+    internal fun checkDocument(uri: Uri, permission: Int) {
         val path = uri.pathSegments
         require(uri.scheme == "content" && !uri.authority.isNullOrBlank() && uri.fragment == null)
         require(path.isNotEmpty() && !DocumentsContract.isTreeUri(uri) &&
@@ -121,7 +136,7 @@ internal class StickerStore(private val context: Context) {
         return install(item, bytes, null)
     }
 
-    fun install(item: Sticker, bytes: ByteArray, poster: ByteArray?): Sticker {
+    internal fun validateMedia(item: Sticker, bytes: ByteArray, poster: ByteArray?) {
         require(bytes.size in 1..MAX_STICKER_BYTES && (item.size == 0 || item.size == bytes.size))
         when (item.format) {
             StickerFormat.Video -> validateStickerVideo(bytes)
@@ -138,7 +153,15 @@ internal class StickerStore(private val context: Context) {
             require(poster != null && imageInfo(poster).outMimeType == StickerFormat.WebP.mime)
             stickerBitmap(poster, 96).recycle()
         }
-        val saved = item.copy(size = bytes.size)
+    }
+
+    fun install(item: Sticker, bytes: ByteArray, poster: ByteArray?): Sticker {
+        validateMedia(item, bytes, poster)
+        return synchronized(stickerShelfLock) { publish(item.copy(size = bytes.size), bytes, poster) }
+    }
+
+    private fun publish(saved: Sticker, bytes: ByteArray, poster: ByteArray?): Sticker {
+        publication.settle()
         val target = dir(saved.key)
         if (target.exists()) {
             require(Files.isDirectory(target.toPath(), NOFOLLOW_LINKS))
@@ -164,7 +187,8 @@ internal class StickerStore(private val context: Context) {
 
     fun thumbnail(item: Sticker, edge: Int) = stickerBitmap(photo(item).readBytes(), edge)
 
-    fun remove(item: Sticker) {
+    fun remove(item: Sticker) = synchronized(stickerShelfLock) {
+        publication.settle()
         if (!dir(item.key).deleteRecursively()) throw IOException("Cannot remove sticker")
     }
 

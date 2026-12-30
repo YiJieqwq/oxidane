@@ -1,0 +1,16 @@
+<resources>
+    <string name="sticker_backup">贴纸库备份</string>
+    <string name="sticker_backup_scope">备份本机贴纸包、原件、封面、编号、收藏和注释。ZIP 未加密，请妥善保管。\n\n不包含会话暂存、图册登记或服务设置。最多 4096 张贴纸，原件和封面合计不超过 256 MiB。</string>
+    <string name="sticker_backup_export">导出贴纸库</string>
+    <string name="sticker_backup_preview">预览贴纸备份</string>
+    <string name="sticker_backup_counts">%1$d 个贴纸包 · %2$d 张贴纸\n%3$d 张已收藏 · %4$d 张有注释</string>
+    <string name="sticker_backup_more">另有 %1$d 个贴纸包</string>
+    <string name="sticker_backup_pack_id">包标识 · %1$s</string>
+    <string name="sticker_backup_editions">按来源包计数。已单独编号的新版另计，标识末尾的 /2 表示第二版。</string>
+    <string name="sticker_backup_impact">仅添加新贴纸，保留本机内容。导入后需在会话中自行选择并登记。</string>
+    <string name="sticker_backup_confirm">确认添加贴纸</string>
+    <string name="sticker_backup_conflict">贴纸或编号与本机记录冲突。整份备份均未导入，本机贴纸保持不变。</string>
+    <string name="sticker_backup_empty">贴纸库为空，请先添加贴纸。</string>
+    <string name="sticker_backup_invalid">无法读取完整的贴纸库备份。请选择从这里导出的 ZIP，图册和原件分享包无法恢复贴纸库。</string>
+    <string name="sticker_backup_done">已添加贴纸，未在任何会话中登记。</string>
+</resources>
