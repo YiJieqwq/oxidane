@@ -59,7 +59,8 @@ internal fun Header(
     contextWindow: ContextWindowState, page: Int = 0, onPage: (Int) -> Unit = {},
     onExportThread: (() -> Unit)? = null, backdrop: ChatBackdrop? = null,
     profile: ThreadProfileState? = null, onControls: (() -> Unit)? = null,
-    timelineRail: TimelineRailSetting? = null, status: @Composable (Dp) -> Unit = {},
+    timelineRail: TimelineRailSetting? = null, onEditTimeline: (() -> Unit)? = null,
+    status: @Composable (Dp) -> Unit = {},
 ) {
     val chat = mode == Mode.Chat
     Box(
@@ -102,6 +103,9 @@ internal fun Header(
                     if (page == 0) action(R.string.conversation_timeline, painterResource(R.drawable.ic_turn_timeline)) { onPage(1) }
                     else {
                         action(R.string.thread_home, painterResource(R.drawable.lucide_message_circle_more)) { onPage(0) }
+                        if (onEditTimeline != null) {
+                            action(R.string.timeline_edit_context, painterResource(R.drawable.ic_compose), onEditTimeline)
+                        }
                         if (timelineRail != null) {
                             val label = if (timelineRail.side == TimelineRailSide.Left) R.string.timeline_rail_move_right
                                 else R.string.timeline_rail_move_left
@@ -152,9 +156,10 @@ private fun ConversationIdentity(assistant: LocalAssistant, title: String, chat:
     profile: ThreadProfileState?, status: @Composable (Dp) -> Unit) {
     val action = stringResource(if (!chat) R.string.header_rename_chat else if (window.open)
         R.string.context_close else R.string.context_open)
-    val ratio = stringResource(R.string.context_used_of, usage.tokens?.toString() ?: stringResource(R.string.context_unmeasured),
+    val source = stringResource(usage.sourceLabel)
+    val used = usage.tokens?.let { "$source · $it" } ?: source
+    val reading = stringResource(R.string.context_used_of, used,
         usage.window?.toString() ?: stringResource(R.string.context_unknown_limit))
-    val reading = stringResource(usage.sourceLabel) + " · " + ratio
     val canOpen = chat || locked
     val open = { if (chat) window.open = !window.open else onRename() }
     val profileAction = stringResource(R.string.thread_overview)

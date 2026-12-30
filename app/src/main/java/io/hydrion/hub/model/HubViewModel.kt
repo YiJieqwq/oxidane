@@ -747,7 +747,24 @@ class HubViewModel internal constructor(app: Application, internal val timeline:
     ) = session.forkEditedMessage(chatId, messageId, text, title, model, parameters, image, remoteModel)
 
     internal fun setContextStart(id: String?) = session.setContextStart(id)
-    internal fun chooseMessageVersion(id: String, ordinal: Int) = session.chooseMessageVersion(id, ordinal)
+    // Only live proposals need notification. The editor can close without saving.
+    private val timelineEdits = java.util.WeakHashMap<TimelineTarget, Unit>()
+
+    internal fun watchTimelineEdit(target: TimelineTarget) {
+        timelineEdits[target] = Unit
+    }
+
+    internal fun chooseMessageVersion(id: String, ordinal: Int) {
+        val before = state.value.current
+        session.chooseMessageVersion(id, ordinal)
+        val after = state.value.current
+        if (before.id == after.id && before.versions[id]?.selected != after.versions[id]?.selected) {
+            // A second selection can restore equal chat state before the next UI frame.
+            for (target in timelineEdits.keys) {
+                if (target.thread == before.id && target.reply.id == id) target.invalidateSelection()
+            }
+        }
+    }
     internal fun deleteSelectedVersions(chatId: String, ids: Set<String>, allVersions: Boolean) =
         session.deleteSelectedVersions(chatId, ids, allVersions)
     internal fun deleteChatVersion(id: String, otherVersions: Boolean = false, expectedGroup: MessageVersions? = null) =

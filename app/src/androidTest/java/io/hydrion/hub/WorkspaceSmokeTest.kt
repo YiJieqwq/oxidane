@@ -43,7 +43,7 @@ class WorkspaceSmokeTest {
     }
 
     private fun send(prompt: String) {
-        val input = screen.onNodeWithContentDescription("消息输入框")
+        val input = screen.onNodeWithTag("chat-draft-editor")
         input.performClick()
         input.performTextInput(prompt)
         screen.onNodeWithContentDescription("发送消息").assertIsEnabled()

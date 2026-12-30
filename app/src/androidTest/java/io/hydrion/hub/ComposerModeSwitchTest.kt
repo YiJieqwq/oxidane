@@ -28,7 +28,7 @@ import org.junit.runner.RunWith
 class ComposerModeSwitchTest {
     @get:Rule val screen = createAndroidComposeRule<MainActivity>()
 
-    private val editable = hasContentDescription("消息输入框") and hasSetTextAction()
+    private val editable = hasTestTag("chat-draft-editor") and hasSetTextAction()
     private val editor get() = screen.onNode(editable)
     private val vm get() = screen.runOnIdle { ViewModelProvider(screen.activity)[HubViewModel::class.java] }
 

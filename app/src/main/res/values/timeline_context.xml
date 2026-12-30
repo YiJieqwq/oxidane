@@ -1,0 +1,22 @@
+<resources>
+    <string name="timeline_edit_context">Edit context</string>
+    <string name="timeline_edit_explain">Choose an assistant reply. You can replace all or part of its text with a summary. Earlier versions stay available in chat.</string>
+    <string name="timeline_edit_empty">No completed text replies are available to edit.</string>
+    <string name="timeline_edit_reply">Message %1$d · %2$d characters</string>
+    <string name="timeline_edit_changed">This conversation or reply changed. Reopen the editor to select the current version.</string>
+    <string name="timeline_edit_done">New version selected. Nothing was sent.</string>
+    <string name="timeline_edit_undo">Undo this edit</string>
+    <string name="timeline_edit_selection">Select the passage you want to replace, or use the entire reply.</string>
+    <string name="timeline_edit_pairs">This reply includes tool calls. Replace the entire reply to keep calls and results together in the original version.</string>
+    <string name="timeline_edit_original">Original reply</string>
+    <string name="timeline_edit_use_selection">Use selected text</string>
+    <string name="timeline_edit_entire">Use entire reply</string>
+    <string name="timeline_edit_preview">Preview new version</string>
+    <string name="timeline_edit_confirm">This version will appear in chat and can be used in future requests. The original keeps its details. No message will be sent now.</string>
+    <string name="timeline_edit_save">Save as new version</string>
+    <string name="timeline_edit_revise">Keep editing</string>
+    <string name="timeline_edit_summary">Replacement text</string>
+    <string name="timeline_edit_invalid">Change the text and make sure the selection contains complete characters.</string>
+    <string name="timeline_edit_reselect">Choose another passage</string>
+    <string name="timeline_edit_length">%1$d → %2$d characters</string>
+</resources>

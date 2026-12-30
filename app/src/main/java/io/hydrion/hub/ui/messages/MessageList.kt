@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.round
@@ -94,6 +95,17 @@ fun matchingMessages(state: HubState, query: String): List<String> {
     }.map { it.id }
 }
 
+private data class RestingTop(
+    val rowCount: Int, val index: Int, val offset: Int, val atEnd: Boolean,
+    val viewport: IntSize, val before: Int, val after: Int,
+) {
+    fun precedes(other: RestingTop) = rowCount == other.rowCount &&
+        (index < other.index || index == other.index && offset < other.offset)
+
+    fun sameViewport(other: RestingTop) =
+        viewport == other.viewport && before == other.before && after == other.after
+}
+
 @Composable
 fun MessageList(
     vm: HubViewModel,
@@ -109,21 +121,45 @@ fun MessageList(
     stickerSource: Modifier? = null,
 ) {
     val messages = state.current.messages
+    // The generation flag scans the transcript. Share it across rows for this list of messages.
+    val busy = remember(messages) { state.isGenerating }
+    val chat = state.current.mode == Mode.Chat
+    val zone = if (chat) rememberChatZone() else null
     LaunchedEffect(state.current.id, messages) { vm.translations.retain(state.current.id, messages) }
     DisposableEffect(state.current.id) {
         onDispose { vm.translations.retain(state.current.id, emptyList()) }
     }
     val needle = searchQuery.trim()
+    val finding by rememberUpdatedState(needle.isNotEmpty())
     val list = rememberLazyListState()
     var followBottom by rememberSaveable { mutableStateOf(true) }
+    var lastRest by remember(list, chat) { mutableStateOf<RestingTop?>(null) }
     // A drag/fling away from the end takes ownership of the viewport until the user returns.
-    LaunchedEffect(list) {
+    LaunchedEffect(list, chat) {
         var wasMoving = false
-        snapshotFlow { list.isScrollInProgress to list.canScrollForward }.collect { (moving, hasMore) ->
-            // A fling can reach the end and stop in the same frame. Resizing an idle
-            // list must not opt a reader back in to following the conversation.
-            if (moving) followBottom = !hasMore
-            else if (wasMoving && !hasMore && list.lastScrolledForward) followBottom = true
+        snapshotFlow {
+            val moving = list.isScrollInProgress
+            // An instant scroll can finish between observations. Read offsets only at rest.
+            val top = if (chat && !moving) with(list.layoutInfo) {
+                RestingTop(totalItemsCount, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset,
+                    !list.canScrollForward, viewportSize, beforeContentPadding, afterContentPadding)
+            } else null
+            Triple(moving, list.canScrollForward, top)
+        }.collect { (moving, hasMore, top) ->
+            val previous = lastRest
+            when {
+                moving -> followBottom = !hasMore
+                wasMoving && !hasMore && list.lastScrolledForward -> followBottom = true
+                hasMore && previous?.atEnd == true && top != null && top.precedes(previous) -> followBottom = false
+                previous?.atEnd == false && top != null && previous.sameViewport(top) -> {
+                    // Only a forward move can rejoin the end. While a query suspends the
+                    // automatic tail request, a jump elsewhere also owns the reading position.
+                    if (top.atEnd && previous.precedes(top)) followBottom = true
+                    else if (finding && hasMore && (top.precedes(previous) || previous.precedes(top)))
+                        followBottom = false
+                }
+            }
+            lastRest = top
             wasMoving = moving
         }
     }
@@ -131,12 +167,13 @@ fun MessageList(
     fun locate(id: String) {
         val index = latestMessages.indexOfFirst { it.id == id }
         if (index >= 0) {
+            lastRest = null // An explicit target owns its position even when it happens to fit at the end.
             followBottom = false
             list.requestScrollToItem(index)
         }
     }
     val reading = LocalConversationReading.current
-    DisposableEffect(reading, list) {
+    DisposableEffect(reading, list, chat) {
         if (reading != null) {
             reading.captureChat = {
                 val rows = latestMessages
@@ -148,15 +185,23 @@ fun MessageList(
                 }
             }
             reading.restoreChat = { anchor ->
-                val row = latestMessages.indexOfFirst { it.id == anchor.message }
-                if (row >= 0 && (row != list.firstVisibleItemIndex || anchor.offset != list.firstVisibleItemScrollOffset))
-                    list.requestScrollToItem(row, anchor.offset)
+                if (anchor.following) {
+                    // The last reply may have grown while Timeline was visible.
+                    if (list.canScrollForward) list.requestScrollToItem(latestMessages.size)
+                } else {
+                    val row = latestMessages.indexOfFirst { it.id == anchor.message }
+                    if (row >= 0 && (row != list.firstVisibleItemIndex || anchor.offset != list.firstVisibleItemScrollOffset)) {
+                        lastRest = null
+                        list.requestScrollToItem(row, anchor.offset)
+                    }
+                }
                 followBottom = anchor.following
             }
             reading.locateChat = { turn ->
                 val messageId = turn.removePrefix("turn:")
                 val row = latestMessages.indexOfFirst { it.id == messageId }
                 if (row >= 0) {
+                    lastRest = null
                     followBottom = false
                     list.scrollToItem(row)
                     // A jump can finish between scroll observations. Rejoin the bottom only
@@ -205,7 +250,8 @@ fun MessageList(
             contentPadding = padding,
             verticalArrangement = Arrangement.spacedBy(if (state.current.mode == Mode.Chat) 24.dp else 14.dp)
         ) {
-            itemsIndexed(messages, key = { _, msg -> msg.id }, contentType = { _, msg -> msg.role }) { _, msg ->
+            itemsIndexed(messages, key = { _, msg -> msg.id }, contentType = { _, msg -> msg.role }) { index, msg ->
+                val date = zone?.let { chatDateAt(messages, index, it) }
                 val selected = msg.id == match
                 val itemModifier = if (selected) Modifier
                     .clip(HubShapes.Small)
@@ -218,16 +264,16 @@ fun MessageList(
                         HorizontalDivider(Modifier.padding(vertical = 4.dp))
                     }
                     if (msg.role == Role.User) {
-                        UserTurn(msg, state.current, needle, vm, state.isGenerating, open)
-                    } else AssistantTurn(msg, state.current, needle, vm, state.isGenerating,
-                        state.assistants.find { it.id == state.current.assistantId }, open)
+                        UserTurn(msg, state.current, needle, vm, busy, date, index, open)
+                    } else AssistantTurn(msg, state.current, needle, vm, busy,
+                        state.assistants.find { it.id == state.current.assistantId }, date, index, open)
                 }
             }
             item(key = "timeline-bottom") { Spacer(Modifier.height(1.dp)) }
         }
         actionSheet?.let { sheet ->
             messages.firstOrNull { it.id == actionOwner }?.let { target ->
-                ChatTurnOverlay(target, state.current, vm, state.isGenerating, sheet,
+                ChatTurnOverlay(target, state.current, vm, busy, sheet,
                     state.assistants.find { it.id == state.current.assistantId }) { actionSheet = it }
             }
         }
@@ -293,7 +339,7 @@ internal fun messageTime(time: Long, includeDate: Boolean = false): String {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun UserTurn(msg: Message, chat: Conversation, query: String, vm: HubViewModel, busy: Boolean,
-    open: (Message, TurnSheet) -> Unit) {
+    date: ChatDate? = null, rowIndex: Int = -1, open: (Message, TurnSheet) -> Unit) {
     val mode = chat.mode
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End,
@@ -317,7 +363,7 @@ internal fun UserTurn(msg: Message, chat: Conversation, query: String, vm: HubVi
                     onLongClickLabel = stringResource(R.string.turn_more), onLongClick = more
                 ))
             }
-            ChatTurnActions(msg, chat, vm, busy, open)
+            ChatTurnActions(msg, chat, vm, busy, date, rowIndex, open)
         } else {
             UserBubble(msg, query, mode)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -439,7 +485,7 @@ internal fun RowScope.TurnAuthor(msg: Message, assistant: LocalAssistant?, inCha
 
 @Composable
 internal fun AssistantTurn(msg: Message, chat: Conversation, query: String, vm: HubViewModel, busy: Boolean,
-    assistant: LocalAssistant? = null, open: (Message, TurnSheet) -> Unit) {
+    assistant: LocalAssistant? = null, date: ChatDate? = null, rowIndex: Int = -1, open: (Message, TurnSheet) -> Unit) {
     val mode = chat.mode
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(horizontal = if (mode == Mode.Chat) assistantTextInset else 0.dp),
@@ -498,7 +544,7 @@ internal fun AssistantTurn(msg: Message, chat: Conversation, query: String, vm: 
             Generation.Completed -> Unit
         }
         if (mode == Mode.Chat) {
-            if (msg.status.isActive) TurnTimestamp(msg) else ChatTurnActions(msg, chat, vm, busy, open)
+            if (msg.status.isActive) TurnTimestamp(msg, date = date) else ChatTurnActions(msg, chat, vm, busy, date, rowIndex, open)
         }
     }
 }

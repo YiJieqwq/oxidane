@@ -55,7 +55,7 @@ class ComposerDictationDeviceTest {
     private val replacement = "left dictated right"
     private val selection = TextRange(5, 12)
     private val file = Attachment("dictation-fixture", "notes.txt", mimeType = "text/plain")
-    private val editor get() = screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction())
+    private val editor get() = screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction())
     private val bar get() = control("bar")
     private fun control(name: String) = screen.onNodeWithTag("chat-dictation-$name")
     private fun touch(node: SemanticsNodeInteraction) = node.performTouchInput { click(center) }

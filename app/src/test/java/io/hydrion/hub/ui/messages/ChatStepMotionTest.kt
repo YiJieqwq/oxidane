@@ -65,7 +65,7 @@ class ChatStepMotionTest : PlainChatFixture() {
         val model = ProviderModel("sample", "Local fixture")
         screen.runOnIdle { vm.providers.save(Provider("example", Mode.Chat, "Fixture", ChatProtocol.ResponsesHttp.label,
             "https://fixture.invalid/v1", listOf(model)), "offline-example", model.id) }
-        screen.onNodeWithContentDescription("消息输入框").performTextReplacement("Compare the readings")
+        screen.onNodeWithTag("chat-draft-editor").performTextReplacement("Compare the readings")
         screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performClick()
         awaitReply { it.status == Generation.Generating }
         screen.mainClock.autoAdvance = false

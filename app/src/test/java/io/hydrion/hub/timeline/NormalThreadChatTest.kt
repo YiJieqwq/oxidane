@@ -142,7 +142,7 @@ class NormalThreadChatTest : PlainChatFixture() {
                 vm.providers.save(Provider("fixture-provider", Mode.Chat, "Fixture", ChatProtocol.ResponsesHttp.label,
                     "https://fixture.invalid/v1", listOf(model)), "fixture-key", model.id)
             }
-            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement("synthetic stop request")
+            screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement("synthetic stop request")
             screen.onNodeWithContentDescription("发送消息").performClick()
             await { reading.count == 0L && vm.state.value.current.messages.lastOrNull()?.text == kept }
             val source = vm.state.value.current.messages.last().sourceId
@@ -236,7 +236,7 @@ class NormalThreadChatTest : PlainChatFixture() {
             }
             val store = requireNotNull(vm.threadStore)
             val thread = vm.state.value.current.id
-            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement("unavailable fixture")
+            screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement("unavailable fixture")
             screen.onNodeWithContentDescription("发送消息").performClick()
             screen.waitUntil(20_000) {
                 shadowOf(Looper.getMainLooper()).idle()
@@ -422,7 +422,7 @@ class NormalThreadChatTest : PlainChatFixture() {
                 vm.providers.save(Provider("fixture-provider", Mode.Chat, "Fixture", protocol.label,
                     if (webSocket) "https://api.openai.com/v1" else "https://fixture.invalid/v1", listOf(model)), credential, model.id)
             }
-            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement("Read synthetic partial reply")
+            screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement("Read synthetic partial reply")
             screen.onNodeWithContentDescription("发送消息").performClick()
             await { vm.state.value.current.messages.lastOrNull()?.let { it.status.isActive && it.text == partial } == true }
             val source = vm.state.value.current.messages.last().sourceId
@@ -629,7 +629,7 @@ class NormalThreadChatTest : PlainChatFixture() {
                 vm.providers.save(Provider("fixture-provider", Mode.Chat, "Fixture", ChatProtocol.ResponsesHttp.label,
                     "https://fixture.invalid/v1", listOf(route)), "fixture-key", route.id)
             }
-            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement(text)
+            screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement(text)
             screen.onNodeWithContentDescription("发送消息").performClick()
             await { vm.state.value.current.messages.lastOrNull()?.text == "recorded response" && !vm.state.value.isGenerating }
             val (source, reply) = vm.state.value.current.messages
@@ -795,7 +795,7 @@ class NormalThreadChatTest : PlainChatFixture() {
         val vm = attach(app, null, simulatedReplies { "fixture reply " + requests.incrementAndGet() })
         val store = requireNotNull(vm.threadStore)
         fun send(text: String, expected: Int) {
-            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement(text)
+            screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement(text)
             screen.onNodeWithContentDescription("发送消息").performClick()
             screen.waitUntil(20_000) {
                 shadowOf(Looper.getMainLooper()).idle()
@@ -901,7 +901,7 @@ class NormalThreadChatTest : PlainChatFixture() {
             condition()
         }
         fun send(text: String) {
-            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement(text)
+            screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement(text)
             screen.onNodeWithContentDescription("发送消息").performClick()
         }
         val store = requireNotNull(vm.threadStore)

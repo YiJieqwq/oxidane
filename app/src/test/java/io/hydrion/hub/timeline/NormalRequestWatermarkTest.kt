@@ -82,7 +82,7 @@ class NormalRequestWatermarkTest : PlainChatFixture() {
             condition()
         }
         fun send(prompt: String) {
-            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement(prompt)
+            screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement(prompt)
             screen.onNodeWithContentDescription("发送消息").performClick()
         }
         vm = attach(app, null, peer)

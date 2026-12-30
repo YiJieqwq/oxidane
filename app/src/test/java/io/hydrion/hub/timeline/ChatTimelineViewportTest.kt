@@ -59,7 +59,7 @@ class ChatTimelineViewportTest : PlainChatFixture() {
         CompositionLocalProvider(LocalSoftwareKeyboardController provides observed) { super.AppContent() }
     }
 
-    private val tagDraft = hasSetTextAction() and hasContentDescription("消息输入框")
+    private val tagDraft = hasSetTextAction() and hasTestTag("chat-draft-editor")
     private fun tag(id: String) = screen.onNodeWithTag(id, true)
     private fun rect(id: String) = tag(id).fetchSemanticsNode().boundsInRoot
     private fun back() = screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }

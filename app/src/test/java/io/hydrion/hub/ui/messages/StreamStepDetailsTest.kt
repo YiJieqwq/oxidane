@@ -64,7 +64,7 @@ class StreamStepDetailsTest : PlainChatFixture() {
             vm.providers.save(Provider("fixture-provider", Mode.Chat, "Local fixture", ChatProtocol.ResponsesHttp.label,
                 "https://fixture.invalid/v1", listOf(model)), "unit-test-only", model.id)
         }
-        screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement(prompt)
+        screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement(prompt)
         screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performClick()
     }
 

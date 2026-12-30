@@ -56,7 +56,7 @@ internal fun AndroidComposeTestRule<*, MainActivity>.openChatTools() {
             .setVisible(type, height > 0).build())
     }
     if (onAllNodes(sticker).fetchSemanticsNodes().isEmpty()) {
-        onNode(hasSetTextAction() and hasContentDescription("消息输入框")).performClick()
+        onNode(hasSetTextAction() and hasTestTag("chat-draft-editor")).performClick()
         ime(240)
     }
     onNodeWithTag("header-more", true).performSemanticsAction(SemanticsActions.OnLongClick)

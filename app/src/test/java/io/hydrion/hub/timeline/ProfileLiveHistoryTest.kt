@@ -67,7 +67,7 @@ class ProfileLiveHistoryTest : PlainChatFixture(createAndroidComposeRule<MainAct
                 vm.providers.save(Provider("fixture", Mode.Chat, "Fixture", ChatProtocol.ResponsesHttp.label,
                     "https://fixture.invalid/v1", listOf(model)), "unit-test-only", model.id)
             }
-            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement(prompt)
+            screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement(prompt)
             screen.onNodeWithContentDescription("发送消息").performClick()
             awaitReply(Generation.Generating, "")
             if (openBeforeText) {

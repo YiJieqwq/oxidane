@@ -65,7 +65,7 @@ class RecordedHistoryClientTest : PlainChatFixture() {
                 store.pageNow(vm.state.value.current.id).cards.lastOrNull()?.outcome == Outcome.COMPLETED
         }
         fun send(text: String, number: Int) {
-            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement(text)
+            screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement(text)
             screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performClick()
             completed(number)
         }

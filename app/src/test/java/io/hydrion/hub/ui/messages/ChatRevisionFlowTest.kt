@@ -134,7 +134,7 @@ class ChatRevisionFlowTest {
     private fun action(id: Int) = screen.onNode(hasText(screen.activity.getString(id)) and hasClickAction())
 
     private fun send(text: String) {
-        screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement(text)
+        screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement(text)
         screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performClick()
     }
 

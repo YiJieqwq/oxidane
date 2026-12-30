@@ -6,7 +6,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.performTextInputSelection
@@ -27,7 +27,7 @@ import org.junit.runner.RunWith
 class ComposerImeResumeTest {
     @get:Rule val screen = createAndroidComposeRule<MainActivity>()
 
-    private val editor get() = screen.onNode(hasContentDescription("消息输入框") and hasSetTextAction())
+    private val editor get() = screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction())
 
     private fun waitForKeyboard(visible: Boolean) {
         val view = screen.activity.window.decorView

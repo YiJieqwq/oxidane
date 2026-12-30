@@ -69,7 +69,7 @@ class NormalSocketContinuationTest : PlainChatFixture() {
     }
 
     private fun send(prompt: String, expected: Generation = Generation.Completed) {
-        screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement(prompt)
+        screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement(prompt)
         screen.onNodeWithContentDescription("发送消息").performClick()
         screen.waitUntil(15_000) {
             shadowOf(Looper.getMainLooper()).idle()
@@ -206,7 +206,7 @@ class NormalSocketContinuationTest : PlainChatFixture() {
             screen.onNode(row, useUnmergedTree = true).assertIsDisplayed()
         }
         try {
-            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement("one")
+            screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement("one")
             screen.onNodeWithContentDescription("发送消息").performClick()
             screen.waitUntil(15_000) {
                 shadowOf(Looper.getMainLooper()).idle()

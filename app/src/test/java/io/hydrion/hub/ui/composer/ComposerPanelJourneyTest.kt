@@ -144,7 +144,7 @@ class ComposerPanelJourneyTest {
         }
     }
     private val shell get() = bounds("composer-capsule")
-    private val editor get() = ui.onNode(hasContentDescription("消息输入框") and hasSetTextAction())
+    private val editor get() = ui.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction())
     private fun back() = ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
 
     private fun startAttachmentProvider() {

@@ -748,7 +748,7 @@ class StaleThreadImportTest : PlainChatFixture() {
                     "https://fixture.invalid/v1", listOf(model)), "fixture-key", model.id)
             }
             assertEquals("Imported draft", b.state.value.draft.text)
-            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement("Peer question")
+            screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement("Peer question")
             screen.onNodeWithContentDescription("发送消息").assertIsEnabled().performClick()
             until("B received the complete response") {
                 b.state.value.current.messages.lastOrNull()?.let { it.status == Generation.Completed && it.text == "Peer answer" } == true

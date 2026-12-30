@@ -241,6 +241,7 @@ internal fun HubComposer(
     chatPicker: ChatModelPickerState? = null,
     modelEditorBridge: ModelEditorComposerBridge? = null,
     chatTools: ToolsPageState? = null,
+    findOpen: State<Boolean>? = null,
     onFindInPage: (() -> Unit)? = null,
     modelClock: PanelTravelClock? = null,
     modelHeaderBottom: Float = 0f,
@@ -320,6 +321,23 @@ internal fun HubComposer(
         imeReturn.cancel()
         focusManager.clearFocus()
         keyboard?.hide()
+    }
+    val findingInChat = chat && pageSearch == null && findOpen?.value == true
+    if (findingInChat) {
+        // A blur can deliver the collapsed value before the focus callback. Keep only the
+        // last focused range for this draft, and settle the transfer after both callbacks.
+        var range by remember(state.current.id, draft) { mutableStateOf<TextRange?>(null) }
+        SideEffect {
+            if (focused) {
+                range = editorValue.selection.takeUnless { it.collapsed }
+            } else {
+                val selected = range
+                if (selected != null && fieldValue.text == draft.text && fieldValue.selection.collapsed) {
+                    fieldValue = fieldValue.copy(selection = selected, composition = null)
+                }
+                range = null
+            }
+        }
     }
     val parkedInput = remember(pageSearch) { editorValue.copy(composition = null).takeIf { pageSearch != null } }
     var savedSelection by remember(state.current.id) { mutableStateOf<TextFieldValue?>(null) }
@@ -463,6 +481,16 @@ internal fun HubComposer(
                 }
             },
         )
+    }
+    fun updateEditor(updated: TextFieldValue) {
+        if (stickers.visible || dictation.isActive || !acceptsDraftInput()) return
+        // Close clears focus before Find leaves composition. The field can send a deselection
+        // of its last rendered text after a newer edit or cursor move in the same frame.
+        if (findingInChat && !findOpen.value && updated.selection.collapsed && updated.text == editorValue.text) {
+            fieldValue = fieldValue.copy(composition = null)
+        } else {
+            updateDraft(updated)
+        }
     }
     val dictating = dictation.isActive
     val stickerAllowed = chat && allowImeReturn && !viewingProfile && !morphingEditor && pageSearch == null &&
@@ -797,20 +825,20 @@ internal fun HubComposer(
                                     savedSelection?.takeIf { it.text == fieldValue.text }?.let { fieldValue = it }
                                     savedSelection = null
                                 }
+                                val inputLabel = stringResource(R.string.chat_message_input)
                                 val inputHint = if (chat) chatDraftHint else "描述想生成的图片"
                                 BasicTextField(
                                     value = editorValue,
                                     enabled = pageSearch == null,
                                     readOnly = !writableDraft,
-                                    onValueChange = { if (!stickers.visible && !dictation.isActive && acceptsDraftInput()) updateDraft(it) },
+                                    onValueChange = ::updateEditor,
                                     modifier = Modifier.fillMaxWidth().padding(
                                         start = lerp(FoldedTextStart, OpenTextStart, toolbar) + trayWidth,
                                         end = lerp(FoldedTextStart, OpenTextEnd, toolbar)
                                     ).chatModelPickerPreImeBack(pickerOpen && !browsing && !morphingEditor) { chatPicker?.systemBack() }
                                         .then(draftFocusModifier)
-                                        .semantics {
-                                            contentDescription = "消息输入框"
-                                        },
+                                        .testTag("chat-draft-editor")
+                                        .semantics { contentDescription = inputLabel },
                                     textStyle = editorTextStyle.copy(
                                         color = if (darkChat) HubStyle.DarkChatInk else colors.onSurface,
                                         letterSpacing = if (chat) 0.1.sp else editorTextStyle.letterSpacing,

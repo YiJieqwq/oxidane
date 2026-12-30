@@ -82,7 +82,7 @@ class StickerKeyboardHandoffTest : PlainChatFixture() {
             keyboard(0)
             screen.mainClock.advanceTimeBy(450)
             val folded = tag("message-timeline").fetchSemanticsNode().boundsInRoot.bottom.toInt() - top("composer-capsule")
-            screen.onNode(hasSetTextAction() and hasContentDescription("消息输入框")).performClick()
+            screen.onNode(hasSetTextAction() and hasTestTag("chat-draft-editor")).performClick()
             keyboard(1055)
             tag("chat-sticker-button").performTouchInput { click() }
             val panel = tag("sticker-panel").assertIsDisplayed()
@@ -161,7 +161,7 @@ class StickerKeyboardHandoffTest : PlainChatFixture() {
             drafts = mapOf(chat.id to Draft(text = draft))))))
         val vm = attach(app, null, ResponsesTransport { error("Unexpected model request") })
         screen.runOnIdle { vm.openConversation(chat.id) }
-        val field = screen.onNode(hasSetTextAction() and hasContentDescription("消息输入框"))
+        val field = screen.onNode(hasSetTextAction() and hasTestTag("chat-draft-editor"))
         field.performClick()
         val height = 995 + navigation
         screen.runOnUiThread { ViewCompat.dispatchApplyWindowInsets(content, insets(height, navigation)) }

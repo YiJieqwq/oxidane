@@ -44,7 +44,7 @@ class ChatModelFavoritesTest {
         return node(tag).assertIsDisplayed()
     }
 
-    @Test fun favoritesFromTheChatPickerSurviveReloadWithoutChoosingOrEditingTheModel() {
+    private fun readyChat(): HubViewModel {
         val vm = screen.runOnIdle {
             val activity = screen.activity
             // A Robolectric worker can run several Applications. The picker and its fresh reader
@@ -60,6 +60,104 @@ class ChatModelFavoritesTest {
             vm.workspaceLoad.value != WorkspaceLoad.Reading
         }
         assertEquals(WorkspaceLoad.Ready, vm.workspaceLoad.value)
+        return vm
+    }
+
+    @Test fun providerHighlightFollowsTheTappedSectionWhenTwoHeadingsShareTheLastViewport() {
+        val vm = readyChat()
+        val route = RemoteModel("local", "m0")
+        screen.runOnIdle {
+            for ((id, count) in listOf("local" to 40, "near" to 1, "last" to 2)) {
+                val models = List(count) {
+                    ProviderModel("m$it", "$id variant $it",
+                        profile = ModelProfile(externalId = if (id == "local") "kept-$it" else "pair-$id-$it"))
+                }
+                vm.providers.save(Provider(id, Mode.Chat, id, "local", "", models), "", null)
+            }
+            vm.providers.configure(Mode.Chat, route, emptyMap())
+            vm.providers.setChatModelFavorite(RemoteModel("local", "m3"), true)
+            vm.setDraft("A synthetic draft")
+        }
+        node("chat-model-trigger").performClick()
+        node("chat-model-select").performClick()
+        val bookmark = node("chat-model-bookmark")
+        fun chip(id: String) = node("chat-model-provider:$id")
+        fun jump(id: String) {
+            node("chat-model-providers").performScrollToNode(hasTestTag("chat-model-provider:$id"))
+            chip(id).performTouchInput { click(center) }
+            node("chat-model-option:$id/m0").assertIsDisplayed()
+            chip(id).assertIsSelected()
+            bookmark.assertIsNotSelected()
+        }
+        jump("near")
+        jump("last")
+        chip("near").assertIsNotSelected()
+        jump("near")
+        chip("last").assertIsNotSelected()
+        results.performScrollToIndex(20)
+        chip("local").assertIsSelected()
+        results.performScrollToNode(hasTestTag("chat-model-option:last/m1"))
+        chip("last").assertIsSelected()
+
+        val query = node("chat-model-search-field")
+        query.performTextReplacement("pair-")
+        chip("local").assertIsNotEnabled()
+        jump("last")
+        node("chat-model-option:last/m1").performTouchInput { longClick(center) }
+        node("chat-model-config").assertIsDisplayed()
+        screen.runOnIdle { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        query.assertTextContains("pair-").assertIsNotFocused()
+        chip("last").assertIsSelected()
+        jump("near")
+        bookmark.performTouchInput { click(center) }
+        bookmark.assertIsSelected()
+        chip("near").assertIsNotSelected()
+        screen.runOnIdle { assertEquals(route, vm.state.value.current.modelRoutes?.get(Mode.Chat)) }
+    }
+
+    @Test fun bookmarkFromEmptyResultsHighlightsOnceWithoutAffectingManualClear() {
+        val vm = readyChat()
+        val route = RemoteModel("local", "only")
+        val draft = "Keep my draft"
+        val catalog = screen.runOnIdle {
+            val store = vm.providers
+            store.backupCatalog().providers.map { it.id }.forEach { store.remove(it) }
+            store.save(Provider("local", Mode.Chat, "Local", "local", "", listOf(ProviderModel("only", "Amber"))), "", null)
+            store.setPerChatModel(true)
+            store.configure(Mode.Chat, route, emptyMap())
+            store.setChatModelFavorite(route, true)
+            vm.setDraft(draft)
+            store.backupCatalog()
+        }
+        node("chat-model-trigger").performClick()
+        node("chat-model-select").performClick()
+        val query = node("chat-model-search-field")
+        val bookmark = node("chat-model-bookmark")
+        val provider = node("chat-model-provider:local")
+        query.performTextReplacement("no-match")
+        node("chat-model-search-empty").assertIsDisplayed()
+        bookmark.assertIsNotSelected().performTouchInput { click(center) }
+        node("chat-model-follow-default").assertIsDisplayed()
+        node("chat-model-favorite-option:local/only").assertIsDisplayed().assertIsSelected()
+        node("chat-model-option:local/only").assertIsDisplayed().assertIsSelected()
+        bookmark.assertIsSelected()
+        provider.assertIsNotSelected().performTouchInput { click(center) }
+        provider.assertIsSelected()
+        bookmark.assertIsNotSelected()
+        query.performTextReplacement("am")
+        query.performTextClearance()
+        node("chat-model-follow-default").assertIsDisplayed()
+        bookmark.assertIsNotSelected()
+        provider.assertIsNotSelected()
+        screen.runOnIdle {
+            assertEquals(catalog, vm.providers.backupCatalog())
+            assertEquals(route, vm.state.value.current.modelRoutes?.get(Mode.Chat))
+            assertEquals(draft, vm.state.value.draft.text)
+        }
+    }
+
+    @Test fun favoritesFromTheChatPickerSurviveReloadWithoutChoosingOrEditingTheModel() {
+        val vm = readyChat()
         val model = ProviderModel("atlas", "Atlas", profile = ModelProfile(externalId = "garden-fixture"))
         val north = Provider("north", Mode.Chat, "North", "local", "", listOf(model))
         val south = north.copy(id = "south", name = "South")

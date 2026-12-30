@@ -55,7 +55,7 @@ class RecordedToolJourneyTest : PlainChatFixture() {
             vm.setManualPanelTool(vm.state.value.current.assistantId, ManualPanelTool.AskUser, true)
         }
         fun send(): String {
-            screen.onNodeWithContentDescription("消息输入框").performClick().performTextReplacement("ask")
+            screen.onNodeWithTag("chat-draft-editor").performClick().performTextReplacement("ask")
             screen.onNodeWithContentDescription("发送消息").performClick()
             until { vm.questions.pending.value.size == 1 }
             return vm.state.value.current.id

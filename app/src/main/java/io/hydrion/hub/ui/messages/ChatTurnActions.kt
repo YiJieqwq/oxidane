@@ -115,10 +115,21 @@ private fun SheetAction(id: Int, @DrawableRes icon: Int, enabled: Boolean = true
     }
 }
 
+// A row supplied by itemsIndexed is already in this transcript. Only the two unambiguous
+// cases need no history search. Keep context limits and non-adjacent replies on the full check.
+internal fun Conversation.canRetryVisibleMessage(msg: Message, rowIndex: Int): Boolean {
+    if (contextStart == null && messages.getOrNull(rowIndex) === msg) {
+        if (msg.role == Role.User) return true
+        val previous = messages.getOrNull(rowIndex - 1)
+        if (previous?.role == Role.User && previous.id == msg.replyTo) return true
+    }
+    return canRetryChatMessage(msg)
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChatTurnActions(msg: Message, chat: Conversation, vm: HubViewModel, busy: Boolean,
-    open: (Message, TurnSheet) -> Unit) {
+    date: ChatDate?, rowIndex: Int, open: (Message, TurnSheet) -> Unit) {
     val user = msg.role == Role.User
     val copyText = rememberPlainTextCopier(R.string.turn_text_copied)
     val group = chat.versions[msg.id]
@@ -135,7 +146,7 @@ internal fun ChatTurnActions(msg: Message, chat: Conversation, vm: HubViewModel,
                 }
                 if (user) TurnIcon(R.drawable.lucide_pencil, R.string.turn_edit, !busy) { open(msg, TurnSheet.Edit) }
                 TurnIcon(R.drawable.lucide_refresh_cw, if (user) R.string.turn_resend else R.string.turn_retry,
-                    !busy && chat.canRetryChatMessage(msg)) { open(msg, TurnSheet.Retry) }
+                    !busy && chat.canRetryVisibleMessage(msg, rowIndex)) { open(msg, TurnSheet.Retry) }
                 TurnIcon(R.drawable.lucide_ellipsis, if (user) R.string.turn_more else R.string.turn_more_reply) {
                     open(msg, TurnSheet.More)
                 }
@@ -144,15 +155,15 @@ internal fun ChatTurnActions(msg: Message, chat: Conversation, vm: HubViewModel,
                 modifier = Modifier.alpha(.72f), enabled = !busy) { index ->
                 vm.chooseMessageVersion(msg.id, index)
             }
-            TurnTimestamp(msg, Modifier.align(Alignment.CenterVertically))
+            TurnTimestamp(msg, Modifier.align(Alignment.CenterVertically), date = date)
         }
         if (!user) ReplyUsageButton(msg, Modifier.testTag("turn-usage-row-${msg.id}"))
     }
 }
 
 @Composable
-internal fun TurnTimestamp(msg: Message, modifier: Modifier = Modifier, inSheet: Boolean = false) {
-    val tag = modifier.testTag("turn-time-${msg.id}")
+internal fun TurnTimestamp(msg: Message, modifier: Modifier = Modifier, inSheet: Boolean = false, date: ChatDate? = null) {
+    val tag = Modifier.testTag("turn-time-${msg.id}")
     val text: String
     val label: Modifier
     if (inSheet) {
@@ -160,13 +171,23 @@ internal fun TurnTimestamp(msg: Message, modifier: Modifier = Modifier, inSheet:
         val fullDate = messageTime(msg.createdAt, includeDate = true)
         label = tag.semantics { contentDescription = fullDate }
     } else {
-        val timestamps = TurnTimeFormatter.current()
+        val timestamps = if (date == null) TurnTimeFormatter.current() else TurnTimeFormatter.current(date.zone)
         text = remember(msg.createdAt, timestamps) { timestamps.format(msg.createdAt) }
         label = tag
     }
-    Text(text, label, style = MaterialTheme.typography.labelSmall, fontSize = 11.sp, letterSpacing = 0.sp,
-        maxLines = if (inSheet) 1 else 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f))
+    @Composable fun Clock(outer: Modifier) {
+        Text(text, outer.then(label), style = MaterialTheme.typography.labelSmall, fontSize = 11.sp, letterSpacing = 0.sp,
+            maxLines = if (inSheet) 1 else 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f))
+    }
+    val occasion = date?.occasion
+    if (inSheet || occasion == null) Clock(modifier) else {
+        Column(modifier, horizontalAlignment = if (msg.role == Role.User) Alignment.End else Alignment.Start) {
+            Clock(Modifier)
+            Text(stringResource(occasion), Modifier.testTag("turn-occasion-${msg.id}"),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 private val Pair<ProviderModel, Provider>.routeLabel: String
