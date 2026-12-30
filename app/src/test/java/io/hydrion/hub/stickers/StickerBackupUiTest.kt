@@ -5,14 +5,22 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Looper
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import io.hydrion.hub.MainActivity
 import io.hydrion.hub.R
+import io.hydrion.hub.model.HubViewModel
+import io.hydrion.hub.ui.HydrionApp
 import io.hydrion.hub.ui.stickers.StickerViewModel
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipInputStream
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -31,10 +39,20 @@ import org.robolectric.annotation.SQLiteMode
 class StickerBackupUiTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
     private val app get() = ui.activity.application
+    // A Robolectric worker can retain a previous Application in the default factory.
+    // The settings page and the open sticker panel must observe the same test shelf.
+    private val owner = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
+    private val models by lazy { ViewModelProvider(owner, ViewModelProvider.AndroidViewModelFactory(app)) }
     private val store by lazy { StickerStore(app) }
     private val read = Uri.parse("content://sticker-fixture/document/selected")
     private val write = Uri.parse("content://sticker-fixture/document/output")
     private val phrase = "synthetic caption 🫖"
+
+    @After fun closeWorkspace() { ui.runOnUiThread { owner.viewModelStore.clear() } }
+
+    // Gradle's short log shows only the exception class and source line.
+    private class ExportPickerNotStarted(t: ComposeTimeoutException) : AssertionError(Intent.ACTION_CREATE_DOCUMENT, t)
+    private class PanelNotRefreshed(t: ComposeTimeoutException) : AssertionError("Restored favorite and caption", t)
 
     private fun waitFor(done: () -> Boolean) = ui.waitUntil(20_000) {
         shadowOf(Looper.getMainLooper()).idle()
@@ -44,6 +62,11 @@ class StickerBackupUiTest {
     private fun visible(id: Int) = waitFor { ui.onAllNodesWithText(label(id)).fetchSemanticsNodes().isNotEmpty() }
     private fun tap(id: Int) = ui.onNodeWithText(label(id)).performScrollTo().performClick()
     private fun enter(query: String) {
+        ui.runOnIdle {
+            val workspace = models[HubViewModel::class.java]
+            assertSame(app, workspace.getApplication<android.app.Application>())
+            ui.activity.setContent { CompositionLocalProvider(LocalViewModelStoreOwner provides owner) { HydrionApp() } }
+        }
         waitFor { ui.onAllNodesWithContentDescription(label(R.string.header_sidebar)).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithContentDescription(label(R.string.header_sidebar)).performClick()
         ui.onNodeWithTag("drawer-settings").performClick()
@@ -114,7 +137,8 @@ class StickerBackupUiTest {
         notes.setCaption(item.key, phrase)
         enter("sticker backup")
         tap(R.string.sticker_backup_export)
-        val create = nextPicker(Intent.ACTION_CREATE_DOCUMENT)
+        val create = try { nextPicker(Intent.ACTION_CREATE_DOCUMENT) }
+        catch (timeout: ComposeTimeoutException) { throw ExportPickerNotStarted(timeout) }
         assertEquals("application/zip", create.type)
         assertEquals("Oxidane-stickers-v1.zip", create.getStringExtra(Intent.EXTRA_TITLE))
         val output = ByteArrayOutputStream()
@@ -144,13 +168,9 @@ class StickerBackupUiTest {
         val file = from.cacheDir.resolve("synthetic.zip")
         source.packLibrary(file, ChatStickerStore(from))
         val existing = store.importImage(backupImage(Color.YELLOW))
-        // Use this fixture's Application, as the real StickerPanel does. Do not let a
-        // process-wide AndroidViewModelFactory reuse a prior Robolectric application.
         assertNotEquals(source.root.canonicalFile, store.root.canonicalFile)
         assertEquals(listOf(existing), store.load())
-        val panel = ui.runOnIdle {
-            ViewModelProvider(ui.activity, ViewModelProvider.AndroidViewModelFactory(app))[StickerViewModel::class.java]
-        }
+        val panel = ui.runOnIdle { models[StickerViewModel::class.java] }
         assertSame(app, panel.getApplication<android.app.Application>())
         assertEquals(store.root.canonicalFile, panel.store.root.canonicalFile)
         waitFor { !panel.loadingLibrary }
@@ -171,7 +191,8 @@ class StickerBackupUiTest {
         shadowOf(app.contentResolver).registerInputStream(read, byteArrayOf(0).inputStream())
         ui.onNodeWithText(label(R.string.sticker_backup_confirm)).performClick()
         visible(R.string.sticker_backup_done)
-        waitFor { item.key in panel.favorites && panel.caption(item.key) == phrase }
+        try { waitFor { item.key in panel.favorites && panel.caption(item.key) == phrase } }
+        catch (timeout: ComposeTimeoutException) { throw PanelNotRefreshed(timeout) }
         assertEquals(setOf(existing, item), store.load().toSet())
         assertEquals(StickerNote(phrase, true), StickerNotes(app).get(item.key))
         assertTrue(ChatStickerStore(app).list("empty-chat").isEmpty())
