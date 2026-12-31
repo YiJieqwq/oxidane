@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
@@ -700,6 +701,9 @@ class HostToolPanelTest {
         screen.activityRule.scenario.recreate()
         trace.mark("returned")
         mountPanelHost(trace)
+        // Replacing MainActivity's existing ComposeView content writes snapshot state.
+        // Publish it before polling the project, which only the mounted UI subscribes to.
+        Snapshot.sendApplyNotifications()
 
         val editor = screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction())
         fun checkChat(thread: String, draft: String, enabled: Boolean, onTimeout: WaitFailure, first: DrawerTrace? = null) {
