@@ -33,6 +33,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.hydrion.hub.R
 import io.hydrion.hub.model.HubViewModel
 import io.hydrion.hub.model.WorkspaceLoad
+import io.hydrion.hub.project.ProjectBinding
 import io.hydrion.hub.provider.ChatModelPickerBack
 import io.hydrion.hub.provider.EffortCardTouches
 import io.hydrion.hub.runtime.ProotPreparation
@@ -198,6 +199,8 @@ internal class WorkspaceActions(
     }
 }
 
+private data class WorkspaceVisit(val page: HostToolPage, val filesFor: ProjectBinding?)
+
 @Composable
 internal fun WorkspaceDestinations(vm: HubViewModel, panel: WorkspacePanelState, interactive: Boolean,
     content: @Composable (WorkspaceActions) -> Unit) {
@@ -212,11 +215,15 @@ internal fun WorkspaceDestinations(vm: HubViewModel, panel: WorkspacePanelState,
     val project = observed?.takeIf { it.threadId == chat.id }
     val fileOnly = chat.environmentId == null && project?.enabled == true
     val available = load == WorkspaceLoad.Ready
-    var destination by remember(chat.id, chat.assistantId, chat.environmentId) { mutableStateOf<HostToolPage?>(null) }
-    val show: (HostToolPage) -> Unit = { if (interactive) destination = it }
+    var destination by remember(chat.id, chat.assistantId, chat.environmentId) { mutableStateOf<WorkspaceVisit?>(null) }
+    val show: (HostToolPage) -> Unit = { page ->
+        if (interactive) destination = WorkspaceVisit(page, project?.takeIf { fileOnly && page == HostToolPage.Files })
+    }
     content(WorkspaceActions(available, catalog != null || project != null, environment != null || fileOnly,
         !chat.panelActionsDenied && !chat.archived, fileOnly, show))
-    destination?.let { page ->
+    destination?.let { (page, filesFor) ->
+        // Capture the binding at the tap. Even reattaching the same project advances its generation.
+        if (filesFor != null && filesFor != project) return@let
         MaterialTheme(colorScheme = toolControlScheme()) {
             HostToolDestination(page, vm, chat, catalog?.getOrNull(), environment,
                 onSettings = { show(HostToolPage.Settings) }, project = project) {
