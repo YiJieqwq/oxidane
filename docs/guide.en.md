@@ -87,6 +87,15 @@ Tap the search field, then **Filters** to insert a condition. Spaces and `AND` r
 </p>
 </details>
 
+### Edit a reply in the timeline
+
+1. In an unarchived chat, wait for the reply to finish. Open **Timeline**, choose **Edit context** from the upper-right menu and select a completed text reply from the assistant.
+2. Long-press the original text, select a passage and tap **Use selected text**, or tap **Use entire reply**. Replies with tool calls can only be replaced in full. The calls and results stay together in the original version.
+3. Enter your replacement and tap **Preview new version** to review the whole reply. **Keep editing** retains your replacement. **Choose another passage** clears it.
+4. Tap **Save as new version** to select the new local version in chat. To switch back to the previous selection, tap **Undo this edit** before leaving the panel. Both versions remain available in chat.
+
+Previewing, saving and undoing an edit never send a message, contact a model or run tools. Your next message may include the selected version as context.
+
 ## Stickers
 
 1. Expand the composer and open **Stickers** in the emoji panel. Choose **Add images** for local files. For **Import from Telegram**, choose a provider in **Sticker settings** first. Lookups send the pack name to that service. Previews and downloads use its file IDs.
@@ -98,7 +107,7 @@ Tap the search field, then **Filters** to insert a condition. Spaces and `AND` r
 
 Editing a caption affects every chat where that sticker is registered. Each chat shares the new caption on its next send. Earlier captions may remain in the active history. To stop sharing a sheet, exit multi-select in **Staging**, tap the sheet icon in the upper-right corner of any sticker on that page, then tap **Unregister**. The local sheet and past messages remain. You cannot retract data already sent.
 
-The ZIP contains a PNG for each sheet and an `atlas.json` file with the codes, pack names, emoji and captions for each page. Sheets use still images. Save originals separately from the library. TGS stickers display a static cover in the app.
+The atlas ZIP contains a PNG for each sheet and an `atlas.json` file with the codes, pack names, emoji and captions for each page. The sheets use still previews. The ZIP omits the original sticker files. TGS stickers display a static cover in the app. Save individual originals from the library or use a [sticker library backup](#backup-and-migration) to move the whole collection.
 
 <details>
 <summary>Sticker example · A seal with a camera</summary>
@@ -152,10 +161,19 @@ Each chart allows up to eight series of 256 points each. A reply can render up t
 | Keep one conversation with its timeline | In a saved chat, choose **Export current thread** from the upper-right menu. The archive includes events and attachments. In **Settings → Local chat backup**, choose **Import thread**. An existing thread with the same ID stays untouched. |
 | Move several conversations | In **Settings → Local chat backup**, choose **Chat ZIP** to export, preview or import chats, drafts, readable attachments and generated images. Import adds new chats only. A matching ID, conflicting draft or active reply stops the import. |
 | Keep app settings | **Application backup** also includes assistants, their prompts, model identities, defaults, per-chat model choices and message appearance. For the current SQLite store, you can only export and preview this backup. |
+| Move your sticker library | Go to **Settings → Local chat backup**. On the **Data backup** page, tap **Sticker library backup → Export sticker library** and choose where to save the ZIP. It preserves pack names and IDs, originals (including animations), covers, assigned codes, favorites and captions. |
 
 Chat ZIP and application backups allow up to 32 MiB per media file and 256 MiB of media in total. Both leave out the full timeline, credentials and workspaces. Reconfigure custom endpoints, request templates and advanced request options separately.
 
-No backup here fully restores the sticker library, favorites and sheet registrations. An atlas ZIP omits original sticker files. When upgrading from the older numbering scheme, historical previews remain visible. Recreate the sheets using pack positions and register them again. Remove old stickers from drafts and select the registered copies again, even if their codes match.
+### Restore your sticker library
+
+A sticker library backup holds up to 4,096 stickers and 256 MiB of originals and covers combined. Atlas ZIPs and exports of original files cannot restore the library.
+
+1. On the destination device, open **Sticker library backup**, tap **Preview sticker backup** and choose the ZIP you exported. Check the counts for packs, stickers, favorites and stickers with captions. The preview lists up to three packs. Use **Pack ID** to tell packs with the same name apart.
+2. Tap **Confirm and add stickers** to add only new stickers. Canceling the preview imports nothing. If any sticker or code conflicts with a local record, the entire import stops and your library stays unchanged.
+3. Select the restored stickers and register the sheets in each chat where you want to use them. The backup excludes per-chat staging lists, sheet registrations and service settings.
+
+When upgrading from the older numbering scheme, historical previews remain visible. Recreate the sheets using pack positions and register them again. Remove old stickers from drafts and select the registered copies again, even if their codes match.
 
 ## Containers and workspaces
 
