@@ -117,6 +117,9 @@ class HostToolPanelTest {
                 }
             }
         }
+        // Replacing MainActivity's existing ComposeView content writes snapshot state.
+        // Publish it before polling the project, which only the mounted UI subscribes to.
+        Snapshot.sendApplyNotifications()
     }
     @After fun close() { screen.activityRule.scenario.onActivity { owner.viewModelStore.clear() } }
 
@@ -701,9 +704,6 @@ class HostToolPanelTest {
         screen.activityRule.scenario.recreate()
         trace.mark("returned")
         mountPanelHost(trace)
-        // Replacing MainActivity's existing ComposeView content writes snapshot state.
-        // Publish it before polling the project, which only the mounted UI subscribes to.
-        Snapshot.sendApplyNotifications()
 
         val editor = screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction())
         fun checkChat(thread: String, draft: String, enabled: Boolean, onTimeout: WaitFailure, first: DrawerTrace? = null) {
