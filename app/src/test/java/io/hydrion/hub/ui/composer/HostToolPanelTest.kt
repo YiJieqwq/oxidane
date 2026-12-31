@@ -63,6 +63,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowChoreographer
 
 private typealias WaitFailure = (String, Throwable) -> AssertionError
 
@@ -124,6 +125,10 @@ class HostToolPanelTest {
     // Gradle's short failure log prints the exception type and line, omitting the message.
     private class WorkspaceNotReady(s: String, t: Throwable) : AssertionError(s, t)
     private class InitialProjectNotEnabled(s: String, t: Throwable) : AssertionError(s, t)
+    private class RecreatedDraftNotObserved(s: String, t: Throwable) : AssertionError(s, t)
+    private class DrawerHistoryNotObserved(s: String, t: Throwable) : AssertionError(s, t)
+    private class ParkedDraftNotObserved(s: String, t: Throwable) : AssertionError(s, t)
+    private class DetachedHistoryNotObserved(s: String, t: Throwable) : AssertionError(s, t)
     private class PickerActionNotEnabled(s: String, t: Throwable) : AssertionError(s, t)
     private class StaleChoiceWarningMissing(s: String, t: Throwable) : AssertionError(s, t)
     private class RestoredBindingNotObserved(s: String, t: Throwable) : AssertionError(s, t)
@@ -680,8 +685,10 @@ class HostToolPanelTest {
         mountPanelHost()
 
         val editor = screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction())
-        fun checkChat(thread: String, draft: String, enabled: Boolean) {
-            awaitUi {
+        fun checkChat(thread: String, draft: String, enabled: Boolean, onTimeout: WaitFailure) {
+            awaitUi(onTimeout) {
+                // waitUntil advances Compose. Drain the next Android frame too, including a deferred host mount.
+                shadowOf(Looper.getMainLooper()).idleFor(ShadowChoreographer.getFrameDelay())
                 val project = vm.currentProject.value
                 vm.state.value.current.id == thread && project?.threadId == thread && project.enabled == enabled
             }
@@ -695,13 +702,13 @@ class HostToolPanelTest {
         }
         fun drawer() = screen.onNodeWithContentDescription(label(R.string.header_sidebar)).performClick()
 
-        checkChat(pending.threadId, "Panel draft", true)
+        checkChat(pending.threadId, "Panel draft", true, ::RecreatedDraftNotObserved)
         editor.performTextReplacement("Pending text")
         drawer()
         screen.onNodeWithText(history.title).assertIsDisplayed().performClick()
-        checkChat(history.id, "Old reply", true)
+        checkChat(history.id, "Old reply", true, ::DrawerHistoryNotObserved)
         workspace()
-        tap("Environment")
+        tap("Environment", ::PickerActionNotEnabled)
         dialogButton(R.string.panel_clear_binding)
         val detached = other.copy(enabled = false, generation = other.generation + 1)
         awaitUi(::ClearBindingNotObserved) { vm.currentProject.value == detached }
@@ -710,10 +717,10 @@ class HostToolPanelTest {
         editor.performTextReplacement("Edited reply")
         drawer()
         screen.onNodeWithTag("drawer-new-chat").performClick()
-        checkChat(pending.threadId, "Pending text", true)
+        checkChat(pending.threadId, "Pending text", true, ::ParkedDraftNotObserved)
         drawer()
         screen.onNodeWithText(history.title).assertIsDisplayed().performClick()
-        checkChat(history.id, "Edited reply", false)
+        checkChat(history.id, "Edited reply", false, ::DetachedHistoryNotObserved)
         val fresh = ThreadChatStore(root)
         val reopened = fresh.load()
         assertEquals("Pending text", reopened.drafts[pending.threadId]?.text)
