@@ -46,6 +46,8 @@ import io.hydrion.hub.ui.HydrionApp
 import io.hydrion.hub.ui.messages.MessageStyleStore
 import io.hydrion.hub.ui.messages.MessageTone
 import io.hydrion.hub.ui.settings.assistantFeatureDirectory
+import io.hydrion.hub.project.CopyResult
+import io.hydrion.hub.project.ProjectAttachment
 import io.hydrion.hub.provider.*
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -632,6 +634,64 @@ class HostToolPanelTest {
         }
         assertEquals(binding, vm.currentProject.value)
         assertEquals(2, vm.state.value.current.messages.count { it.role == Role.User })
+    }
+
+    @Test fun fileDetailsBackKeepsTheReadingPositionInALongDirectory() {
+        awaitUi(::InitialProjectNotEnabled) { vm.currentProject.value?.enabled == true }
+        val peer = ThreadChatStore(requireNotNull(vm.threadStore).root)
+        val initial = peer.load()
+        val dir = Files.createDirectories(files.resolve("restored-attachments"))
+        val messages = List(28) { i ->
+            val name = "picked-note$i.txt"
+            Files.write(dir.resolve(name), "Reading note $i".toByteArray())
+            Message(role = Role.User, text = "Note $i", attachments = listOf(Attachment("note-$i", name,
+                "content://${app.packageName}.images/restored/$name", mimeType = "text/plain")))
+        }
+        val history = Conversation(title = "Reading list", messages = messages)
+        val saved = initial.copy(history = listOf(history), drafts = initial.drafts + (history.id to Draft("Unsent note")))
+        screen.activityRule.scenario.onActivity { owner.viewModelStore.clear() }
+        assertTrue(peer.write(HistoryChanges().full(saved), fromChat = true))
+        val binding = requireNotNull(peer.projectBinding(history.id))
+        val store = FileProjectStore(app, peer)
+        val rows = runBlocking {
+            for (message in messages) {
+                val source = ProjectAttachment(message.id, message.sourceId, 0, message.attachments.single())
+                val copy = store.prepare(binding, source) { true }
+                assertTrue(store.copy(copy, false) { true } is CopyResult.Saved)
+            }
+            store.list(binding) { true }
+        }
+        assertEquals(messages.size, rows.size)
+        screen.activityRule.scenario.recreate()
+        mountPanelHost()
+        screen.onNodeWithContentDescription(label(R.string.header_sidebar)).performClick()
+        screen.onNodeWithText(history.title).performClick()
+        awaitUi { vm.currentProject.value == binding }
+        workspace()
+        tap("Files")
+        val directory = screen.onNodeWithTag("project-directory")
+        awaitUi { directory.isDisplayed() }
+        val target = rows[16].receipt
+        val row = screen.onNodeWithTag("project-file:${target.name}")
+        fun offset() = directory.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        directory.performScrollToIndex(16)
+        directory.performSemanticsAction(SemanticsActions.ScrollBy) { assertTrue(it(0f, 31f)) }
+        val before = offset()
+        assertTrue(before > 0f)
+        val top = row.assertIsDisplayed().getUnclippedBoundsInRoot().top
+        row.performTouchInput { click() }
+        waitForText(label(R.string.workspace_file_read_only))
+        screen.onNodeWithText(target.operationId).assertExists()
+        screen.onNode(hasContentDescription(label(R.string.settings_back)) and hasAnyAncestor(isDialog()))
+            .assertIsDisplayed().performTouchInput { click() }
+        awaitUi { directory.isDisplayed() }
+        val after = offset()
+        println("directory row=${target.name} before=$before after=$after top=$top visible=${row.isDisplayed()}")
+        assertEquals(before, after, 0f)
+        assertEquals(top, row.assertIsDisplayed().getUnclippedBoundsInRoot().top)
+        assertEquals(binding, vm.currentProject.value)
+        assertEquals("Unsent note", vm.state.value.draft.text)
+        assertEquals(rows, runBlocking { store.list(binding) { true } })
     }
 
     @Test fun quickFilesStayClosedWhenTheSameProjectIsReattached() =

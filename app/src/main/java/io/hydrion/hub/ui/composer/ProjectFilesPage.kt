@@ -4,6 +4,7 @@ import android.text.format.Formatter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -72,6 +73,8 @@ internal fun ProjectFilesPage(store: FileProjectStore, binding: ProjectBinding, 
     var failure by remember { mutableIntStateOf(0) }
     var saved by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
+    // A preview replaces the list. Keep its position only for this visit and directory load.
+    val directoryState = remember(binding, refresh) { LazyListState() }
     val records = panelData(binding, refresh) { store.list(binding) { active(null) } }
     val busy = job != null
     val pending = plan
@@ -160,7 +163,7 @@ internal fun ProjectFilesPage(store: FileProjectStore, binding: ProjectBinding, 
                 records == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 records.isFailure -> Notice(stringResource(if (records.exceptionOrNull() is ProjectAccessChanged)
                     R.string.project_denied else R.string.project_failed), error = true)
-                else -> ProjectDirectory(records.getOrThrow(), saved,
+                else -> ProjectDirectory(records.getOrThrow(), saved, directoryState,
                     pick = { picker = true; failure = 0; saved = null },
                     open = { detail = it; failure = 0; saved = null })
             }
@@ -179,9 +182,10 @@ private fun Notice(text: String, error: Boolean = false) {
 }
 
 @Composable
-private fun ProjectDirectory(rows: List<ProjectRecord>, saved: String?, pick: () -> Unit, open: (ProjectRecord) -> Unit) {
+private fun ProjectDirectory(rows: List<ProjectRecord>, saved: String?, state: LazyListState,
+    pick: () -> Unit, open: (ProjectRecord) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    LazyColumn(Modifier.fillMaxSize().testTag("project-directory"), contentPadding = PaddingValues(16.dp),
+    LazyColumn(Modifier.fillMaxSize().testTag("project-directory"), state = state, contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
