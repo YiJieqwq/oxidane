@@ -614,6 +614,115 @@ class HostToolPanelTest {
         assertEquals(2, vm.state.value.current.messages.count { it.role == Role.User })
     }
 
+    @Test fun quickFilesStayClosedWhenTheSameProjectIsReattached() =
+        checkFilesVisit(profile = false)
+
+    @Test fun profileFilesDoNotFollowAProjectReattachedBeforeRedraw() =
+        checkFilesVisit(profile = true)
+
+    private fun checkFilesVisit(profile: Boolean) {
+        awaitUi(::InitialProjectNotEnabled) { vm.currentProject.value?.enabled == true }
+        val initial = requireNotNull(vm.currentProject.value)
+        val root = requireNotNull(vm.threadStore).root
+        val peer = ThreadChatStore(root).also { it.load() }
+        val draft = vm.state.value.draft
+        val filesTag = if (profile) "profile-action:Files" else "panel-action:Files"
+        fun openFiles() {
+            val action = screen.onNodeWithTag(filesTag)
+            if (profile) action.performScrollTo()
+            action.assertIsEnabled().assertIsDisplayed().performTouchInput { click() }
+            waitForText(label(R.string.project_empty))
+            screen.onNodeWithTag("project-directory").assertIsDisplayed()
+        }
+        if (profile) {
+            screen.onNodeWithTag("status-environment", true).performTouchInput { click() }
+            awaitUi { screen.onAllNodes(hasTestTag(filesTag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        } else workspace()
+        openFiles()
+        fun detach() = peer.selectProjectEnvironment(initial, null, filesOnly = false).binding
+        val restored = if (profile) {
+            // Both commits can arrive before the next frame. The project ID alone is unchanged.
+            screen.runOnIdle { peer.selectProjectEnvironment(detach(), null, filesOnly = true).binding }
+        } else {
+            val off = detach()
+            awaitUi(::ClearBindingNotObserved) { vm.currentProject.value == off }
+            screen.onNodeWithTag(filesTag).assertIsNotEnabled()
+            screen.onNode(isDialog()).assertDoesNotExist()
+            peer.selectProjectEnvironment(off, null, filesOnly = true).binding
+        }
+        assertEquals(initial.copy(generation = initial.generation + 2), restored)
+        awaitUi(::RestoredBindingNotObserved) { vm.currentProject.value == restored }
+        screen.onNodeWithTag(filesTag).assertIsEnabled()
+        screen.onNode(isDialog()).assertDoesNotExist()
+        screen.onNodeWithTag("project-directory").assertDoesNotExist()
+        openFiles()
+        assertEquals(initial.threadId, vm.state.value.current.id)
+        assertEquals(draft, vm.state.value.draft)
+        val fresh = ThreadChatStore(root)
+        assertEquals(draft, fresh.load().drafts[initial.threadId])
+        assertEquals(restored, fresh.projectBinding(initial.threadId))
+    }
+
+    @Test fun drawerKeepsUnsentDraftAndHistoryProjectSeparate() {
+        awaitUi(::InitialProjectNotEnabled) { vm.currentProject.value?.enabled == true }
+        val pending = requireNotNull(vm.currentProject.value)
+        val root = requireNotNull(vm.threadStore).root
+        val peer = ThreadChatStore(root)
+        val initial = peer.load()
+        assertEquals(pending.threadId, initial.unsent?.id)
+        val history = Conversation(title = "Juniper", messages = listOf(Message(role = Role.User, text = "Past turn")))
+        val saved = initial.copy(history = listOf(history), drafts = initial.drafts + (history.id to Draft("Old reply")))
+        screen.activityRule.scenario.onActivity { owner.viewModelStore.clear() }
+        assertTrue(peer.write(HistoryChanges().full(saved), fromChat = true))
+        val other = requireNotNull(peer.projectBinding(history.id))
+        assertNotEquals(pending.environmentId, other.environmentId)
+        screen.activityRule.scenario.recreate()
+        mountPanelHost()
+
+        val editor = screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction())
+        fun checkChat(thread: String, draft: String, enabled: Boolean) {
+            awaitUi {
+                val project = vm.currentProject.value
+                vm.state.value.current.id == thread && project?.threadId == thread && project.enabled == enabled
+            }
+            editor.assertTextContains(draft)
+            val name = label(if (enabled) R.string.project_files_only else R.string.panel_unbound)
+            screen.onNodeWithTag("status-environment", true)
+                .assertContentDescriptionEquals("${label(R.string.panel_work)}, $name")
+            workspace()
+            if (enabled) act("Files").assertIsEnabled() else act("Files").assertIsNotEnabled()
+            closeWorkspace()
+        }
+        fun drawer() = screen.onNodeWithContentDescription(label(R.string.header_sidebar)).performClick()
+
+        checkChat(pending.threadId, "Panel draft", true)
+        editor.performTextReplacement("Pending text")
+        drawer()
+        screen.onNodeWithText(history.title).assertIsDisplayed().performClick()
+        checkChat(history.id, "Old reply", true)
+        workspace()
+        tap("Environment")
+        dialogButton(R.string.panel_clear_binding)
+        val detached = other.copy(enabled = false, generation = other.generation + 1)
+        awaitUi(::ClearBindingNotObserved) { vm.currentProject.value == detached }
+        act("Files").assertIsNotEnabled()
+        closeWorkspace()
+        editor.performTextReplacement("Edited reply")
+        drawer()
+        screen.onNodeWithTag("drawer-new-chat").performClick()
+        checkChat(pending.threadId, "Pending text", true)
+        drawer()
+        screen.onNodeWithText(history.title).assertIsDisplayed().performClick()
+        checkChat(history.id, "Edited reply", false)
+        val fresh = ThreadChatStore(root)
+        val reopened = fresh.load()
+        assertEquals("Pending text", reopened.drafts[pending.threadId]?.text)
+        assertEquals("Edited reply", reopened.drafts[history.id]?.text)
+        assertEquals(pending, fresh.projectBinding(pending.threadId))
+        assertEquals(detached, fresh.projectBinding(history.id))
+        assertEquals(history.messages, reopened.history.single().messages)
+    }
+
     @Test fun staleClearInOpenPickerPromptsForNewChoiceEvenAfterPeerReturnsToSameProject() {
         awaitUi(::InitialProjectNotEnabled) { vm.currentProject.value?.enabled == true }
         val initial = requireNotNull(vm.currentProject.value)
