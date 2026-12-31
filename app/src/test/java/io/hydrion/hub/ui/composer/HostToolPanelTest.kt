@@ -8,7 +8,9 @@ import android.content.IntentFilter
 import android.os.Looper
 import android.provider.CalendarContract
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
@@ -18,6 +20,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.drawToBitmap
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -45,6 +48,7 @@ import io.hydrion.hub.ui.settings.assistantFeatureDirectory
 import io.hydrion.hub.provider.*
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import java.lang.ref.WeakReference
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.SecureDirectoryStream
@@ -90,7 +94,7 @@ class HostToolPanelTest {
         mountPanelHost()
     }
 
-    private fun mountPanelHost() {
+    private fun mountPanelHost(trace: DrawerTrace? = null) {
         owner = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
         screen.runOnIdle {
             val factory = object : ViewModelProvider.Factory {
@@ -99,11 +103,18 @@ class HostToolPanelTest {
                     HubViewModel(app) { protocol, request, reply -> chatStream(protocol, request, reply) } as T
             }
             vm = ViewModelProvider(owner, factory)[HubViewModel::class.java]
+            trace?.expectedOwner = owner
         }
         awaitUi(::WorkspaceNotReady) { vm.workspaceLoad.value == WorkspaceLoad.Ready }
         screen.activityRule.scenario.onActivity { activity ->
             vm.setDraft("Panel draft")
-            activity.setContent { CompositionLocalProvider(LocalViewModelStoreOwner provides owner) { HydrionApp() } }
+            trace?.installing(activity)
+            activity.setContent {
+                CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
+                    HydrionApp()
+                    trace?.ObserveMount()
+                }
+            }
         }
     }
     @After fun close() { screen.activityRule.scenario.onActivity { owner.viewModelStore.clear() } }
@@ -677,20 +688,28 @@ class HostToolPanelTest {
         assertEquals(pending.threadId, initial.unsent?.id)
         val history = Conversation(title = "Juniper", messages = listOf(Message(role = Role.User, text = "Past turn")))
         val saved = initial.copy(history = listOf(history), drafts = initial.drafts + (history.id to Draft("Old reply")))
-        screen.activityRule.scenario.onActivity { owner.viewModelStore.clear() }
+        lateinit var trace: DrawerTrace
+        screen.activityRule.scenario.onActivity {
+            trace = DrawerTrace(it, peer)
+            owner.viewModelStore.clear()
+        }
         assertTrue(peer.write(HistoryChanges().full(saved), fromChat = true))
         val other = requireNotNull(peer.projectBinding(history.id))
         assertNotEquals(pending.environmentId, other.environmentId)
+        trace.mark("recreate")
         screen.activityRule.scenario.recreate()
-        mountPanelHost()
+        trace.mark("returned")
+        mountPanelHost(trace)
 
         val editor = screen.onNode(hasTestTag("chat-draft-editor") and hasSetTextAction())
-        fun checkChat(thread: String, draft: String, enabled: Boolean, onTimeout: WaitFailure) {
-            awaitUi(onTimeout) {
+        fun checkChat(thread: String, draft: String, enabled: Boolean, onTimeout: WaitFailure, first: DrawerTrace? = null) {
+            awaitUi(first?.diagnose(onTimeout) ?: onTimeout) {
                 // waitUntil advances Compose. Drain the next Android frame too, including a deferred host mount.
                 shadowOf(Looper.getMainLooper()).idleFor(ShadowChoreographer.getFrameDelay())
                 val project = vm.currentProject.value
-                vm.state.value.current.id == thread && project?.threadId == thread && project.enabled == enabled
+                val current = vm.state.value.current.id == thread
+                first?.sample(vm, current, project?.let { it.threadId == thread }, project?.let { it.enabled == enabled })
+                current && project?.threadId == thread && project.enabled == enabled
             }
             editor.assertTextContains(draft)
             val name = label(if (enabled) R.string.project_files_only else R.string.panel_unbound)
@@ -702,7 +721,7 @@ class HostToolPanelTest {
         }
         fun drawer() = screen.onNodeWithContentDescription(label(R.string.header_sidebar)).performClick()
 
-        checkChat(pending.threadId, "Panel draft", true, ::RecreatedDraftNotObserved)
+        checkChat(pending.threadId, "Panel draft", true, ::RecreatedDraftNotObserved, trace)
         editor.performTextReplacement("Pending text")
         drawer()
         screen.onNodeWithText(history.title).assertIsDisplayed().performClick()
@@ -728,6 +747,7 @@ class HostToolPanelTest {
         assertEquals(pending, fresh.projectBinding(pending.threadId))
         assertEquals(detached, fresh.projectBinding(history.id))
         assertEquals(history.messages, reopened.history.single().messages)
+        println(trace.summary())
     }
 
     @Test fun staleClearInOpenPickerPromptsForNewChoiceEvenAfterPeerReturnsToSameProject() {
@@ -1605,5 +1625,111 @@ class HostToolPanelTest {
         screen.onNodeWithTag("composer-panel-dismiss").performTouchInput { click(percentOffset(.5f, .05f)) }
         screen.onNodeWithTag("chat-tools-page").assertDoesNotExist()
         assertEquals(Draft(text = "Panel draft"), vm.state.value.draft)
+    }
+}
+
+// Passive observations of the first wait only. Never collect a flow or drive a clock here.
+private class DrawerTrace(before: MainActivity, peer: ThreadChatStore) {
+    private val old = WeakReference(before)
+    private val source = peer.projectRevision
+    private val start = System.nanoTime()
+    private val events = mutableListOf<String>()
+    private lateinit var activity: MainActivity
+    lateinit var expectedOwner: ViewModelStoreOwner
+    @Volatile private var mountedOwner: Boolean? = null
+    @Volatile private var disposed = false
+    private var polls = 0
+    private var firstObserver = 0
+    private var last: Sample? = null
+
+    private data class Sample(
+        val current: Boolean, val projectThread: Boolean?, val enabled: Boolean?,
+        val sameSource: Boolean, val observers: Int?, val replaced: Boolean,
+    )
+
+    private fun window() = "state=" + activity.lifecycle.currentState +
+        ",attached=" + (activity.window.peekDecorView()?.isAttachedToWindow == true)
+
+    @Synchronized fun mark(event: String) {
+        if (events.size < 12) events += "${(System.nanoTime() - start) / 1_000_000}ms#$polls:$event"
+    }
+
+    @Synchronized fun summary() =
+        "drawer first wait: $events, polls=$polls, firstPositivePoll=$firstObserver, last=$last"
+
+    fun installing(host: MainActivity) {
+        activity = host
+        mark("install new=${host !== old.get()} ${window()}")
+    }
+
+    @Composable fun ObserveMount() {
+        val local = LocalViewModelStoreOwner.current
+        DisposableEffect(local) {
+            mountedOwner = local === expectedOwner
+            disposed = false
+            mark("commit owner=$mountedOwner ${window()}")
+            onDispose {
+                disposed = true
+                mark("dispose")
+            }
+        }
+    }
+
+    @Synchronized fun sample(vm: HubViewModel, current: Boolean, projectThread: Boolean?, enabled: Boolean?) {
+        val publication = vm.threadStore?.projectRevision
+        val observed = publication?.subscriptionCount?.value
+        polls++
+        if (firstObserver == 0 && (observed ?: 0) > 0) firstObserver = polls
+        val now = Sample(current, projectThread, enabled, publication === source, observed, vm.editorReplaced.value)
+        if (last != now) mark(now.toString())
+        last = now
+    }
+
+    // CI's short logger drops messages. Keep each independent observation and the original cause.
+    private class SameActivity(t: Throwable) : Exception(t)
+    private class WindowDetached(t: Throwable) : Exception(t)
+    private class BelowStarted(t: Throwable) : Exception(t)
+    private class NoTestCommit(t: Throwable) : Exception(t)
+    private class OwnerMismatch(t: Throwable) : Exception(t)
+    private class TestDisposed(t: Throwable) : Exception(t)
+    private class TestOwnerMounted(t: Throwable) : Exception(t)
+    private class DifferentPublication(t: Throwable) : Exception(t)
+    private class NoPositiveSample(t: Throwable) : Exception(t)
+    private class PositiveThenZero(t: Throwable) : Exception(t)
+    private class PositiveAtLastPoll(t: Throwable) : Exception(t)
+    private class EditorReplaced(t: Throwable) : Exception(t)
+    private class CurrentChatMismatch(t: Throwable) : Exception(t)
+    private class MissingProject(t: Throwable) : Exception(t)
+    private class ProjectChatMismatch(t: Throwable) : Exception(t)
+    private class EnabledMismatch(t: Throwable) : Exception(t)
+
+    fun diagnose(failure: WaitFailure): WaitFailure = { message, original ->
+        var cause = original
+        last?.let {
+            if (!it.current) cause = CurrentChatMismatch(cause)
+            if (it.projectThread == null) cause = MissingProject(cause)
+            if (it.projectThread == false) cause = ProjectChatMismatch(cause)
+            if (it.enabled == false) cause = EnabledMismatch(cause)
+            if (it.replaced) cause = EditorReplaced(cause)
+            cause = when {
+                !it.sameSource -> DifferentPublication(cause)
+                firstObserver == 0 -> NoPositiveSample(cause)
+                it.observers == 0 -> PositiveThenZero(cause)
+                else -> PositiveAtLastPoll(cause)
+            }
+        }
+        cause = when {
+            mountedOwner == null -> NoTestCommit(cause)
+            disposed -> TestDisposed(cause)
+            mountedOwner == false -> OwnerMismatch(cause)
+            else -> TestOwnerMounted(cause)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            mark("timeout ${window()}")
+            if (activity.lifecycle.currentState < Lifecycle.State.STARTED) cause = BelowStarted(cause)
+            if (activity.window.peekDecorView()?.isAttachedToWindow != true) cause = WindowDetached(cause)
+        }
+        if (activity === old.get()) cause = SameActivity(cause)
+        failure("$message, ${summary()}", cause)
     }
 }
