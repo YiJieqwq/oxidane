@@ -496,6 +496,9 @@ private fun Workspace(vm: HubViewModel) {
                                             modelBrowse.active -> ({
                                                 ChatModelBrowsePage(providers, chatPicker, chatOverride = current.modelRoutes?.get(Mode.Chat),
                                                     suspended = editVisit != null, hideForReturn = returning, settled = modelBrowse.interactive,
+                                                    restoreSearchIme = returning && editVisit?.let {
+                                                        it.conversationId == current.id && it.editor.imeVisible
+                                                    } == true,
                                                     onEditModel = edit@{ route, browse ->
                                                         val origin = vm.state.value
                                                         if (editVisit != null || origin.current.id != current.id) return@edit
@@ -680,8 +683,11 @@ private fun Workspace(vm: HubViewModel) {
     editVisit?.let { visit ->
         var earlyBack by remember(visit) { mutableStateOf(false) }
         fun startReturn() {
-            keyboard?.hide()
-            focus.clearFocus(force = true)
+            // Transfer a live form input connection to search under the outgoing page.
+            if (!visit.editor.imeVisible || visit.conversationId != vm.state.value.current.id) {
+                keyboard?.hide()
+                focus.clearFocus(force = true)
+            }
             vm.restoreModelPickerDraft(visit.conversationId, visit.draft)
             editTransition.targetState = false
         }
@@ -703,6 +709,7 @@ private fun Workspace(vm: HubViewModel) {
             if (current.id != visit.conversationId && vm.state.value.current.id == visit.conversationId) return@LaunchedEffect
             if (current.id == visit.conversationId) {
                 chatPicker.restoreBrowsing(visit.browse)
+                // The draft owns only its selection. PanelModelSearch owns the keyboard.
                 composerBridge.restore(visit.editor.copy(imeVisible = false, focusedInput = null))
                 snapshotFlow { editTransition.isIdle && chatPicker.pendingBrowseRestore == null }.first { it }
             } else snapshotFlow { editTransition.isIdle }.first { it }
