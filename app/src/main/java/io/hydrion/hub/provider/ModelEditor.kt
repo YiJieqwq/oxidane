@@ -44,13 +44,15 @@ internal fun ModelEditor(
     draft: ModelEditDraft, exists: Boolean, otherModels: List<ProviderModel>, onlineChat: Boolean,
     onBack: () -> Unit, onSave: (ProviderModel, Boolean) -> Unit, onDelete: () -> Unit,
     fadeScrollEdges: Boolean = false,
+    clearFocusOnExit: Boolean = true,
 ) {
     var error by rememberSaveable { mutableStateOf<Int?>(null) }
     var discard by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val pageStates = rememberSaveableStateHolder()
-    val exit = { focus.clearFocus(); onBack() }
+    fun releaseEditor() { if (clearFocusOnExit) focus.clearFocus() }
+    val exit = { releaseEditor(); onBack() }
     val requestExit = { if (draft.dirty) discard = true else exit() }
     val save = {
         val problem = draft.error(otherModels)
@@ -60,7 +62,7 @@ internal fun ModelEditor(
         } else {
             val edited = draft.buildModel()
             val default = draft.type != ModelType.Embedding && draft.makeDefault
-            focus.clearFocus()
+            releaseEditor()
             onSave(edited, default)
         }
     }
@@ -107,9 +109,12 @@ internal fun ModelEditor(
             }
         }
     }
-    if (discard) DiscardChanges(onKeep = { discard = false }, onDiscard = exit)
+    if (discard) DiscardChanges(onKeep = { discard = false }, onDiscard = {
+        discard = false // The editor can remain composed during the return animation.
+        exit()
+    })
     if (deleting) ConfirmRemoval(stringResource(R.string.model_remove_named, draft.initial.name), { deleting = false }) {
-        focus.clearFocus()
+        releaseEditor()
         onDelete()
     }
 }

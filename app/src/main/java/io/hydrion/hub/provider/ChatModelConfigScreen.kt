@@ -71,7 +71,8 @@ internal fun ChatModelConfigScreen(store: ProviderStore, route: RemoteModel, ret
                             store.editModel(route, edited, origin, makeDefault && !draft.currentDefault)
                             onBack()
                         },
-                        onDelete = { store.editModel(route, null, origin); onBack() }, fadeScrollEdges = true)
+                        onDelete = { store.editModel(route, null, origin); onBack() },
+                        fadeScrollEdges = true, clearFocusOnExit = !sourceHadIme)
                 }
             }
         }

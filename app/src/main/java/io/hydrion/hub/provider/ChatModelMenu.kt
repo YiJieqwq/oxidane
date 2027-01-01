@@ -40,6 +40,8 @@ import io.hydrion.hub.model.Mode
 import io.hydrion.hub.model.RemoteModel
 import io.hydrion.hub.ui.theme.HubShapes
 import io.hydrion.hub.ui.theme.HubStyle
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val FOLLOW_DEFAULT_KEY = "follow-chat-default"
 private const val FAVORITES_HEADING_KEY = "chat-favorites-heading"
@@ -130,6 +132,7 @@ internal fun ChatModelBrowsePage(
     store: ProviderStore, picker: ChatModelPickerState, chatOverride: RemoteModel?, suspended: Boolean, hideForReturn: Boolean, composerPadding: Dp = 0.dp,
     settled: Boolean = true,
     onEditModel: (RemoteModel, PickerBrowseSnapshot) -> Unit, modifier: Modifier = Modifier,
+    restoreSearchIme: Boolean = false,
 ) {
     val catalog by store.catalog.collectAsState()
     val entries = remember(catalog.providers) { catalog.entries(Mode.Chat) }
@@ -165,6 +168,9 @@ internal fun ChatModelBrowsePage(
         rows.withIndex().filter { it.value.model == null }.associate { it.value.provider.id to it.index }
     }
     val prefixCount = (if (showFollow) 1 else 0) + (if (query.isEmpty() && shortcuts.isNotEmpty()) 1 else 0)
+    // A temporarily taller list would clamp a near-end anchor before the IME arrives.
+    val incomingHeight = restore?.menuHeightDp?.dp.takeIf { restoreSearchIme }
+    var heldHeight by remember(scroll, rows, query, prefixCount) { mutableStateOf<Dp?>(null) }
     // Several headings can clamp to the same final viewport. Keep the tapped
     // heading there until we leave the end or the displayed sections change.
     var requestedHeading by remember(scroll, rows, query, prefixCount) { mutableIntStateOf(-1) }
@@ -207,6 +213,7 @@ internal fun ChatModelBrowsePage(
     }
     LaunchedEffect(restore, hideForReturn, interactive) {
         if (restore == null || (!interactive && !hideForReturn)) return@LaunchedEffect
+        heldHeight = incomingHeight
         val allKeys = buildList {
             if (catalog.perChatModel) add(FOLLOW_DEFAULT_KEY)
             if (shortcuts.isNotEmpty()) add(FAVORITES_HEADING_KEY)
@@ -225,9 +232,10 @@ internal fun ChatModelBrowsePage(
     }
     Column(modifier.fillMaxWidth().testTag("chat-model-list").padding(bottom = if (providers.isEmpty()) 6.dp else 0.dp)) {
         val atFavorites = activeHeading == FAVORITES_HEADING_KEY
-        PanelModelSearch(picker, enabled = interactive && settled, atFavorites = atFavorites, onFavorites = if (shortcuts.isEmpty()) null else ({
-            picker.clearSearchQuery(scrollToFavorites = true)
-        }))
+        PanelModelSearch(picker, enabled = interactive && settled, restoreIme = open && restoreSearchIme,
+            atFavorites = atFavorites, onFavorites = if (shortcuts.isEmpty()) null else ({
+                picker.clearSearchQuery(scrollToFavorites = true)
+            }))
         // Keep provider-specific parameters in the browser, away from the effort HUD.
         if (options.isNotEmpty() && query.isEmpty() && selected != null) {
             val values = catalog.parameters(selected.first, selected.second)
@@ -245,7 +253,17 @@ internal fun ChatModelBrowsePage(
         Spacer(Modifier.height(8.dp))
         BoxWithConstraints(Modifier.weight(1f, fill = false).fillMaxWidth().padding(horizontal = 12.dp)) {
             val room = maxHeight
-            PanelViewport(Modifier.fillMaxWidth(), MaterialTheme.colorScheme.surfaceContainerHigh,
+            val cap = (incomingHeight ?: heldHeight)?.takeIf {
+                room > it && open && request == null && (interactive || hideForReturn)
+            }
+            LaunchedEffect(heldHeight, cap != null) {
+                if (heldHeight == null) return@LaunchedEffect
+                // Release on arrival, user navigation, or a platform refusal to show the IME.
+                if (cap != null) withTimeoutOrNull(1_200) { snapshotFlow { scroll.isScrollInProgress }.first { it } }
+                heldHeight = null
+            }
+            val viewport = if (cap == null) Modifier else Modifier.heightIn(max = cap)
+            PanelViewport(Modifier.fillMaxWidth().then(viewport), MaterialTheme.colorScheme.surfaceContainerHigh,
                 scrolledPx = { if (scroll.firstVisibleItemIndex > 0) Int.MAX_VALUE else scroll.firstVisibleItemScrollOffset }) { LazyColumn(Modifier.fillMaxWidth().testTag("chat-model-results"), state = scroll,
                 contentPadding = PaddingValues(top = 6.dp, bottom = composerPadding + 6.dp)) {
                 if (showFollow) item(key = FOLLOW_DEFAULT_KEY) {

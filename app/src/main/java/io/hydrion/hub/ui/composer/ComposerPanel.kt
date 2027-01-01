@@ -27,6 +27,8 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
@@ -34,7 +36,13 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.TransformOrigin
@@ -75,6 +83,7 @@ import io.hydrion.hub.ui.theme.HubStyle
 import io.hydrion.hub.ui.theme.forChatText
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.first
 
 internal val ColorScheme.darkChatPanel: Boolean
     @Composable get() = LocalMessageStyle.current.tone == MessageTone.Dark && isDarkComposer
@@ -429,11 +438,30 @@ internal fun ToolPanelHeading(onBack: () -> Unit, countLabel: String) {
 }
 
 @Composable
-internal fun PanelModelSearch(picker: ChatModelPickerState, enabled: Boolean, atFavorites: Boolean, onFavorites: (() -> Unit)?) {
+internal fun PanelModelSearch(picker: ChatModelPickerState, enabled: Boolean, atFavorites: Boolean,
+    onFavorites: (() -> Unit)?, restoreIme: Boolean = false) {
     val hint = stringResource(R.string.chat_panel_model_search_hint)
     val searchStyle = MaterialTheme.typography.bodyLarge.forChatText()
     val colors = MaterialTheme.colorScheme
     var focused by remember { mutableStateOf(false) }
+    val searchFocus = remember(picker) { FocusRequester() }
+    val canFocusSearch = enabled || restoreIme
+    if (restoreIme) {
+        val view = LocalView.current
+        val window = LocalWindowInfo.current
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val keyboard = LocalSoftwareKeyboardController.current
+        LaunchedEffect(picker) {
+            // Discard can release its dialog window after this effect starts. Leaving the
+            // return transition cancels the wait, so later focus changes cannot reopen the IME.
+            if (!view.hasWindowFocus() && lifecycle.currentState == Lifecycle.State.RESUMED) {
+                snapshotFlow { window.isWindowFocused }.first { it }
+            }
+            if (!view.hasWindowFocus() || lifecycle.currentState != Lifecycle.State.RESUMED) return@LaunchedEffect
+            val raised = ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            if (searchFocus.requestFocus() && !raised) keyboard?.show()
+        }
+    }
     var lastQuery by remember(picker) { mutableStateOf(picker.searchQuery) }
     val value = if (picker.modelListNavigation) picker.searchQuery else lastQuery
     if (picker.modelListNavigation) SideEffect { lastQuery = value }
@@ -444,17 +472,18 @@ internal fun PanelModelSearch(picker: ChatModelPickerState, enabled: Boolean, at
             val fill = colors.surfaceContainer
             val hintColor = colors.onSurfaceVariant
             val line = if (focused) lerp(colors.primary, colors.onSurface, .45f) else colors.outlineVariant
-            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).behindToolsPage(!enabled)) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).behindToolsPage(!canFocusSearch)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("chat-model-search-box")
                     .background(fill, shape).border(1.dp, line, shape),
                     verticalAlignment = Alignment.CenterVertically) {
                     BasicTextField(value, { edit ->
-                        if (enabled && picker.modelListNavigation) {
+                        if (canFocusSearch && picker.modelListNavigation) {
                             if (isQuerySubmitEdit(value, edit)) picker.submitSearch() else picker.updateSearchQuery(edit.singleLineQuery())
                         }
-                    }, Modifier.weight(1f).focusProperties { canFocus = enabled }.onFocusChanged { focused = it.isFocused }
+                    }, Modifier.weight(1f).focusRequester(searchFocus).focusProperties { canFocus = canFocusSearch }
+                        .onFocusChanged { focused = it.isFocused }
                         .testTag("chat-model-search-field").semantics { contentDescription = hint },
-                        readOnly = !enabled, singleLine = true, textStyle = searchStyle.copy(color = if (colors.darkChatPanel) HubStyle.DarkChatInk else colors.onSurface),
+                        readOnly = !canFocusSearch, singleLine = true, textStyle = searchStyle.copy(color = if (colors.darkChatPanel) HubStyle.DarkChatInk else colors.onSurface),
                         cursorBrush = SolidColor(colors.primary), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { if (enabled) picker.submitSearch() }),
                         decorationBox = { field ->
