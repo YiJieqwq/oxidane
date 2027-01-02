@@ -370,7 +370,10 @@ private fun ProfileEnvironment(name: String?, ready: Boolean?, actions: Workspac
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).testTag("profile-bind")
             .clickable(enabled = actions.enabled(HostToolPage.Environment), role = Role.Button, onClickLabel = change) {
                 actions.show(HostToolPage.Environment)
-            }.heightIn(min = 46.dp).padding(horizontal = 12.dp).semantics { stateDescription = description },
+            }.heightIn(min = 46.dp).padding(horizontal = 12.dp).semantics {
+                // The clickable row already includes the visible files-only label.
+                if (status != R.string.project_files_only || name != description) stateDescription = description
+            },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             WorkspaceLabel(name ?: change, ready, Modifier.weight(1f))
             if (name != null) Text(change, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
