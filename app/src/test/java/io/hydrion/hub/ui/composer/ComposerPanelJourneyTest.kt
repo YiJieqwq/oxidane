@@ -3034,6 +3034,8 @@ class ComposerPanelJourneyTest {
         tag("thread-timeline").assertIsDisplayed()
         tag("workspace-page").assertDoesNotExist()
         tag("page-search-editor").performTextReplacement("models")
+        // The project binding arrives asynchronously and changes the strip's intrinsic width.
+        waitForEnvironment(ui.activity.getString(R.string.project_files_only))
         val dock = checkHeaderStatus()
         val start = bounds("status-environment").center
         ui.onRoot().performTouchInput {
